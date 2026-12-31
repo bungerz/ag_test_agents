@@ -2612,7 +2612,8 @@ mod tests {
     }
 
     /// A feeling is only a feeling: being afraid, hurt, angry, proud or caring must not decide what
-    /// a person needs. Only the wish for company answers to closeness, its own feeling.
+    /// a person needs. Only the wish for company answers to closeness, its own feeling. If caring or
+    /// pride ever becomes a felt need of its own, it may change that need and no other.
     #[test]
     fn no_feeling_decides_what_a_person_needs() {
         let needs_when = |change: fn(&mut crate::interface::FeelingSignals)| {

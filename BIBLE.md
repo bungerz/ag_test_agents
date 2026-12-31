@@ -34,6 +34,12 @@ Give them only four things:
 `crates/sim_runner/src/main.rs::first_rule_static_audit_zero_social_code` scans all `.rs` files in `crates/world_core/src` and `crates/mind_core/src` (including comments) for forbidden social/civilization identifiers:
 `group_id`, `tribe`, `leader`, `owner`, `property`, `trade`, `currency`, `reputation`, `law`, `vote`, `recipe`, `tech_tree`, `building_type`, `profession`.
 
+A word scan cannot see a rule hidden in behaviour, so these tests in `crates/mind_core` check what minds actually do:
+- `flipping_every_feeling_never_changes_what_a_blank_mind_does`: liking or disliking someone is never turned into an action by us.
+- `no_feeling_decides_what_a_person_needs`: fear, hurt, anger, pride or caring never decide what someone wants.
+- `only_looking_at_leftovers_never_creates_an_idea` and `how_a_thing_was_made_never_changes_what_a_blank_mind_does`: things spark curiosity, never instructions.
+- `a_copied_action_promises_only_what_was_seen_to_happen_to_a_body`: copying never comes with our answers.
+
 *(Note: copying an action you watch someone do, or remembering which face was nearby when you got hurt, are general learning abilities — never rules about who to obey, who is a friend, or how to share.)*
 
 ---
@@ -89,27 +95,31 @@ Zero external dependencies (`no_std`-style pure Rust, fast single-core execution
 | **`crates/sim_runner`** | Zero-allocation sensory-motor bridge (`VIEW_RADIUS = 4`, `HEAR_RADIUS = 6`), deterministic multi-world/multi-seed experiment suites, speed benchmark, and First Rule static audit. | Only place allowed to inspect hidden audit provenance for reporting. |
 
 ### Performance Budget
-- **Hard Speed Gate:** `200 agents × 60,000 ticks (50 gen, 1 core)` must extrapolate to **`< 180.0 s`** (current head: **`59.4 s` / `4.95 µs/agent-tick`**).
-- **Hard Memory Bounds:** `MAX_LIVING_BODIES = 256` (slot recycling), `MAX_WORLD_OBJECTS = 4800`, `MAX_IDEAS = 192`, `FACE_CAP = 16`.
+- **Hard Speed Gate:** `200 agents × 60,000 ticks (50 gen, 1 core)` must extrapolate to **`< 180.0 s`** (current: **`104.8 s` / `8.74 µs/agent-tick`**, on the machine used for the repair step).
+- **Hard Memory Bounds:** `MAX_LIVING_BODIES = 256` (slot recycling), `MAX_WORLD_OBJECTS = 4800`, `MAX_IDEAS = 192`, `FACE_CAP = 16`, `KIND_CAP = 192` (kinds of objects remembered).
 
 ### Reproducible CLI Commands
-Run from repo root (`/home/antigravity/bungerz/ag_test_agents`):
+Run from the repository root:
 
 ```bash
-# All unit, physics, mind & First Rule static audit tests (currently 29/29)
+# All unit, physics, mind & First Rule static audit tests (currently 57/57)
 cargo test --workspace
 
-# Speed gate + Layer 1 (10 worlds x 3 minds)
-cargo run --release -p sim_runner -- --bench-speed --suite layer1 --worlds 10
+# Speed gate (run it on an otherwise idle machine)
+cargo run --release -p sim_runner -- --bench-speed
 
-# Layer 2 (25-year generational persistence) & Mill Principle suites
-cargo run --release -p sim_runner -- --suite layer2 --worlds 10
-cargo run --release -p sim_runner -- --suite mill
+# Every suite: 10 worlds x 20 seeds. Three seeds are too few to read survival.
+cargo run --release -p sim_runner -- --suite layer1 --seeds 20
+cargo run --release -p sim_runner -- --suite layer2 --seeds 20
+cargo run --release -p sim_runner -- --suite mill --seeds 20
+cargo run --release -p sim_runner -- --suite layer3 --seeds 20
+cargo run --release -p sim_runner -- --suite mill3 --seeds 20
+cargo run --release -p sim_runner -- --suite layer4 --seeds 20
 
-# Layer 3 (90-run 3-seed copying/coop ablation) & Mill3 (ruins vs no_ruins)
-cargo run --release -p sim_runner -- --suite layer3 --worlds 10 --seeds 3
-cargo run --release -p sim_runner -- --suite mill3 --seeds 2
+# Quick before/after check of one change on the same worlds
+cargo run --release -p sim_runner -- --suite layer4 --seeds 20 --only full --json-out after.json
+cargo run --release -p sim_runner -- --compare before.json after.json
 
-# Layer 4 (120-run 3-seed faces/voices/marks ablation)
-cargo run --release -p sim_runner -- --suite layer4 --worlds 10 --seeds 3
+# Final verdict on fresh seeds (add to any suite)
+#   --seed-offset 200
 ```
