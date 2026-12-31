@@ -1,0 +1,12 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/world_core",
+    "crates/mind_core",
+    "crates/sim_runner",
+]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3

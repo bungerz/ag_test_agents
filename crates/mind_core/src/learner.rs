@@ -1,0 +1,968 @@
+//! GrowingIdeaMind: blank-at-birth autonomous causal learner with backward chaining,
+//! delayed credit assignment, hierarchical rest chunking, and natural forgetting.
+
+use crate::idea::{eff, encode_situation, sit, ActionTemplate, Idea, IdeaBody, MAX_IDEAS, NUM_TEMPLATES};
+use crate::interface::{Action, AutonomousMind, MindTelemetry, Perception};
+
+#[inline]
+fn mix64(mut x: u64) -> u64 {
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d049bb133111eb);
+    x ^ (x >> 31)
+}
+
+const EPISODE_CAP: usize = 64;
+
+#[derive(Clone, Copy, Debug, Default)]
+struct EpisodeEntry {
+    idea_id: u64,
+    delta: [f32; 4],
+    net_gain: f32,
+    valid: bool,
+}
+
+/// Completely blank-at-birth general learner.
+/// Contains zero preloaded survival policies or social concepts.
+#[derive(Clone, Debug)]
+pub struct GrowingIdeaMind {
+    pub ideas: Vec<Idea>,
+    next_id: u64,
+    try_counts: [u32; NUM_TEMPLATES],
+    /// Short-term episodic ring buffer for rest consolidation & chunk discovery.
+    episodes: Vec<EpisodeEntry>,
+    ep_cursor: usize,
+    /// Previous step snapshot for honest outcome comparison.
+    prev_sit: u64,
+    prev_food_dist: u8,
+    prev_warm_dist: u8,
+    prev_homeostasis: [f32; 4],
+    prev_x: usize,
+    prev_y: usize,
+    prev_tile_shelter: f32,
+    prev_carrying_sharp: f32,
+    prev_carrying_parts: u8,
+    prev_had_warm: bool,
+    has_prev: bool,
+    last_template: Option<ActionTemplate>,
+    last_idea_id: Option<u64>,
+    /// Multi-step plan queue (from backward chaining or chunk expansion).
+    plan_queue: Vec<(u64, ActionTemplate)>,
+    /// Consistent exploratory drift direction so wandering covers ground smoothly.
+    explore_dir: (i8, i8),
+    explore_ttl: u8,
+    /// Cumulative honest telemetry.
+    inventions: u64,
+    forgotten_count: u64,
+    backward_chains_used: u64,
+    ticks_since_consolidate: u32,
+    /// Small memory of recent situation novelty for curiosity.
+    recent_sits: [u64; 16],
+    recent_sit_pos: usize,
+}
+
+impl Default for GrowingIdeaMind {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl GrowingIdeaMind {
+    pub fn new() -> Self {
+        Self {
+            ideas: Vec::new(),
+            next_id: 1,
+            try_counts: [0; NUM_TEMPLATES],
+            episodes: vec![EpisodeEntry::default(); EPISODE_CAP],
+            ep_cursor: 0,
+            prev_sit: 0,
+            prev_food_dist: 255,
+            prev_warm_dist: 255,
+            prev_homeostasis: [0.0; 4],
+            prev_x: 0,
+            prev_y: 0,
+            prev_tile_shelter: 0.0,
+            prev_carrying_sharp: 0.0,
+            prev_carrying_parts: 0,
+            prev_had_warm: false,
+            has_prev: false,
+            last_template: None,
+            last_idea_id: None,
+            plan_queue: Vec::new(),
+            explore_dir: (1, 0),
+            explore_ttl: 0,
+            inventions: 0,
+            forgotten_count: 0,
+            backward_chains_used: 0,
+            ticks_since_consolidate: 0,
+            recent_sits: [0; 16],
+            recent_sit_pos: 0,
+        }
+    }
+
+    #[inline]
+    fn find_idea_idx(&self, id: u64) -> Option<usize> {
+        self.ideas.iter().position(|it| it.id == id)
+    }
+
+    /// Maps an `ActionTemplate` to a concrete physical `Action` using only current `Perception`.
+    fn ground_template(&mut self, t: ActionTemplate, p: &Perception, rng_seed: u64) -> Action {
+        let strength = p.strength.max(0.2);
+        let lift_cap = strength * 1.15;
+        let has_carry = p.carrying.is_some();
+
+        let closest = |pred: &dyn Fn(&crate::interface::MatterView) -> bool| {
+            p.local_objects
+                .iter()
+                .filter(|o| pred(o))
+                .min_by_key(|o| o.chebyshev_dist())
+                .copied()
+        };
+
+        let step_toward = |dx: i8, dy: i8| Action::Move(dx.signum(), dy.signum());
+
+        match t {
+            ActionTemplate::EatCarried => {
+                if has_carry {
+                    Action::Eat(None)
+                } else {
+                    Action::Idle
+                }
+            }
+            ActionTemplate::EatLocalNutritious => closest(&|o| o.chebyshev_dist() == 0 && o.usable_nutrition() >= 0.05)
+                .map(|o| Action::Eat(Some(o.handle)))
+                .unwrap_or(Action::Idle),
+            ActionTemplate::PickUpNutritious => {
+                if has_carry {
+                    Action::Idle
+                } else {
+                    closest(&|o| {
+                        o.chebyshev_dist() <= 1
+                            && !o.is_living_plant
+                            && !o.is_fauna
+                            && o.mass <= lift_cap
+                            && o.usable_nutrition() >= 0.06
+                    })
+                    .map(|o| Action::PickUp(o.handle))
+                    .unwrap_or(Action::Idle)
+                }
+            }
+            ActionTemplate::PickUpHard => {
+                if has_carry {
+                    Action::Idle
+                } else {
+                    closest(&|o| {
+                        o.chebyshev_dist() <= 1
+                            && !o.is_living_plant
+                            && !o.is_fauna
+                            && o.mass <= lift_cap
+                            && o.hardness >= 0.55
+                    })
+                    .map(|o| Action::PickUp(o.handle))
+                    .unwrap_or(Action::Idle)
+                }
+            }
+            ActionTemplate::PickUpFlexible => {
+                if has_carry {
+                    Action::Idle
+                } else {
+                    closest(&|o| {
+                        o.chebyshev_dist() <= 1
+                            && !o.is_living_plant
+                            && !o.is_fauna
+                            && o.mass <= lift_cap
+                            && o.flexibility >= 0.45
+                    })
+                    .map(|o| Action::PickUp(o.handle))
+                    .unwrap_or(Action::Idle)
+                }
+            }
+            ActionTemplate::PickUpDryFuel => {
+                if has_carry {
+                    Action::Idle
+                } else {
+                    closest(&|o| o.chebyshev_dist() <= 1 && o.mass <= lift_cap && o.is_dry_fuel())
+                        .map(|o| Action::PickUp(o.handle))
+                        .unwrap_or(Action::Idle)
+                }
+            }
+            ActionTemplate::PickUpWarm => {
+                if has_carry {
+                    Action::Idle
+                } else {
+                    closest(&|o| {
+                        o.chebyshev_dist() <= 1
+                            && !o.is_living_plant
+                            && !o.is_fauna
+                            && o.mass <= lift_cap
+                            && o.is_warm_source()
+                    })
+                    .map(|o| Action::PickUp(o.handle))
+                    .unwrap_or(Action::Idle)
+                }
+            }
+            ActionTemplate::Drop => {
+                if has_carry {
+                    Action::Drop
+                } else {
+                    Action::Idle
+                }
+            }
+            ActionTemplate::PlaceCarried => {
+                if has_carry {
+                    Action::PlaceCarried
+                } else {
+                    Action::Idle
+                }
+            }
+            ActionTemplate::ApplyForcePlant => {
+                closest(&|o| o.chebyshev_dist() <= 1 && o.is_living_plant)
+                    .map(|o| Action::ApplyForceMatter(o.handle))
+                    .unwrap_or(Action::Idle)
+            }
+            ActionTemplate::ApplyForceHard => {
+                closest(&|o| {
+                    o.chebyshev_dist() <= 1 && !o.is_living_plant && !o.is_fauna && o.hardness >= 0.65
+                })
+                .map(|o| Action::ApplyForceMatter(o.handle))
+                .unwrap_or(Action::Idle)
+            }
+            ActionTemplate::ApplyForceDryFuel => {
+                closest(&|o| o.chebyshev_dist() <= 1 && o.is_dry_fuel())
+                    .map(|o| Action::ApplyForceMatter(o.handle))
+                    .unwrap_or(Action::Idle)
+            }
+            ActionTemplate::ApplyForceNutritious => {
+                closest(&|o| {
+                    o.chebyshev_dist() <= 1
+                        && !o.is_living_plant
+                        && !o.is_fauna
+                        && o.usable_nutrition() >= 0.08
+                })
+                .map(|o| Action::ApplyForceMatter(o.handle))
+                .unwrap_or(Action::Idle)
+            }
+            ActionTemplate::ApplyForceFauna => {
+                closest(&|o| o.chebyshev_dist() <= 1 && o.is_fauna)
+                    .map(|o| Action::ApplyForceMatter(o.handle))
+                    .unwrap_or(Action::Idle)
+            }
+            ActionTemplate::BindFlexible => {
+                if has_carry {
+                    closest(&|o| {
+                        o.chebyshev_dist() <= 1
+                            && !o.is_living_plant
+                            && !o.is_fauna
+                            && o.flexibility >= 0.45
+                    })
+                    .map(|o| Action::Bind(o.handle))
+                    .unwrap_or(Action::Idle)
+                } else {
+                    Action::Idle
+                }
+            }
+            ActionTemplate::MoveTowardNutritious => {
+                closest(&|o| o.usable_nutrition() >= 0.06 && o.chebyshev_dist() >= 1)
+                    .map(|o| step_toward(o.dx, o.dy))
+                    .unwrap_or_else(|| self.explore_move(p, rng_seed))
+            }
+            ActionTemplate::MoveTowardWarm => {
+                closest(&|o| o.is_warm_source() && o.chebyshev_dist() >= 1)
+                    .map(|o| step_toward(o.dx, o.dy))
+                    .unwrap_or_else(|| self.explore_move(p, rng_seed))
+            }
+            ActionTemplate::MoveTowardShelter => {
+                closest(&|o| o.is_shelter_like() && o.chebyshev_dist() >= 1)
+                    .map(|o| step_toward(o.dx, o.dy))
+                    .unwrap_or_else(|| self.explore_move(p, rng_seed))
+            }
+            ActionTemplate::MoveTowardPlant => {
+                closest(&|o| o.is_living_plant && o.chebyshev_dist() >= 1)
+                    .map(|o| step_toward(o.dx, o.dy))
+                    .unwrap_or_else(|| self.explore_move(p, rng_seed))
+            }
+            ActionTemplate::MoveTowardHard => {
+                closest(&|o| {
+                    o.hardness >= 0.65 && !o.is_living_plant && !o.is_fauna && o.chebyshev_dist() >= 1
+                })
+                .map(|o| step_toward(o.dx, o.dy))
+                .unwrap_or_else(|| self.explore_move(p, rng_seed))
+            }
+            ActionTemplate::MoveTowardDryFuel => {
+                closest(&|o| o.is_dry_fuel() && o.chebyshev_dist() >= 1)
+                    .map(|o| step_toward(o.dx, o.dy))
+                    .unwrap_or_else(|| self.explore_move(p, rng_seed))
+            }
+            ActionTemplate::MoveExplore => self.explore_move(p, rng_seed),
+            ActionTemplate::Rest => Action::Rest,
+        }
+    }
+
+    fn explore_move(&mut self, p: &Perception, rng_seed: u64) -> Action {
+        let near_wall_x = (p.x == 0 && self.explore_dir.0 < 0)
+            || (p.x + 1 >= p.world_width && self.explore_dir.0 > 0);
+        let near_wall_y = (p.y == 0 && self.explore_dir.1 < 0)
+            || (p.y + 1 >= p.world_height && self.explore_dir.1 > 0);
+        if self.explore_ttl == 0 || near_wall_x || near_wall_y {
+            let dirs = [
+                (1i8, 0i8),
+                (-1, 0),
+                (0, 1),
+                (0, -1),
+                (1, 1),
+                (-1, 1),
+                (1, -1),
+                (-1, -1),
+            ];
+            let r = mix64(rng_seed);
+            self.explore_dir = dirs[(r as usize) % dirs.len()];
+            self.explore_ttl = 4 + ((r >> 12) % 8) as u8;
+        } else {
+            self.explore_ttl -= 1;
+        }
+        Action::Move(self.explore_dir.0, self.explore_dir.1)
+    }
+
+    /// Computes raw need weights strictly from current bodily deficits (not hardcoded actions).
+    fn need_weights(p: &Perception) -> [f32; 4] {
+        let w_energy = (1.0 - p.energy).powf(1.3) * 2.4;
+        let w_warmth = (1.0 - p.warmth).powf(1.3) * 2.1;
+        let w_integ = (1.0 - p.integrity).powf(1.4) * 2.6;
+        let w_stam = (1.0 - p.stamina).powf(1.5) * 0.7;
+        [w_energy, w_warmth, w_integ, w_stam]
+    }
+
+    /// Returns whether an idea's learned preconditions are currently met.
+    #[inline]
+    fn can_run_idea(&self, idea: &Idea, sit_bits: u64) -> bool {
+        (sit_bits & idea.precondition) == idea.precondition
+    }
+
+    /// Expands an Idea (possibly hierarchical Chunk) into executable `(idea_id, ActionTemplate)` steps.
+    fn expand_idea(&self, id: u64, out: &mut Vec<(u64, ActionTemplate)>, depth_guard: u8) {
+        if depth_guard > 4 || out.len() >= 8 {
+            return;
+        }
+        let Some(idx) = self.find_idea_idx(id) else {
+            return;
+        };
+        match self.ideas[idx].body {
+            IdeaBody::Primitive(t) => out.push((id, t)),
+            IdeaBody::Chunk([a, b]) => {
+                self.expand_idea(a, out, depth_guard + 1);
+                self.expand_idea(b, out, depth_guard + 1);
+            }
+        }
+    }
+
+    /// Finds an existing idea whose learned `expected_effects` directly helps satisfy `missing_bits`.
+    fn find_enabler(&self, missing_bits: u64, cur_sit: u64) -> Option<usize> {
+        let mut wanted_eff = 0u32;
+        if (missing_bits & sit::TILE_NUTR) != 0 {
+            wanted_eff |= eff::REACHED_TILE_NUTR | eff::FOOD_CLOSER;
+        }
+        if (missing_bits & sit::NEAR_NUTR) != 0 {
+            wanted_eff |= eff::NEAR_NUTR_GAINED;
+        }
+        if (missing_bits & sit::CARRY_ANY) != 0 {
+            wanted_eff |= eff::GAINED_CARRY | eff::GAINED_CARRY_NUTR;
+        }
+        if (missing_bits & sit::ADJ_PLANT) != 0 {
+            wanted_eff |= eff::ADJ_PLANT_GAINED;
+        }
+        if (missing_bits & sit::ADJ_FUEL) != 0 {
+            wanted_eff |= eff::ADJ_FUEL_GAINED;
+        }
+        if (missing_bits & sit::ADJ_HARD) != 0 {
+            wanted_eff |= eff::ADJ_HARD_GAINED;
+        }
+        if (missing_bits & sit::TILE_WARM) != 0 {
+            wanted_eff |= eff::REACHED_TILE_WARM | eff::WARM_CLOSER | eff::FIRE_STARTED;
+        }
+        if (missing_bits & sit::ON_SHELTER) != 0 {
+            wanted_eff |= eff::REACHED_SHELTER | eff::SHELTER_ROSE;
+        }
+        if wanted_eff == 0 {
+            return None;
+        }
+        let mut best: Option<(usize, f32)> = None;
+        for (idx, idea) in self.ideas.iter().enumerate() {
+            if (idea.expected_effects & wanted_eff) == 0 {
+                continue;
+            }
+            if !self.can_run_idea(idea, cur_sit) {
+                continue;
+            }
+            let score = idea.reality_score + idea.freshness * 0.25 + (idea.depth as f32) * 0.05;
+            if best.map(|(_, s)| score > s).unwrap_or(true) {
+                best = Some((idx, score));
+            }
+        }
+        best.map(|(i, _)| i)
+    }
+
+    /// 1-3 hop backward chaining from a high-need goal idea whose precondition isn't met yet.
+    fn plan_backward_chain(&mut self, goal_idx: usize, cur_sit: u64) -> Option<Vec<(u64, ActionTemplate)>> {
+        let mut chain_ids = Vec::with_capacity(4);
+        let mut cur_goal_idx = goal_idx;
+        for _ in 0..3 {
+            chain_ids.push(self.ideas[cur_goal_idx].id);
+            let req = self.ideas[cur_goal_idx].precondition & sit::ENV_MASK;
+            let missing = req & !cur_sit;
+            if missing == 0 {
+                chain_ids.reverse();
+                let mut steps = Vec::new();
+                for id in chain_ids {
+                    self.expand_idea(id, &mut steps, 0);
+                }
+                if !steps.is_empty() {
+                    self.backward_chains_used += 1;
+                    return Some(steps);
+                }
+                return None;
+            }
+            if let Some(enabler_idx) = self.find_enabler(missing, cur_sit) {
+                if chain_ids.contains(&self.ideas[enabler_idx].id) {
+                    return None;
+                }
+                cur_goal_idx = enabler_idx;
+            } else {
+                // One more hop: look for an enabler even if its precondition also needs chaining.
+                let mut wanted = 0u32;
+                if (missing & sit::TILE_NUTR) != 0 {
+                    wanted |= eff::REACHED_TILE_NUTR | eff::FOOD_CLOSER;
+                }
+                if (missing & sit::ADJ_PLANT) != 0 {
+                    wanted |= eff::ADJ_PLANT_GAINED;
+                }
+                if (missing & sit::TILE_WARM) != 0 {
+                    wanted |= eff::FIRE_STARTED | eff::REACHED_TILE_WARM | eff::WARM_CLOSER;
+                }
+                let next_opt = self
+                    .ideas
+                    .iter()
+                    .enumerate()
+                    .find(|(_, it)| {
+                        !chain_ids.contains(&it.id)
+                            && (it.expected_effects & wanted) != 0
+                            && it.reality_score > -0.2
+                    })
+                    .map(|(i, _)| i);
+                match next_opt {
+                    Some(ni) => cur_goal_idx = ni,
+                    None => return None,
+                }
+            }
+        }
+        None
+    }
+
+    fn pick_curious_template(&self, cur_sit: u64, rng_seed: u64) -> ActionTemplate {
+        let mut best_score = -1.0f32;
+        let mut best_t = ActionTemplate::MoveExplore;
+        let mut h = mix64(rng_seed);
+        for t in ActionTemplate::ALL {
+            let req = t.physical_req();
+            if (cur_sit & req) != req {
+                continue;
+            }
+            h = mix64(h.wrapping_add(t.index() as u64 + 17));
+            let noise = ((h >> 40) as f32) * (1.0 / (1u64 << 24) as f32);
+            let eff_tries = if t == ActionTemplate::MoveExplore {
+                self.try_counts[t.index()].min(3)
+            } else {
+                self.try_counts[t.index()]
+            };
+            let novelty_w = 1.0 / (1.0 + eff_tries as f32 * 0.45);
+            let score = novelty_w * 0.8 + noise * 0.35;
+            if score > best_score {
+                best_score = score;
+                best_t = t;
+            }
+        }
+        best_t
+    }
+
+    fn mint_primitive_idea(
+        &mut self,
+        t: ActionTemplate,
+        precond: u64,
+        effects: u32,
+        delta: [f32; 4],
+    ) -> u64 {
+        if let Some(existing) = self
+            .ideas
+            .iter_mut()
+            .find(|it| matches!(it.body, IdeaBody::Primitive(pt) if pt == t))
+        {
+            // Smoothly generalize precondition and update empirical model from lived reality.
+            existing.precondition &= precond | t.physical_req();
+            existing.expected_effects |= effects;
+            for k in 0..4 {
+                existing.expected_delta[k] = existing.expected_delta[k] * 0.72 + delta[k] * 0.28;
+            }
+            let net = delta[0] * 2.0 + delta[1] * 1.5 + delta[2] * 2.2 + delta[3] * 0.4;
+            existing.reality_score = (existing.reality_score * 0.8 + net.clamp(-1.0, 1.0) * 0.2)
+                .clamp(-1.0, 1.0);
+            existing.uses += 1;
+            existing.freshness = (existing.freshness + 0.35).min(1.0);
+            return existing.id;
+        }
+
+        let id = self.next_id;
+        self.next_id += 1;
+        let net = (delta[0] * 2.0 + delta[1] * 1.5 + delta[2] * 2.2 + delta[3] * 0.4).clamp(-1.0, 1.0);
+        self.ideas.push(Idea {
+            id,
+            lineage_id: id,
+            depth: 1,
+            precondition: t.physical_req(),
+            body: IdeaBody::Primitive(t),
+            expected_effects: effects,
+            expected_delta: delta,
+            reality_score: net,
+            uses: 1,
+            freshness: 0.90,
+        });
+        self.inventions += 1;
+        self.enforce_memory_cap();
+        id
+    }
+
+    fn enforce_memory_cap(&mut self) {
+        while self.ideas.len() > MAX_IDEAS {
+            // Forget stalest, lowest-reality unused idea.
+            let mut worst_idx = 0usize;
+            let mut worst_val = f32::INFINITY;
+            for (i, it) in self.ideas.iter().enumerate() {
+                let retention = it.freshness * 1.2 + it.reality_score.max(0.0) * 0.5;
+                if retention < worst_val {
+                    worst_val = retention;
+                    worst_idx = i;
+                }
+            }
+            self.ideas.swap_remove(worst_idx);
+            self.forgotten_count += 1;
+        }
+    }
+
+    /// Periodic rest consolidation: delayed credit assignment, hierarchical chunking, and forgetting.
+    fn consolidate(&mut self) {
+        self.ticks_since_consolidate = 0;
+
+        // 1. Decay freshness of all ideas (natural forgetting).
+        for it in &mut self.ideas {
+            it.freshness = (it.freshness - 0.015).max(0.0);
+        }
+
+        // 2. Delayed credit assignment backward over recent steps whose transition enabled a real gain.
+        let n = EPISODE_CAP;
+        for offset in 0..n {
+            let idx = (self.ep_cursor + n - 1 - offset) % n;
+            let entry = self.episodes[idx];
+            if !entry.valid || entry.net_gain <= 0.04 {
+                continue;
+            }
+            for back in 1..=3 {
+                let prev_idx = (idx + n - back) % n;
+                let pe = self.episodes[prev_idx];
+                if !pe.valid || pe.idea_id == 0 {
+                    break;
+                }
+                let discount = 0.40f32.powi(back as i32);
+                if let Some(ii) = self.find_idea_idx(pe.idea_id) {
+                    let it = &mut self.ideas[ii];
+                    // Require prior step to have actually produced a physical effect that links forward.
+                    if it.expected_effects == 0 {
+                        continue;
+                    }
+                    it.reality_score =
+                        (it.reality_score + entry.net_gain * discount * 0.08).min(1.0);
+                    for k in 0..4 {
+                        if entry.delta[k] > 0.02 {
+                            it.expected_delta[k] =
+                                it.expected_delta[k] * 0.94 + entry.delta[k] * discount * 0.06;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Compress recurring adjacent successful pairs into reusable Chunk Ideas (depth >= 2).
+        let mut best_pair: Option<((u64, u64), u32, f32)> = None;
+        let mut counts: Vec<((u64, u64), u32, f32)> = Vec::with_capacity(16);
+        for offset in 0..(n - 1) {
+            let i2 = (self.ep_cursor + n - 1 - offset) % n;
+            let i1 = (i2 + n - 1) % n;
+            let e1 = self.episodes[i1];
+            let e2 = self.episodes[i2];
+            if !e1.valid || !e2.valid || e1.idea_id == 0 || e2.idea_id == 0 || e1.idea_id == e2.idea_id {
+                continue;
+            }
+            let combined_gain = e2.net_gain + e1.net_gain * 0.5;
+            if combined_gain <= 0.02 {
+                continue;
+            }
+            let key = (e1.idea_id, e2.idea_id);
+            if let Some(slot) = counts.iter_mut().find(|(k, _, _)| *k == key) {
+                slot.1 += 1;
+                slot.2 += combined_gain;
+            } else {
+                counts.push((key, 1, combined_gain));
+            }
+        }
+        for (pair, cnt, gain_sum) in counts {
+            if cnt >= 2 && gain_sum > 0.06 {
+                let exists = self
+                    .ideas
+                    .iter()
+                    .any(|it| matches!(it.body, IdeaBody::Chunk([a, b]) if a == pair.0 && b == pair.1));
+                if !exists
+                    && best_pair
+                        .map(|(_, bc, bg)| gain_sum > bg || (gain_sum == bg && cnt > bc))
+                        .unwrap_or(true)
+                {
+                    best_pair = Some((pair, cnt, gain_sum));
+                }
+            }
+        }
+
+        if let Some(((a_id, b_id), cnt, gain_sum)) = best_pair {
+            if let (Some(ia), Some(ib)) = (self.find_idea_idx(a_id), self.find_idea_idx(b_id)) {
+                let depth_a = self.ideas[ia].depth;
+                let depth_b = self.ideas[ib].depth;
+                let new_depth = depth_a.max(depth_b).saturating_add(1);
+                if new_depth <= 4 {
+                    let precond = self.ideas[ia].precondition;
+                    let effects = self.ideas[ia].expected_effects | self.ideas[ib].expected_effects;
+                    let mut delta = [0.0f32; 4];
+                    for k in 0..4 {
+                        // Per-step expected delta (avoids exponential inflation across chunk depths).
+                        delta[k] = (self.ideas[ia].expected_delta[k] + self.ideas[ib].expected_delta[k]) * 0.5;
+                    }
+                    let avg_gain = (gain_sum / cnt as f32).clamp(0.05, 1.0);
+                    let lineage = self.ideas[ia].lineage_id;
+                    let new_id = self.next_id;
+                    self.next_id += 1;
+                    self.ideas.push(Idea {
+                        id: new_id,
+                        lineage_id: lineage,
+                        depth: new_depth,
+                        precondition: precond,
+                        body: IdeaBody::Chunk([a_id, b_id]),
+                        expected_effects: effects,
+                        expected_delta: delta,
+                        reality_score: avg_gain,
+                        uses: 1,
+                        freshness: 0.95,
+                    });
+                    self.inventions += 1;
+                }
+            }
+        }
+
+        // 4. Prune deadwood if over cap.
+        self.enforce_memory_cap();
+    }
+}
+
+impl AutonomousMind for GrowingIdeaMind {
+    fn decide(&mut self, perception: &Perception, rng_seed: u64) -> Action {
+        let (sit_bits, food_dist, warm_dist) = encode_situation(perception);
+        self.prev_sit = sit_bits;
+        self.prev_food_dist = food_dist;
+        self.prev_warm_dist = warm_dist;
+        self.prev_homeostasis = [
+            perception.energy,
+            perception.warmth,
+            perception.integrity,
+            perception.stamina,
+        ];
+        self.prev_x = perception.x;
+        self.prev_y = perception.y;
+        self.prev_tile_shelter = perception.tile_shelter;
+        self.prev_carrying_sharp = perception.carrying.map(|c| c.sharpness).unwrap_or(0.0);
+        self.prev_carrying_parts = perception.carrying.map(|c| c.part_count).unwrap_or(0);
+        self.prev_had_warm = perception.local_objects.iter().any(|o| o.is_warm_source());
+        self.has_prev = true;
+
+        // Track recent situation novelty for curiosity.
+        let sit_novel = !self.recent_sits.contains(&sit_bits);
+        self.recent_sits[self.recent_sit_pos] = sit_bits;
+        self.recent_sit_pos = (self.recent_sit_pos + 1) % self.recent_sits.len();
+
+        // Continue an active multi-step plan (from a Chunk or backward chain) unless urgent surprise.
+        if let Some((idea_id, t)) = self.plan_queue.first().copied() {
+            let req = t.physical_req();
+            if (sit_bits & req) == req {
+                self.plan_queue.remove(0);
+                self.try_counts[t.index()] = self.try_counts[t.index()].saturating_add(1);
+                self.last_template = Some(t);
+                self.last_idea_id = Some(idea_id);
+                return self.ground_template(t, perception, rng_seed);
+            } else {
+                self.plan_queue.clear();
+            }
+        }
+
+        // Exploration probability rises with raw curiosity and drops slowly as ideas mature.
+        let base_eps = if self.ideas.len() < 8 {
+            0.55
+        } else {
+            (0.10 + perception.feelings.curiosity * 0.14 + if sit_novel { 0.08 } else { 0.0 })
+                .clamp(0.06, 0.36)
+        };
+        let r = ((mix64(rng_seed ^ 0x517cc1b727220a95) >> 40) as f32) * (1.0 / (1u64 << 24) as f32);
+
+        let needs = Self::need_weights(perception);
+        let max_need = needs[0].max(needs[1]).max(needs[2]).max(needs[3]);
+
+        // Fast path: pick the best currently applicable idea weighted by raw need deficits.
+        if r > base_eps && !self.ideas.is_empty() {
+            let mut best_run: Option<(usize, f32)> = None;
+            let mut best_goal: Option<(usize, f32)> = None;
+
+            for (idx, idea) in self.ideas.iter().enumerate() {
+                let mut val = 0.0f32;
+                for k in 0..4 {
+                    val += idea.expected_delta[k] * needs[k];
+                }
+                // Score strictly by how well this idea serves actual current needs,
+                // weighted by its lived track record (no unconditional depth/gorging bonus).
+                let reliability = 0.45 + 0.55 * idea.reality_score.clamp(0.0, 1.0);
+                let score = if val > 0.0 {
+                    val * reliability
+                } else {
+                    val
+                };
+                if self.can_run_idea(idea, sit_bits) {
+                    if best_run.map(|(_, s)| score > s).unwrap_or(true) {
+                        best_run = Some((idx, score));
+                    }
+                } else if val > 0.04 && best_goal.map(|(_, s)| score > s).unwrap_or(true) {
+                    best_goal = Some((idx, score));
+                }
+            }
+
+            // If there is a strong unmet goal whose precondition isn't met yet, try backward chaining!
+            if let Some((gi, gscore)) = best_goal {
+                let run_score = best_run.map(|(_, s)| s).unwrap_or(-1.0);
+                if gscore > run_score + 0.02 || (max_need > 0.45 && run_score <= 0.02) {
+                    if let Some(mut steps) = self.plan_backward_chain(gi, sit_bits) {
+                        let first = steps.remove(0);
+                        self.plan_queue = steps;
+                        self.try_counts[first.1.index()] =
+                            self.try_counts[first.1.index()].saturating_add(1);
+                        self.last_template = Some(first.1);
+                        self.last_idea_id = Some(first.0);
+                        return self.ground_template(first.1, perception, rng_seed);
+                    }
+                }
+            }
+
+            if let Some((bi, bscore)) = best_run {
+                if bscore > 0.025 {
+                    let chosen_id = self.ideas[bi].id;
+                    let mut steps = Vec::new();
+                    self.expand_idea(chosen_id, &mut steps, 0);
+                    if !steps.is_empty() {
+                        let first = steps.remove(0);
+                        self.plan_queue = steps;
+                        self.ideas[bi].uses += 1;
+                        self.ideas[bi].freshness = (self.ideas[bi].freshness + 0.12).min(1.0);
+                        self.try_counts[first.1.index()] =
+                            self.try_counts[first.1.index()].saturating_add(1);
+                        self.last_template = Some(first.1);
+                        self.last_idea_id = Some(chosen_id);
+                        return self.ground_template(first.1, perception, rng_seed);
+                    }
+                }
+            }
+        }
+
+        // Slow path: curiosity-driven exploration of untried/rare physical motor schemas.
+        let t = self.pick_curious_template(sit_bits, rng_seed);
+        self.try_counts[t.index()] = self.try_counts[t.index()].saturating_add(1);
+        self.last_template = Some(t);
+        self.last_idea_id = None;
+        self.ground_template(t, perception, rng_seed)
+    }
+
+    fn observe_outcome(&mut self, next: &Perception) {
+        if !self.has_prev {
+            return;
+        }
+        let (next_sit, next_food_dist, next_warm_dist) = encode_situation(next);
+        let delta = [
+            next.energy - self.prev_homeostasis[0],
+            next.warmth - self.prev_homeostasis[1],
+            next.integrity - self.prev_homeostasis[2],
+            next.stamina - self.prev_homeostasis[3],
+        ];
+
+        let mut effects = 0u32;
+        if delta[0] > 0.025 {
+            effects |= eff::ENERGY_ROSE;
+        }
+        if delta[1] > 0.008 {
+            effects |= eff::WARMTH_ROSE;
+        }
+        if delta[2] > 0.004 {
+            effects |= eff::INTEGRITY_ROSE;
+        }
+        if delta[3] > 0.03 {
+            effects |= eff::STAMINA_ROSE;
+        }
+        if (self.prev_sit & sit::CARRY_ANY) == 0 && (next_sit & sit::CARRY_ANY) != 0 {
+            effects |= eff::GAINED_CARRY;
+        }
+        if (self.prev_sit & sit::CARRY_NUTR) == 0 && (next_sit & sit::CARRY_NUTR) != 0 {
+            effects |= eff::GAINED_CARRY_NUTR;
+        }
+        if (self.prev_sit & sit::TILE_NUTR) == 0 && (next_sit & sit::TILE_NUTR) != 0 {
+            effects |= eff::REACHED_TILE_NUTR;
+        }
+        if (self.prev_sit & sit::NEAR_NUTR) == 0 && (next_sit & sit::NEAR_NUTR) != 0 {
+            effects |= eff::NEAR_NUTR_GAINED;
+        }
+        if (self.prev_sit & sit::TILE_WARM) == 0 && (next_sit & sit::TILE_WARM) != 0 {
+            effects |= eff::REACHED_TILE_WARM;
+        }
+        if (self.prev_sit & sit::ON_SHELTER) == 0 && (next_sit & sit::ON_SHELTER) != 0 {
+            effects |= eff::REACHED_SHELTER;
+        }
+        if next.tile_shelter > self.prev_tile_shelter + 0.05 {
+            effects |= eff::SHELTER_ROSE;
+        }
+        let now_warm = next.local_objects.iter().any(|o| o.is_warm_source());
+        if !self.prev_had_warm && now_warm {
+            effects |= eff::FIRE_STARTED;
+        }
+        let now_sharp = next.carrying.map(|c| c.sharpness).unwrap_or(0.0);
+        if now_sharp > self.prev_carrying_sharp + 0.04 {
+            effects |= eff::SHARP_ROSE;
+        }
+        let now_parts = next.carrying.map(|c| c.part_count).unwrap_or(0);
+        if now_parts > self.prev_carrying_parts {
+            effects |= eff::BOUND_COMPOSITE;
+        }
+        if (self.prev_sit & sit::ADJ_PLANT) == 0 && (next_sit & sit::ADJ_PLANT) != 0 {
+            effects |= eff::ADJ_PLANT_GAINED;
+        }
+        if (self.prev_sit & sit::ADJ_FUEL) == 0 && (next_sit & sit::ADJ_FUEL) != 0 {
+            effects |= eff::ADJ_FUEL_GAINED;
+        }
+        if (self.prev_sit & sit::ADJ_HARD) == 0 && (next_sit & sit::ADJ_HARD) != 0 {
+            effects |= eff::ADJ_HARD_GAINED;
+        }
+        if next_food_dist < self.prev_food_dist && self.prev_food_dist < 255 {
+            effects |= eff::FOOD_CLOSER;
+        }
+        if next_warm_dist < self.prev_warm_dist && self.prev_warm_dist < 255 {
+            effects |= eff::WARM_CLOSER;
+        }
+        if next.x != self.prev_x || next.y != self.prev_y {
+            effects |= eff::MOVED;
+        }
+
+        let net_gain = delta[0] * 2.2 + delta[1] * 1.6 + delta[2] * 2.5 + delta[3] * 0.35;
+
+        let mut recorded_idea_id = self.last_idea_id.unwrap_or(0);
+        if let Some(t) = self.last_template {
+            let meaningful = effects != 0 || net_gain.abs() > 0.02;
+            if meaningful {
+                let id = self.mint_primitive_idea(t, self.prev_sit, effects, delta);
+                if recorded_idea_id == 0 {
+                    recorded_idea_id = id;
+                }
+            }
+            if let Some(cid) = self.last_idea_id {
+                if let Some(ci) = self.find_idea_idx(cid) {
+                    let it = &mut self.ideas[ci];
+                    for k in 0..4 {
+                        it.expected_delta[k] = it.expected_delta[k] * 0.78 + delta[k] * 0.22;
+                    }
+                    it.expected_effects |= effects;
+                    it.reality_score = (it.reality_score * 0.82 + net_gain.clamp(-1.0, 1.0) * 0.18)
+                        .clamp(-1.0, 1.0);
+                    it.freshness = (it.freshness + 0.10).min(1.0);
+                }
+            }
+
+            self.episodes[self.ep_cursor] = EpisodeEntry {
+                idea_id: recorded_idea_id,
+                delta,
+                net_gain,
+                valid: true,
+            };
+            self.ep_cursor = (self.ep_cursor + 1) % EPISODE_CAP;
+        }
+
+        self.ticks_since_consolidate += 1;
+        let resting = self.last_template == Some(ActionTemplate::Rest);
+        if (resting && self.ticks_since_consolidate >= 8) || self.ticks_since_consolidate >= 40 {
+            self.consolidate();
+        }
+    }
+
+    fn telemetry(&self) -> MindTelemetry {
+        let mut chunk_count = 0usize;
+        let mut max_chunk_depth = 0u8;
+        let mut positive_chunks = 0usize;
+        let mut lineages = Vec::new();
+        for it in &self.ideas {
+            if !lineages.contains(&it.lineage_id) {
+                lineages.push(it.lineage_id);
+            }
+            if matches!(it.body, IdeaBody::Chunk(_)) {
+                chunk_count += 1;
+                if it.depth > max_chunk_depth {
+                    max_chunk_depth = it.depth;
+                }
+                if it.reality_score > 0.0 {
+                    positive_chunks += 1;
+                }
+            }
+        }
+        MindTelemetry {
+            idea_count: self.ideas.len(),
+            chunk_count,
+            max_chunk_depth,
+            positive_chunks,
+            inventions: self.inventions,
+            forgotten_count: self.forgotten_count,
+            backward_chains_used: self.backward_chains_used,
+            active_lineages: lineages.len(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cap_evicts_stalest_ideas_and_increments_forgotten() {
+        let mut mind = GrowingIdeaMind::new();
+        for i in 0..320u64 {
+            mind.ideas.push(Idea {
+                id: i + 1,
+                lineage_id: i + 1,
+                depth: 2,
+                precondition: 0,
+                body: IdeaBody::Chunk([1, 2]),
+                expected_effects: 0,
+                expected_delta: [0.0; 4],
+                reality_score: 0.1,
+                uses: 1,
+                freshness: if i < 128 { 0.05 } else { 0.95 },
+            });
+            mind.enforce_memory_cap();
+        }
+        assert_eq!(mind.ideas.len(), MAX_IDEAS);
+        assert!(mind.forgotten_count > 100);
+        assert!(
+            mind.ideas.iter().all(|it| it.freshness > 0.5),
+            "stale low-freshness ideas should have been forgotten first"
+        );
+    }
+}

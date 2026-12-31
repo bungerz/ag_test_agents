@@ -1,0 +1,310 @@
+//! Composable causal Idea structures, coarse physical situation bits, and action templates.
+
+use crate::interface::Perception;
+
+/// Hard upper bound on active ideas inside one living mind.
+pub const MAX_IDEAS: usize = 192;
+
+/// Number of material-grounded primitive motor schemas.
+pub const NUM_TEMPLATES: usize = 23;
+
+/// Bit positions for compact physical situation encoding (`u64`).
+pub mod sit {
+    pub const HUNGRY: u64 = 1 << 0;
+    pub const VERY_HUNGRY: u64 = 1 << 1;
+    pub const CHILLY: u64 = 1 << 2;
+    pub const COLD: u64 = 1 << 3;
+    pub const TIRED: u64 = 1 << 4;
+    pub const INJURED: u64 = 1 << 5;
+    pub const ENV_COLD: u64 = 1 << 6;
+    pub const ON_SHELTER: u64 = 1 << 7;
+    pub const CARRY_ANY: u64 = 1 << 8;
+    pub const CARRY_NUTR: u64 = 1 << 9;
+    pub const CARRY_HARD: u64 = 1 << 10;
+    pub const CARRY_SHARP: u64 = 1 << 11;
+    pub const CARRY_FLEX: u64 = 1 << 12;
+    pub const CARRY_FUEL: u64 = 1 << 13;
+    pub const CARRY_WARM: u64 = 1 << 14;
+    pub const CARRY_HEAVY: u64 = 1 << 15;
+    pub const TILE_NUTR: u64 = 1 << 16;
+    pub const TILE_WARM: u64 = 1 << 17;
+    pub const NEAR_NUTR: u64 = 1 << 18;
+    pub const NEAR_WARM: u64 = 1 << 19;
+    pub const NEAR_SHELTER: u64 = 1 << 20;
+    pub const NEAR_PLANT: u64 = 1 << 21;
+    pub const NEAR_HARD: u64 = 1 << 22;
+    pub const NEAR_FLEX: u64 = 1 << 23;
+    pub const NEAR_FUEL: u64 = 1 << 24;
+    pub const NEAR_FAUNA: u64 = 1 << 25;
+    pub const ADJ_PLANT: u64 = 1 << 26;
+    pub const ADJ_HARD: u64 = 1 << 27;
+    pub const ADJ_FUEL: u64 = 1 << 28;
+    pub const ADJ_NUTR: u64 = 1 << 29;
+    pub const ADJ_FLEX: u64 = 1 << 30;
+    pub const ADJ_FAUNA: u64 = 1 << 31;
+
+    /// Masks out volatile need bits when checking causal environment preconditions.
+    pub const ENV_MASK: u64 = !(HUNGRY | VERY_HUNGRY | CHILLY | COLD | TIRED | INJURED);
+}
+
+/// Bit positions for observed transition effects (`u32`, aligned with key bits where helpful).
+pub mod eff {
+    pub const ENERGY_ROSE: u32 = 1 << 0;
+    pub const WARMTH_ROSE: u32 = 1 << 1;
+    pub const INTEGRITY_ROSE: u32 = 1 << 2;
+    pub const STAMINA_ROSE: u32 = 1 << 3;
+    pub const GAINED_CARRY: u32 = 1 << 4;
+    pub const GAINED_CARRY_NUTR: u32 = 1 << 5;
+    pub const REACHED_TILE_NUTR: u32 = 1 << 6;
+    pub const REACHED_TILE_WARM: u32 = 1 << 7;
+    pub const REACHED_SHELTER: u32 = 1 << 8;
+    pub const SHELTER_ROSE: u32 = 1 << 9;
+    pub const FIRE_STARTED: u32 = 1 << 10;
+    pub const SHARP_ROSE: u32 = 1 << 11;
+    pub const BOUND_COMPOSITE: u32 = 1 << 12;
+    pub const ADJ_PLANT_GAINED: u32 = 1 << 13;
+    pub const ADJ_FUEL_GAINED: u32 = 1 << 14;
+    pub const ADJ_HARD_GAINED: u32 = 1 << 15;
+    pub const FOOD_CLOSER: u32 = 1 << 16;
+    pub const WARM_CLOSER: u32 = 1 << 17;
+    pub const MOVED: u32 = 1 << 18;
+    pub const NEAR_NUTR_GAINED: u32 = 1 << 19;
+}
+
+/// Encodes raw sensory perception into a compact situation bitmask.
+pub fn encode_situation(p: &Perception) -> (u64, u8, u8) {
+    let mut bits = 0u64;
+    if p.energy < 0.78 {
+        bits |= sit::HUNGRY;
+    }
+    if p.energy < 0.42 {
+        bits |= sit::VERY_HUNGRY;
+    }
+    if p.warmth < 0.68 {
+        bits |= sit::CHILLY;
+    }
+    if p.warmth < 0.40 {
+        bits |= sit::COLD;
+    }
+    if p.stamina < 0.45 {
+        bits |= sit::TIRED;
+    }
+    if p.integrity < 0.70 {
+        bits |= sit::INJURED;
+    }
+    if p.tile_temp < 0.40 {
+        bits |= sit::ENV_COLD;
+    }
+    if p.tile_shelter >= 0.25 {
+        bits |= sit::ON_SHELTER;
+    }
+    if p.tile_temp >= 0.56 {
+        bits |= sit::TILE_WARM;
+    }
+
+    if let Some(c) = p.carrying {
+        bits |= sit::CARRY_ANY;
+        if c.usable_nutrition() >= 0.08 {
+            bits |= sit::CARRY_NUTR;
+        }
+        if c.hardness >= 0.55 {
+            bits |= sit::CARRY_HARD;
+        }
+        if c.sharpness >= 0.35 {
+            bits |= sit::CARRY_SHARP;
+        }
+        if c.flexibility >= 0.45 {
+            bits |= sit::CARRY_FLEX;
+        }
+        if c.is_dry_fuel() {
+            bits |= sit::CARRY_FUEL;
+        }
+        if c.is_warm_source() {
+            bits |= sit::CARRY_WARM;
+        }
+        if c.mass >= 0.40 && c.hardness >= 0.50 {
+            bits |= sit::CARRY_HEAVY;
+        }
+    }
+
+    let mut min_food_dist = 255u8;
+    let mut min_warm_dist = 255u8;
+
+    for obj in &p.local_objects {
+        let d = obj.chebyshev_dist();
+        let nut = obj.usable_nutrition();
+        if nut >= 0.06 {
+            bits |= sit::NEAR_NUTR;
+            if d < min_food_dist {
+                min_food_dist = d;
+            }
+            if d == 0 {
+                bits |= sit::TILE_NUTR;
+            }
+            if d <= 1 {
+                bits |= sit::ADJ_NUTR;
+            }
+        }
+        if obj.is_warm_source() {
+            bits |= sit::NEAR_WARM;
+            if d < min_warm_dist {
+                min_warm_dist = d;
+            }
+        }
+        if obj.is_shelter_like() && d >= 1 {
+            bits |= sit::NEAR_SHELTER;
+        }
+        if obj.is_living_plant {
+            bits |= sit::NEAR_PLANT;
+            if d <= 1 {
+                bits |= sit::ADJ_PLANT;
+            }
+        }
+        if obj.hardness >= 0.65 && !obj.is_living_plant && !obj.is_fauna {
+            bits |= sit::NEAR_HARD;
+            if d <= 1 {
+                bits |= sit::ADJ_HARD;
+            }
+        }
+        if obj.flexibility >= 0.45 && !obj.is_living_plant && !obj.is_fauna {
+            bits |= sit::NEAR_FLEX;
+            if d <= 1 {
+                bits |= sit::ADJ_FLEX;
+            }
+        }
+        if obj.is_dry_fuel() {
+            bits |= sit::NEAR_FUEL;
+            if d <= 1 {
+                bits |= sit::ADJ_FUEL;
+            }
+        }
+        if obj.is_fauna {
+            bits |= sit::NEAR_FAUNA;
+            if d <= 1 {
+                bits |= sit::ADJ_FAUNA;
+            }
+        }
+    }
+
+    (bits, min_food_dist, min_warm_dist)
+}
+
+/// Material-grounded physical motor schemas (zero knowledge of which helps survival).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ActionTemplate {
+    EatCarried = 0,
+    EatLocalNutritious = 1,
+    PickUpNutritious = 2,
+    PickUpHard = 3,
+    PickUpFlexible = 4,
+    PickUpDryFuel = 5,
+    PickUpWarm = 6,
+    Drop = 7,
+    PlaceCarried = 8,
+    ApplyForcePlant = 9,
+    ApplyForceHard = 10,
+    ApplyForceDryFuel = 11,
+    ApplyForceNutritious = 12,
+    ApplyForceFauna = 13,
+    BindFlexible = 14,
+    MoveTowardNutritious = 15,
+    MoveTowardWarm = 16,
+    MoveTowardShelter = 17,
+    MoveTowardPlant = 18,
+    MoveTowardHard = 19,
+    MoveTowardDryFuel = 20,
+    MoveExplore = 21,
+    Rest = 22,
+}
+
+impl ActionTemplate {
+    pub const ALL: [ActionTemplate; NUM_TEMPLATES] = [
+        ActionTemplate::EatCarried,
+        ActionTemplate::EatLocalNutritious,
+        ActionTemplate::PickUpNutritious,
+        ActionTemplate::PickUpHard,
+        ActionTemplate::PickUpFlexible,
+        ActionTemplate::PickUpDryFuel,
+        ActionTemplate::PickUpWarm,
+        ActionTemplate::Drop,
+        ActionTemplate::PlaceCarried,
+        ActionTemplate::ApplyForcePlant,
+        ActionTemplate::ApplyForceHard,
+        ActionTemplate::ApplyForceDryFuel,
+        ActionTemplate::ApplyForceNutritious,
+        ActionTemplate::ApplyForceFauna,
+        ActionTemplate::BindFlexible,
+        ActionTemplate::MoveTowardNutritious,
+        ActionTemplate::MoveTowardWarm,
+        ActionTemplate::MoveTowardShelter,
+        ActionTemplate::MoveTowardPlant,
+        ActionTemplate::MoveTowardHard,
+        ActionTemplate::MoveTowardDryFuel,
+        ActionTemplate::MoveExplore,
+        ActionTemplate::Rest,
+    ];
+
+    /// Minimal physical precondition bit required to even attempt the motor schema.
+    pub fn physical_req(self) -> u64 {
+        match self {
+            ActionTemplate::EatCarried => sit::CARRY_ANY,
+            ActionTemplate::EatLocalNutritious => sit::TILE_NUTR,
+            ActionTemplate::PickUpNutritious => sit::ADJ_NUTR,
+            ActionTemplate::PickUpHard => sit::ADJ_HARD,
+            ActionTemplate::PickUpFlexible => sit::ADJ_FLEX,
+            ActionTemplate::PickUpDryFuel => sit::ADJ_FUEL,
+            ActionTemplate::PickUpWarm => sit::NEAR_WARM,
+            ActionTemplate::Drop => sit::CARRY_ANY,
+            ActionTemplate::PlaceCarried => sit::CARRY_ANY,
+            ActionTemplate::ApplyForcePlant => sit::ADJ_PLANT,
+            ActionTemplate::ApplyForceHard => sit::ADJ_HARD,
+            ActionTemplate::ApplyForceDryFuel => sit::ADJ_FUEL,
+            ActionTemplate::ApplyForceNutritious => sit::ADJ_NUTR,
+            ActionTemplate::ApplyForceFauna => sit::ADJ_FAUNA,
+            ActionTemplate::BindFlexible => sit::CARRY_ANY | sit::ADJ_FLEX,
+            ActionTemplate::MoveTowardNutritious => sit::NEAR_NUTR,
+            ActionTemplate::MoveTowardWarm => sit::NEAR_WARM,
+            ActionTemplate::MoveTowardShelter => sit::NEAR_SHELTER,
+            ActionTemplate::MoveTowardPlant => sit::NEAR_PLANT,
+            ActionTemplate::MoveTowardHard => sit::NEAR_HARD,
+            ActionTemplate::MoveTowardDryFuel => sit::NEAR_FUEL,
+            ActionTemplate::MoveExplore => 0,
+            ActionTemplate::Rest => 0,
+        }
+    }
+
+    #[inline]
+    pub fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// Body of a learned causal idea: either a single primitive schema or a reusable chunk.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum IdeaBody {
+    Primitive(ActionTemplate),
+    Chunk([u64; 2]),
+}
+
+/// One learned causal unit inside a GrowingIdeaMind.
+#[derive(Clone, Debug)]
+pub struct Idea {
+    pub id: u64,
+    /// Invisible provenance lineage ID for honest scientific tracking.
+    pub lineage_id: u64,
+    /// 1 for primitives, >1 for hierarchical chunks built from earlier ideas.
+    pub depth: u8,
+    /// Required environment bits (computed from actual situations where this succeeded).
+    pub precondition: u64,
+    pub body: IdeaBody,
+    /// Observed physical transition bits this idea produces.
+    pub expected_effects: u32,
+    /// Exponentially smoothed lived body changes: [energy, warmth, integrity, stamina].
+    pub expected_delta: [f32; 4],
+    /// Lived track record in [-1.0, 1.0].
+    pub reality_score: f32,
+    pub uses: u32,
+    /// Decays over time when unused; drives natural forgetting.
+    pub freshness: f32,
+}
