@@ -33,8 +33,8 @@ fn mix64(mut x: u64) -> u64 {
 
 const EPISODE_CAP: usize = 64;
 const FACE_CAP: usize = 16;
-/// How many kinds of objects a mind can keep in mind.
-const KIND_CAP: usize = 16;
+/// How many kinds of objects a mind can remember: as many as ideas, and enough for one life.
+const KIND_CAP: usize = MAX_IDEAS;
 const LOOK_LEN: usize = 15;
 /// Two things look like the same kind when no visible quality differs by more than this.
 const SAME_LOOK: f32 = 0.25;
@@ -246,7 +246,7 @@ impl GrowingIdeaMind {
             last_seen: [(0, 255, u64::MAX); 8],
             last_seen_pos: 0,
             faces: [FaceEntry::default(); FACE_CAP],
-            kinds: Vec::with_capacity(KIND_CAP),
+            kinds: Vec::new(),
             touching_new_artifact: false,
             self_body_id: body_id,
             self_gen: generation,
@@ -2559,17 +2559,38 @@ mod tests {
         assert!((added - 0.14).abs() < 0.03, "added {added}");
     }
 
+    /// One of 256 clearly different-looking stones.
+    fn stone_of_kind(tick: u64, kind: u64) -> Perception {
+        let level = |place: u32| (kind / 4u64.pow(place) % 4) as f32 / 3.0;
+        let mut p = beside_a_stone(tick, level(0));
+        p.local_objects[0].moisture = level(1);
+        p.local_objects[0].temperature = level(2);
+        p.local_objects[0].decay = level(3);
+        p
+    }
+
+    /// Nature shows one person about 100 kinds of things in a life (measured in live worlds).
+    /// Everyday things must become familiar, or everything stays strange and curiosity means nothing.
+    #[test]
+    fn a_life_of_everyday_things_becomes_familiar() {
+        let mut mind = GrowingIdeaMind::new();
+        for tick in 0..400 {
+            mind.get_used_to_objects(&stone_of_kind(tick, tick % 100));
+        }
+        for kind in 0..100 {
+            let strange = mind.strangeness(&stone_of_kind(400, kind).local_objects[0]);
+            assert!(strange < 0.5, "kind {kind} met four times still feels {strange} strange");
+        }
+    }
+
     #[test]
     fn memory_for_kinds_is_bounded_and_fades() {
         let mut mind = GrowingIdeaMind::new();
-        for k in 0..60u64 {
-            let mut p = beside_a_stone(k, (k % 4) as f32 / 3.0);
-            p.local_objects[0].moisture = (k / 4 % 4) as f32 / 3.0;
-            p.local_objects[0].temperature = (k / 16 % 4) as f32 / 3.0;
-            mind.get_used_to_objects(&p);
+        for kind in 0..256 {
+            mind.get_used_to_objects(&stone_of_kind(kind, kind));
         }
         assert_eq!(mind.kinds.len(), KIND_CAP);
-        mind.decay_stale_kinds(60 + 481);
+        mind.decay_stale_kinds(256 + 481);
         assert!(mind.kinds.is_empty(), "kinds unseen for long are forgotten");
     }
 }
