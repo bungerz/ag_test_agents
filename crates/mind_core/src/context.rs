@@ -54,12 +54,11 @@ impl Tally {
         self.delta.map(|d| d / self.n.max(1) as f32)
     }
 
-    /// Squared standard error of the mean net outcome.
-    fn mean_err_sq(&self) -> f32 {
+    /// Spread (variance) of the net outcome.
+    fn net_variance(&self) -> f32 {
         let n = self.n as f32;
         let mean = net_value(&self.mean_delta());
-        let var = (self.net_sq / n - mean * mean).max(0.0) * n / (n - 1.0);
-        var / n
+        (self.net_sq / n - mean * mean).max(0.0) * n / (n - 1.0)
     }
 }
 
@@ -117,6 +116,9 @@ impl ContextEvidence {
             return None;
         }
         self.next_look = self.total.n * 2;
+        // If a bit makes no difference, both sides share the spread of all outcomes. Using that,
+        // a rare situation with a short run of equal outcomes is not mistaken for certainty.
+        let variance = self.total.net_variance();
         let mut best: Option<(usize, f32)> = None;
         for b in 0..sit::COUNT {
             let on = self.with[b];
@@ -125,7 +127,7 @@ impl ContextEvidence {
                 continue;
             }
             let diff = net_value(&on.mean_delta()) - net_value(&off.mean_delta());
-            let err = (on.mean_err_sq() + off.mean_err_sq()).sqrt();
+            let err = (variance * (1.0 / on.n as f32 + 1.0 / off.n as f32)).sqrt();
             let clear = diff.abs() > small_sample_threshold(on.n.min(off.n)) * err;
             if !clear || diff.abs() <= NOTICEABLE {
                 continue;
@@ -170,31 +172,45 @@ mod tests {
         x ^ (x >> 31)
     }
 
-    /// Outcomes that ignore the situation entirely must almost never look like a real context,
-    /// whether they vary smoothly or are rare lucky wins.
+    /// Outcomes that ignore the situation entirely must almost never look like a real context:
+    /// not when they vary smoothly, nor when wins or injuries are rare, nor when the situation is.
     #[test]
     fn pure_luck_is_rarely_mistaken_for_context() {
-        for rare_wins in [false, true] {
-            let lives = 400u64;
+        // (chance of the rare outcome, its size, the usual outcome)
+        let worlds = [
+            ("smooth", 0.0, 0.0, 0.0),
+            ("wins 30%", 0.30, 0.3, -0.006),
+            ("wins 10%", 0.10, 0.3, -0.006),
+            ("wins 3%", 0.03, 0.3, -0.006),
+            ("hurt 5%", 0.05, -0.2, -0.006),
+        ];
+        let lives = 300u64;
+        let mut report = Vec::new();
+        for (name, chance, rare, usual) in worlds {
             let mut fooled = 0;
             for life in 0..lives {
                 let mut ev = ContextEvidence::default();
-                let mut split = false;
-                for t in 0..600u64 {
+                fooled += u64::from((0..600u64).any(|t| {
                     let r = hash(life * 10_007 + t * 31 + 1);
                     let u = (hash(r) >> 40) as f32 / (1u64 << 24) as f32;
-                    let energy = if rare_wins {
-                        if u < 0.1 { 0.3 } else { -0.006 }
-                    } else {
+                    let energy = if chance == 0.0 {
                         (u - 0.5) * 0.2
+                    } else if u < chance {
+                        rare
+                    } else {
+                        usual
                     };
-                    ev.record(r, &[energy, 0.0, 0.0, 0.0, 0.0], 0);
-                    split |= ev.look_for_split(0).is_some();
-                }
-                fooled += split as u64;
+                    // A third of the bits are set half of the time, a third 1/4, a third 1/8.
+                    let third = (1u64 << 14) - 1;
+                    let (a, b) = (hash(r ^ 5), hash(r ^ 9));
+                    let situation = r & third | r & a & third << 14 | r & a & b & third << 28;
+                    ev.record(situation, &[energy, 0.0, 0.0, 0.0, 0.0], 0);
+                    ev.look_for_split(0).is_some()
+                }));
             }
-            assert!(fooled * 20 <= lives, "rare_wins={rare_wins}: fooled in {fooled}/{lives} lives");
+            report.push((name, fooled * 100 / lives));
         }
+        assert!(report.iter().all(|(_, pct)| *pct <= 5), "fooled in % of lives: {report:?}");
     }
 
     #[test]
