@@ -175,6 +175,7 @@ pub struct GrowingIdeaMind {
     /// Bounded associative face memory (raw lived valence per encountered individual).
     faces: [FaceEntry; FACE_CAP],
     /// Bounded, fading memory of the kinds of objects met so far, by looks only.
+    /// Most recently met first, so everyday things are recognised at once.
     kinds: Vec<KindEntry>,
     /// Audit only: whether the current action was a curious touch of an unfamiliar made thing.
     touching_new_artifact: bool,
@@ -336,23 +337,24 @@ impl GrowingIdeaMind {
         }
         for o in within_reach(p) {
             let look = look_of(o);
-            match self.kind_of(&look) {
-                Some(k) if self.kinds[k].last_met_tick == p.tick => {}
-                Some(k) => {
-                    self.kinds[k].met += 1.0;
-                    self.kinds[k].last_met_tick = p.tick;
-                }
-                None => {
-                    if self.kinds.len() == KIND_CAP {
-                        let oldest = (0..KIND_CAP).min_by_key(|&k| self.kinds[k].last_met_tick);
-                        self.kinds.swap_remove(oldest.unwrap_or(0));
-                    }
-                    self.kinds.push(KindEntry {
+            if let Some(k) = self.kind_of(&look) {
+                self.kinds[..=k].rotate_right(1);
+            } else {
+                self.kinds.truncate(KIND_CAP - 1);
+                self.kinds.insert(
+                    0,
+                    KindEntry {
                         look,
-                        met: 1.0,
-                        last_met_tick: p.tick,
-                    });
-                }
+                        met: 0.0,
+                        last_met_tick: u64::MAX,
+                    },
+                );
+            }
+            let kind = &mut self.kinds[0];
+            // However many things of one kind are around, it is met once per tick.
+            if kind.last_met_tick != p.tick {
+                kind.met += 1.0;
+                kind.last_met_tick = p.tick;
             }
         }
     }
@@ -906,6 +908,7 @@ impl GrowingIdeaMind {
         cur_sit: u64,
         speakers: &[Option<usize>; NUM_TEMPLATES],
         p: &Perception,
+        strangest: f32,
         rng_seed: u64,
     ) -> ActionTemplate {
         let mut best_score = -1.0f32;
@@ -926,13 +929,19 @@ impl GrowingIdeaMind {
             } else {
                 self.try_counts[t.index()]
             };
-            // Doing something to an unfamiliar thing feels less tried, whatever the action is.
-            let strange = Self::touched_object(t, p).map_or(0.0, |o| self.strangeness(o));
-            let novelty_w = novelty(eff_tries as f32 * (1.0 - strange));
             let known_penalty = speakers[t.index()]
                 .map(|i| self.ideas[i].reality_score.min(0.0))
                 .unwrap_or(0.0);
-            let score = novelty_w * 0.8 + noise * 0.35 + known_penalty * 2.5;
+            // Doing something to an unfamiliar thing feels less tried, whatever the action is.
+            let score_if = |strange: f32| {
+                novelty(eff_tries as f32 * (1.0 - strange)) * 0.8 + noise * 0.35 + known_penalty * 2.5
+            };
+            // Looking up what an action would touch is slow, so skip actions that cannot win anyway.
+            if score_if(strangest) <= best_score {
+                continue;
+            }
+            let score =
+                score_if(Self::touched_object(t, p).map_or(0.0, |o| self.strangeness(o)));
             if score > best_score {
                 best_score = score;
                 best_t = t;
@@ -1537,7 +1546,7 @@ impl GrowingIdeaMind {
         }
 
         // Slow path: curiosity-driven exploration of untried/rare physical motor schemas.
-        let t = self.pick_curious_template(sit_bits, &speakers, perception, rng_seed);
+        let t = self.pick_curious_template(sit_bits, &speakers, perception, strangest, rng_seed);
         self.touching_new_artifact = Self::touched_object(t, perception)
             .is_some_and(|o| (o.part_count >= 2 || o.is_placed) && self.strangeness(o) >= 0.5);
         self.try_counts[t.index()] = self.try_counts[t.index()].saturating_add(1);
