@@ -78,7 +78,7 @@ Repairs 1-7 were planned. Repairs 8 and 9 were found by checking the result agai
 ### Mistakes made during the step, and fixed
 - **Repair 6, first version:** the memory for kinds of objects held 16 and was full at 96% of decisions, so everyday things kept feeling new. It cost survival (43 vs 62 worlds). It now holds 192, chosen from how familiar things became, before the survival result was read.
 - **Repair 4, first version:** pure luck in rare situations was mistaken for a real context in up to 46% of simulated lives. Now 1.6% or less.
-- **Departure from the plan:** the plan said "about 3.3 standard errors" for learning a context. Used plainly, that rule is fooled by luck in up to 89% of lives, so a stricter one was kept. The plain rule would have passed verdict 3 on development worlds; that PASS would have been mostly luck.
+- **Departure from the plan:** the plan said "about 3.3 standard errors" for learning a context. Used plainly, that rule is fooled by luck in up to 89% of lives, so a stricter one was kept. The plain rule would have passed verdict 3 on development worlds; that PASS could not have been told apart from luck.
 
 ### Final verdicts (fresh seeds `100-119`, 200 worlds per condition, run once; before = `0a49334`, repaired = `9f7d09e` with repairs 1-7)
 
@@ -111,7 +111,7 @@ Rewritten from the final run above.
 
 1. **Knowing *when* dies with each person.** Among living people, 1% hold a learned context in their first year, 8% in the second, 18% in the third and 55% in the fourth. Few get that far: before the repairs the median age at death was about two-thirds of a year. Copying passes on the action but not the situation it was used in, so every generation starts again.
 2. **Nobody needs anybody.** Working together happens far more often after the repairs (607 → 2,934 joint feats, mostly moving boulders), yet worlds without combined force do just as well (54 vs 46 persisting, p = 0.19). There is also no way to hand something to another person.
-3. **Trying new things costs and does not pay back.** Marks (−90 births per world), signals (−48) and curiosity about objects (−51) all cost survival. The price is real; the benefit is missing because of points 1 and 2.
+3. **Trying new things costs and does not pay back.** Marks (−90 births per world), signals (−48) and curiosity about objects (−51) all cost survival. The price is measured. Our best guess, still to be tested, is that the benefit is missing because of points 1 and 2.
 4. **Voices are heard but mean nothing.** Listeners can now hear, and still react the same to both sounds (`0.02%` difference, bar 2%). This NULL is now a real one.
 5. **Hunger is the only danger.** 87% of deaths are starvation and none are from cold, so shelter, fire and company against winter have little to offer. Six of the ten lands almost never keep anyone alive (0 or 1 of 20 worlds).
 6. **Two feelings are not connected.** Caring and pride are computed but the mind never feels them as something that matters.
