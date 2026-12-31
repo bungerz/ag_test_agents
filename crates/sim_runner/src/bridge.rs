@@ -231,3 +231,40 @@ pub fn to_world_action(action: Action) -> WorldAction {
         Action::MarkSurface(h, tok, len) => WorldAction::MarkSurface(h, tok, len),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use world_core::{Dna, WorldPreset};
+
+    /// Everyone nearby must hear a signal when making exactly one decision, no matter
+    /// whether their body slot is processed before or after the speaker's.
+    #[test]
+    fn every_listener_hears_a_signal_at_exactly_one_decision() {
+        for speaker in 0..2usize {
+            let listener = 1 - speaker;
+            let mut w = World::new(48, 48, WorldPreset::TemperateValley, 1);
+            for k in 0..2 {
+                let dna = Dna::sample_baseline(&mut w.rng);
+                w.spawn_body(20 + 2 * k, 20, dna, true);
+            }
+            w.rebuild_body_grid();
+            let mut p = Perception::default();
+            let mut heard_when_deciding = Vec::new();
+            for tick in 0..4 {
+                w.begin_tick();
+                for i in 0..2 {
+                    fill_perception(&w, i, &[], &mut p);
+                    if i == listener {
+                        heard_when_deciding.push(p.heard_signals.len());
+                    }
+                    if i == speaker && tick == 0 {
+                        w.apply_agent_action(i, WorldAction::EmitSignal([1, 0, 0, 0], 1));
+                    }
+                }
+                w.finish_tick();
+            }
+            assert_eq!(heard_when_deciding, [0, 1, 0, 0], "speaker in slot {speaker}");
+        }
+    }
+}

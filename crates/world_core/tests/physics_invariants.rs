@@ -482,7 +482,7 @@ fn spatial_body_grid_matches_bruteforce_neighbors() {
 }
 
 #[test]
-fn signal_emits_for_one_tick_and_respects_enable_signals_toggle() {
+fn signal_is_audible_for_one_tick_and_respects_enable_signals_toggle() {
     let mut w = World::new(16, 16, WorldPreset::TemperateValley, 401);
     let dna = Dna::sample_baseline(&mut w.rng);
     let a = w.spawn_body(8, 8, dna, true);
@@ -490,19 +490,23 @@ fn signal_emits_for_one_tick_and_respects_enable_signals_toggle() {
 
     w.begin_tick();
     w.apply_agent_action(a, WorldAction::EmitSignal([1, 0, 0, 0], 1));
-    assert_eq!(w.bodies[a].last_signal, ([1, 0, 0, 0], 1));
+    assert_eq!(w.bodies[a].last_signal.1, 0, "not audible until the tick finishes");
     assert_eq!(w.total_signals_emitted, 1);
     assert!(w.bodies[a].stamina < stam_before);
     assert_ne!(w.bodies[a].last_visible_effects & (1 << 23), 0);
     w.finish_tick();
 
-    // Next tick resets the transient acoustic signal.
+    // Audible through the whole next tick, then gone.
     w.begin_tick();
+    assert_eq!(w.bodies[a].last_signal, ([1, 0, 0, 0], 1));
+    w.finish_tick();
     assert_eq!(w.bodies[a].last_signal.1, 0);
+    w.begin_tick();
 
     // Control toggle suppresses signal emission.
     w.enable_signals = false;
     w.apply_agent_action(a, WorldAction::EmitSignal([2, 0, 0, 0], 1));
+    w.finish_tick();
     assert_eq!(w.bodies[a].last_signal.1, 0);
     assert_eq!(w.total_signals_emitted, 1);
 }

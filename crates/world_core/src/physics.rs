@@ -29,7 +29,6 @@ impl World {
                 b.resting_this_tick = false;
                 b.harm_this_tick = 0.0;
                 b.last_harmed_by = 0;
-                b.last_signal = ([0; 4], 0);
                 b.last_visible_schema = 255;
                 b.last_visible_effects = 0;
             }
@@ -65,14 +64,11 @@ impl World {
                 let len = len.min(4);
                 let b = &mut self.bodies[agent_idx];
                 b.stamina = (b.stamina - 0.015).max(0.0);
+                b.last_action_tag = 10;
                 if self.enable_signals && len > 0 {
-                    b.last_signal = (tokens, len);
-                    b.last_action_tag = 10;
+                    b.voiced_signal = (tokens, len);
                     b.last_visible_effects |= 1 << 23;
                     self.total_signals_emitted += 1;
-                } else {
-                    b.last_signal = ([0; 4], 0);
-                    b.last_action_tag = 10;
                 }
             }
             WorldAction::MarkSurface(obj_idx, tokens, len) => {
@@ -86,6 +82,11 @@ impl World {
         self.resolve_pending_forces();
         self.step_environment();
         self.step_bodies();
+        // Sound travels at the tick boundary, so nobody hears earlier or later than anyone else
+        // because of the order in which bodies are processed.
+        for b in &mut self.bodies {
+            b.last_signal = std::mem::take(&mut b.voiced_signal);
+        }
         self.rebuild_body_grid();
         self.tick += 1;
     }

@@ -103,8 +103,10 @@ pub struct Body {
     pub last_visible_schema: u8,
     /// Bitmask of observable physical effects produced by this body this tick.
     pub last_visible_effects: u32,
-    /// Most recent involuntary/voluntary signal emitted.
+    /// Signal others can currently hear: made last tick, audible for exactly one decision.
     pub last_signal: ([u8; 4], u8),
+    /// Signal made during the current tick; becomes audible when the tick finishes.
+    pub voiced_signal: ([u8; 4], u8),
     /// Whether this body rested during the current tick.
     pub resting_this_tick: bool,
     /// Recent physical harm received this tick (feeds raw pain/fear/anger/unfairness).
@@ -187,6 +189,7 @@ impl Body {
             last_visible_schema: 255,
             last_visible_effects: 0,
             last_signal: ([0; 4], 0),
+            voiced_signal: ([0; 4], 0),
             resting_this_tick: false,
             harm_this_tick: 0.0,
             last_harmed_by: 0,
