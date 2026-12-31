@@ -1076,17 +1076,14 @@ impl GrowingIdeaMind {
         }
         let id = self.next_id;
         self.next_id += 1;
+        // Expect for oneself what was seen to happen to the other's body, and nothing more.
         let mut init_delta = [0.0f32; 5];
         if (effects & eff::ENERGY_ROSE) != 0 {
             init_delta[0] = 0.06;
         }
-        if (effects & (eff::WARMTH_ROSE | eff::FIRE_STARTED | eff::SHELTER_ROSE)) != 0 {
+        if (effects & eff::WARMTH_ROSE) != 0 {
             init_delta[1] = 0.05;
         }
-        if (effects & (eff::NEAR_NUTR_GAINED | eff::MATTER_SOFTENED)) != 0 {
-            init_delta[0] = init_delta[0].max(0.04);
-        }
-        // SHARP_ROSE and BOUND_COMPOSITE keep init_delta at 0.0 (enablers for backward chaining only).
         self.ideas.push(Idea {
             id,
             lineage_id: id,
@@ -2602,6 +2599,20 @@ mod tests {
         };
         for t in ActionTemplate::ALL {
             assert_eq!(first_memory(t), first_memory(ActionTemplate::Rest), "{t:?}");
+        }
+    }
+
+    /// Watching someone may show that their body gained something. It must never tell the watcher
+    /// what fire, shelter or a cracked shell is good for: that has to be lived.
+    #[test]
+    fn a_copied_action_promises_only_what_was_seen_to_happen_to_a_body() {
+        for bit in 0..32 {
+            let seen = 1u32 << bit;
+            let mut mind = GrowingIdeaMind::new();
+            mind.insert_social_primitive(ActionTemplate::Rest, seen, 0.03, 1, 0, 1);
+            let promises_something = mind.ideas[0].expected_delta != [0.0; 5];
+            let body_gained = seen & (eff::ENERGY_ROSE | eff::WARMTH_ROSE) != 0;
+            assert_eq!(promises_something, body_gained, "effect bit {bit}");
         }
     }
 }
