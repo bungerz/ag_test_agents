@@ -150,4 +150,9 @@ pub trait AutonomousMind: Send {
     fn decide(&mut self, perception: &Perception, rng_seed: u64) -> Action;
     fn observe_outcome(&mut self, next: &Perception);
     fn telemetry(&self) -> MindTelemetry;
+    /// Read-only scientific inspection hook: whether the mind currently retains an active idea
+    /// referencing the given motor schema index (never read by agents themselves).
+    fn has_active_template_idx(&self, _template_idx: usize) -> bool {
+        false
+    }
 }

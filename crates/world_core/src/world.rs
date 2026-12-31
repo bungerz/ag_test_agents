@@ -117,6 +117,16 @@ pub struct PendingForce {
     pub striker_mass: f32,
 }
 
+/// Record emitted whenever a biological birth occurs during a tick.
+#[derive(Clone, Copy, Debug)]
+pub struct BirthEvent {
+    pub slot_idx: usize,
+    pub body_id: u64,
+    pub generation: u32,
+    pub parent_a_id: u64,
+    pub parent_b_id: u64,
+}
+
 /// Complete physical simulation state.
 pub struct World {
     pub width: usize,
@@ -130,6 +140,16 @@ pub struct World {
     pub burning_objects: Vec<usize>,
     pub fauna_objects: Vec<usize>,
     pub bodies: Vec<Body>,
+    pub free_body_slots: Vec<usize>,
+    pub births_this_tick: Vec<BirthEvent>,
+    pub enable_reproduction: bool,
+    pub total_births: u64,
+    pub total_deaths: u64,
+    pub max_generation: u32,
+    /// Probability that newly shed/harvested food is hard-shelled (0.0 preserves Layer 1).
+    pub hard_nut_ratio: f32,
+    /// Optional mild-climate override for physical regime-shift experiments.
+    pub mild_climate_override: bool,
     pub pending_forces: Vec<PendingForce>,
     pub next_entity_id: u64,
     /// Aggregate world-level physical event counters for experiment reporting.
@@ -205,6 +225,14 @@ impl World {
             burning_objects: Vec::new(),
             fauna_objects: Vec::new(),
             bodies: Vec::new(),
+            free_body_slots: Vec::new(),
+            births_this_tick: Vec::new(),
+            enable_reproduction: false,
+            total_births: 0,
+            total_deaths: 0,
+            max_generation: 0,
+            hard_nut_ratio: 0.0,
+            mild_climate_override: false,
             pending_forces: Vec::new(),
             next_entity_id: 1,
             total_fire_starts: 0,
@@ -250,6 +278,9 @@ impl World {
     /// Global ambient base temperature curve for the current tick.
     #[inline]
     pub fn global_ambient_temp(&self) -> f32 {
+        if self.mild_climate_override {
+            return 0.60;
+        }
         let (base, swing, _, _, _, _) = self.preset.climate_params();
         let season_wave = (std::f32::consts::TAU * self.season_phase()).sin();
         let day_phase = ((self.tick % crate::scales::DAY_TICKS as u64) as f32)
@@ -333,12 +364,107 @@ impl World {
     }
 
     pub fn spawn_body(&mut self, x: usize, y: usize, dna: Dna, start_adult: bool) -> usize {
+        self.spawn_body_with_lineage(x, y, dna, start_adult, 0, [0, 0])
+            .expect("MAX_LIVING_BODIES exceeded in spawn_body")
+    }
+
+    pub fn spawn_body_with_lineage(
+        &mut self,
+        x: usize,
+        y: usize,
+        dna: Dna,
+        start_adult: bool,
+        generation: u32,
+        parent_ids: [u64; 2],
+    ) -> Option<usize> {
         let id = self.next_entity_id;
+        let body = Body::new_with_lineage(
+            id,
+            dna,
+            x.min(self.width - 1),
+            y.min(self.height - 1),
+            start_adult,
+            generation,
+            parent_ids,
+        );
+        let idx = if let Some(slot) = self.free_body_slots.pop() {
+            self.bodies[slot] = body;
+            slot
+        } else if self.bodies.len() < crate::scales::MAX_LIVING_BODIES {
+            let slot = self.bodies.len();
+            self.bodies.push(body);
+            slot
+        } else {
+            return None;
+        };
         self.next_entity_id += 1;
-        let idx = self.bodies.len();
-        self.bodies
-            .push(Body::new(id, dna, x.min(self.width - 1), y.min(self.height - 1), start_adult));
-        idx
+        if generation > self.max_generation {
+            self.max_generation = generation;
+        }
+        Some(idx)
+    }
+
+    /// Shifts physical nature regime (hard-shelled food share and seasonal cold).
+    /// Pure environment change — never touches living minds.
+    pub fn shift_resource_regime(&mut self, hard_nuts_present: bool, mild_climate: bool) {
+        self.hard_nut_ratio = if hard_nuts_present { 0.45 } else { 0.0 };
+        self.mild_climate_override = mild_climate;
+        if !hard_nuts_present {
+            for obj in &mut self.objects {
+                if obj.alive
+                    && (obj.kind == MatterKind::RawMatter || obj.kind == MatterKind::Composite)
+                    && obj.props.nutrition >= 0.25
+                    && obj.props.hardness >= 0.35
+                {
+                    obj.props.hardness = 0.14;
+                }
+            }
+        } else {
+            // Seed a fresh batch of hard-shelled nuts across existing mature plants.
+            let mut coords = Vec::new();
+            for obj in &self.objects {
+                if obj.alive && obj.kind == MatterKind::LivingPlant {
+                    coords.push((obj.x, obj.y));
+                    if coords.len() >= 120 {
+                        break;
+                    }
+                }
+            }
+            for (x, y) in coords {
+                if self.rng.next_f32() < 0.65 {
+                    let nut = MatterProps {
+                        mass: self.rng.next_range_f32(0.14, 0.28),
+                        hardness: self.rng.next_range_f32(0.58, 0.80),
+                        sharpness: 0.0,
+                        flexibility: 0.10,
+                        moisture: 0.20,
+                        nutrition: self.rng.next_range_f32(0.68, 0.92),
+                        decay: 0.0,
+                        temperature: self.tiles[self.tile_idx(x, y)].temp,
+                        viability: 0.72,
+                        durability: 0.45,
+                    };
+                    self.spawn_object(x, y, nut, MatterKind::RawMatter);
+                }
+            }
+        }
+        // Humid warm era dampens loose woody fuel; cold dry era dries it back out.
+        for obj in &mut self.objects {
+            if obj.alive
+                && obj.carried_by.is_none()
+                && obj.kind == MatterKind::RawMatter
+                && obj.props.nutrition <= 0.02
+                && obj.props.hardness >= 0.20
+                && obj.props.hardness <= 0.68
+            {
+                if mild_climate {
+                    obj.props.moisture = obj.props.moisture.max(0.45);
+                } else {
+                    obj.props.moisture = obj.props.moisture.min(0.18);
+                }
+            }
+        }
+        self.recompute_all_temperatures();
     }
 
     pub fn recompute_shelter_around(&mut self, cx: usize, cy: usize) {

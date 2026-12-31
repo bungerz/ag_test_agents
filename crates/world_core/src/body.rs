@@ -123,10 +123,33 @@ pub struct Body {
     pub bind_events: u32,
     pub harvest_events: u32,
     pub place_events: u32,
+    // --- Layer 2 multi-generation & plasticity fields ---
+    /// Biological generation counter (0 for initial founders).
+    pub generation: u32,
+    /// Biological parent entity IDs ([0, 0] for initial founders).
+    pub parent_ids: [u64; 2],
+    /// Remaining ticks before this body can reproduce again.
+    pub repro_cooldown: u32,
+    /// Accumulated childhood energy deficit [0.0, 1.0], permanently stunting adult ceiling up to 25%.
+    pub childhood_malnutrition: f32,
+    /// Total biological offspring produced.
+    pub children_born: u32,
 }
 
 impl Body {
     pub fn new(id: u64, dna: Dna, x: usize, y: usize, start_adult: bool) -> Self {
+        Self::new_with_lineage(id, dna, x, y, start_adult, 0, [0, 0])
+    }
+
+    pub fn new_with_lineage(
+        id: u64,
+        dna: Dna,
+        x: usize,
+        y: usize,
+        start_adult: bool,
+        generation: u32,
+        parent_ids: [u64; 2],
+    ) -> Self {
         let max_lifespan = ((LIFESPAN_TICKS as f32) * dna.lifespan_scale).round() as u32;
         let age_ticks = if start_adult {
             (max_lifespan as f32 * 0.14) as u32
@@ -143,7 +166,7 @@ impl Body {
             dna,
             x,
             y,
-            energy: 0.90,
+            energy: if start_adult { 0.90 } else { 0.72 },
             warmth: 0.85,
             integrity: 1.0,
             stamina: 1.0,
@@ -158,7 +181,11 @@ impl Body {
             last_signal: ([0; 4], 0),
             resting_this_tick: false,
             harm_this_tick: 0.0,
-            prev_homeostasis: [0.90, 0.85, 1.0, 1.0],
+            prev_homeostasis: if start_adult {
+                [0.90, 0.85, 1.0, 1.0]
+            } else {
+                [0.72, 0.85, 1.0, 1.0]
+            },
             feelings: FeelingState::default(),
             total_cold_damage: 0.0,
             total_energy_gained: 0.0,
@@ -169,6 +196,28 @@ impl Body {
             bind_events: 0,
             harvest_events: 0,
             place_events: 0,
+            generation,
+            parent_ids,
+            repro_cooldown: 0,
+            childhood_malnutrition: 0.0,
+            children_born: 0,
+        }
+    }
+
+    /// Adult strength ceiling shaped by DNA, childhood nutrition, and old-age senescence.
+    #[inline]
+    pub fn adult_strength_ceiling(&self) -> f32 {
+        let stunting = 1.0 - self.childhood_malnutrition.clamp(0.0, 1.0) * 0.25;
+        let base_cap = BASE_HUMAN_STRENGTH * self.dna.base_frame * 1.45 * stunting;
+        let sen_start = (self.max_lifespan as f32) * 0.80;
+        if (self.age_ticks as f32) > sen_start && self.max_lifespan > 0 {
+            let frac = ((self.age_ticks as f32 - sen_start)
+                / ((self.max_lifespan as f32 - sen_start).max(1.0)))
+            .clamp(0.0, 1.0);
+            let floor = BASE_HUMAN_STRENGTH * self.dna.base_frame * 0.65 * stunting;
+            (base_cap * (1.0 - frac) + floor * frac).max(floor)
+        } else {
+            base_cap
         }
     }
 
@@ -188,6 +237,8 @@ impl Body {
         mix(h, self.y as u64);
         mix(h, self.alive as u64);
         mix(h, self.age_ticks as u64);
+        mix(h, self.generation as u64);
+        mix(h, self.repro_cooldown as u64);
         mix(h, self.carrying.map(|v| v as u64 + 1).unwrap_or(0));
         mix(h, self.energy.to_bits() as u64);
         mix(h, self.warmth.to_bits() as u64);
@@ -195,5 +246,6 @@ impl Body {
         mix(h, self.stamina.to_bits() as u64);
         mix(h, self.strength.to_bits() as u64);
         mix(h, self.cold_acclimation.to_bits() as u64);
+        mix(h, self.childhood_malnutrition.to_bits() as u64);
     }
 }

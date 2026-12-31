@@ -1,24 +1,28 @@
 //! General material-attribute physics: heat, fire, rot, growth, shaping, binding,
 //! combined multi-person force, shelter buffering, path wear, and biology.
 
-use crate::body::DeathCause;
+use crate::body::{DeathCause, Dna};
 use crate::feelings::FeelingState;
 use crate::matter::{MatterKind, MatterProps};
 use crate::scales::{
     BASE_HUMAN_STRENGTH, BIND_MIN_FLEX, CHILDHOOD_TICKS, COLD_ACCLIMATION_RATE,
     COLD_DAMAGE_MAX_RATE, COLD_DAMAGE_THRESHOLD, COOK_TEMP, DAY_TICKS, DECAY_BASE_RATE,
     ENERGY_BURN_BASE, ENERGY_BURN_REST_MULT, FIRE_FUEL_BURN_RATE, FORCE_ENERGY_COST,
-    FORCE_STAMINA_COST, GERMINATION_CHANCE_PER_TICK, HEAL_RATE, IGNITION_TEMP, LIFT_RATIO,
-    MARK_WEATHER_RATE, MAX_PLANTS_PER_TILE, MAX_SHED_PER_TILE, MOVE_ENERGY_COST, MOVE_STAMINA_COST,
-    OBJECT_COOL_RATE, PASSIVE_STAMINA_RECOVERY, PATH_WEAR_DECAY, PATH_WEAR_STEP, PLANT_GROWTH_RATE,
-    REST_STAMINA_RECOVERY, STRENGTH_PLASTICITY_RATE, WARMTH_CONVERGENCE_RATE,
+    FORCE_STAMINA_COST, GERMINATION_CHANCE_PER_TICK, HEAL_RATE, IGNITION_TEMP, INFANCY_TICKS,
+    INFANT_NURSE_PARENT_COST, INFANT_NURSE_RATE, LIFT_RATIO, MARK_WEATHER_RATE, MAX_LIVING_BODIES,
+    MAX_PLANTS_PER_TILE, MAX_SHED_PER_TILE, MOVE_ENERGY_COST, MOVE_STAMINA_COST, OBJECT_COOL_RATE,
+    PASSIVE_STAMINA_RECOVERY, PATH_WEAR_DECAY, PATH_WEAR_STEP, PLANT_GROWTH_RATE,
+    REPRO_COOLDOWN_TICKS, REPRO_ENERGY_COST_PARTNER, REPRO_ENERGY_COST_PRIMARY, REPRO_MIN_AGE,
+    REPRO_MIN_ENERGY, REPRO_MIN_INTEGRITY, REPRO_MIN_WARMTH, REST_STAMINA_RECOVERY,
+    STRENGTH_PLASTICITY_RATE, WARMTH_CONVERGENCE_RATE,
 };
-use crate::world::{PendingForce, World, WorldAction};
+use crate::world::{BirthEvent, PendingForce, World, WorldAction};
 
 impl World {
     /// Prepares a new tick before bodies submit actions.
     pub fn begin_tick(&mut self) {
         self.pending_forces.clear();
+        self.births_this_tick.clear();
         for b in &mut self.bodies {
             if b.alive {
                 b.prev_homeostasis = b.homeostasis();
@@ -77,10 +81,18 @@ impl World {
         if dx == 0 && dy == 0 {
             return;
         }
-        let (x, y, carrying) = {
+        let (x, y, carrying, age_ticks, parent_ids) = {
             let b = &self.bodies[agent_idx];
-            (b.x, b.y, b.carrying)
+            (b.x, b.y, b.carrying, b.age_ticks, b.parent_ids)
         };
+        if age_ticks < INFANCY_TICKS && (parent_ids[0] != 0 || parent_ids[1] != 0) {
+            let has_living_parent = self.bodies.iter().any(|ob| {
+                ob.alive && (ob.id == parent_ids[0] || ob.id == parent_ids[1])
+            });
+            if has_living_parent {
+                return;
+            }
+        }
         let nx = x as i32 + dx;
         let ny = y as i32 + dy;
         if !self.in_bounds(nx, ny) {
@@ -263,8 +275,8 @@ impl World {
         b.energy = (b.energy - FORCE_ENERGY_COST).max(0.0);
         b.force_count += 1;
         b.last_action_tag = 6;
-        // Body plasticity: physical exertion slowly strengthens the body.
-        let adult_cap = BASE_HUMAN_STRENGTH * b.dna.base_frame * 1.45;
+        // Body plasticity: physical exertion slowly strengthens the body up to its biological ceiling.
+        let adult_cap = b.adult_strength_ceiling();
         if b.strength < adult_cap {
             b.strength = (b.strength + STRENGTH_PLASTICITY_RATE * 0.4).min(adult_cap);
         }
@@ -326,11 +338,22 @@ impl World {
                     let growth = self.objects[target].growth;
                     if growth >= 0.45 && total_force >= 0.55 {
                         let ti = self.tile_idx(tx, ty);
-                        if self.tiles[ti].objects.len() < MAX_SHED_PER_TILE + 3 {
+                        let edible_on_tile = self.tiles[ti]
+                            .objects
+                            .iter()
+                            .filter(|&&oidx| {
+                                let o = &self.objects[oidx];
+                                o.alive
+                                    && o.kind != MatterKind::LivingPlant
+                                    && !o.is_placed
+                                    && o.props.nutrition > 0.05
+                            })
+                            .count();
+                        if edible_on_tile < MAX_SHED_PER_TILE + 3 {
                             self.objects[target].growth = (growth - 0.35).max(0.15);
                             let roll = self.rng.next_f32();
-                            let drop_props = if roll < 0.55 {
-                                MatterProps {
+                            let drop_props_opt = if roll < 0.55 {
+                                Some(MatterProps {
                                     mass: 0.16,
                                     hardness: 0.18,
                                     sharpness: 0.0,
@@ -341,39 +364,58 @@ impl World {
                                     temperature: self.tiles[ti].temp,
                                     viability: 0.75,
                                     durability: 0.40,
-                                }
-                            } else if roll < 0.80 {
-                                MatterProps {
-                                    mass: 0.40,
-                                    hardness: 0.46,
-                                    sharpness: 0.10,
-                                    flexibility: 0.22,
-                                    moisture: 0.20,
-                                    nutrition: 0.0,
-                                    decay: 0.0,
-                                    temperature: self.tiles[ti].temp,
-                                    viability: 0.0,
-                                    durability: 0.65,
-                                }
+                                })
                             } else {
-                                MatterProps {
-                                    mass: 0.14,
-                                    hardness: 0.12,
-                                    sharpness: 0.0,
-                                    flexibility: 0.84,
-                                    moisture: 0.22,
-                                    nutrition: 0.0,
-                                    decay: 0.0,
-                                    temperature: self.tiles[ti].temp,
-                                    viability: 0.0,
-                                    durability: 0.62,
+                                let organic_clutter = self.tiles[ti]
+                                    .objects
+                                    .iter()
+                                    .filter(|&&oidx| {
+                                        let o = &self.objects[oidx];
+                                        o.alive
+                                            && !o.is_placed
+                                            && o.kind != MatterKind::LivingPlant
+                                            && o.kind != MatterKind::Fauna
+                                            && o.props.nutrition <= 0.02
+                                            && o.props.hardness < 0.70
+                                    })
+                                    .count();
+                                if organic_clutter >= 2 {
+                                    None
+                                } else if roll < 0.80 {
+                                    Some(MatterProps {
+                                        mass: 0.40,
+                                        hardness: 0.46,
+                                        sharpness: 0.10,
+                                        flexibility: 0.22,
+                                        moisture: if self.mild_climate_override { 0.48 } else { 0.20 },
+                                        nutrition: 0.0,
+                                        decay: 0.0,
+                                        temperature: self.tiles[ti].temp,
+                                        viability: 0.0,
+                                        durability: 0.65,
+                                    })
+                                } else {
+                                    Some(MatterProps {
+                                        mass: 0.14,
+                                        hardness: 0.12,
+                                        sharpness: 0.0,
+                                        flexibility: 0.84,
+                                        moisture: 0.22,
+                                        nutrition: 0.0,
+                                        decay: 0.0,
+                                        temperature: self.tiles[ti].temp,
+                                        viability: 0.0,
+                                        durability: 0.62,
+                                    })
                                 }
                             };
-                            if self
-                                .spawn_object(tx, ty, drop_props, MatterKind::RawMatter)
-                                .is_some()
-                            {
-                                self.bodies[primary_actor].harvest_events += 1;
+                            if let Some(drop_props) = drop_props_opt {
+                                if self
+                                    .spawn_object(tx, ty, drop_props, MatterKind::RawMatter)
+                                    .is_some()
+                                {
+                                    self.bodies[primary_actor].harvest_events += 1;
+                                }
                             }
                         }
                     }
@@ -686,7 +728,7 @@ impl World {
         let phase = (self.tick as usize) % stride;
         let mut to_germinate: Vec<(usize, usize, usize)> = Vec::new();
         let mut to_shed: Vec<(usize, usize)> = Vec::new();
-        let mut to_destroy: Vec<usize> = Vec::new();
+        let mut to_destroy: Vec<(usize, bool, usize, usize)> = Vec::new();
 
         let world_w = self.width;
         for idx in (phase..self.objects.len()).step_by(stride) {
@@ -714,13 +756,28 @@ impl World {
 
             match obj.kind {
                 MatterKind::LivingPlant => {
+                    // Natural multi-year plant senescence (prevents immortal trees from clogging world).
+                    let stress = if tile_temp < 0.25 || soil_m < 0.25 {
+                        1.5
+                    } else {
+                        1.0
+                    };
+                    obj.props.decay = (obj.props.decay
+                        + DECAY_BASE_RATE * 0.16 * stride as f32 * stress)
+                        .min(1.0);
+                    if obj.props.decay >= 0.98 {
+                        self.tiles[ti].soil_fertility =
+                            (self.tiles[ti].soil_fertility + 0.08).min(1.0);
+                        to_destroy.push((idx, true, obj.x, obj.y));
+                        continue;
+                    }
+
                     let warmth_ok = ((tile_temp - 0.25) / 0.35).clamp(0.0, 1.2);
                     let growth_step =
                         PLANT_GROWTH_RATE * stride as f32 * soil_m * soil_f * warmth_ok;
                     obj.growth = (obj.growth + growth_step).min(1.0);
                     if obj.growth >= 0.99
                         && tile_temp >= 0.36
-                        && self.tiles[ti].objects.len() < MAX_SHED_PER_TILE
                         && self.rng.next_f32() < 0.015
                     {
                         obj.growth = 0.72;
@@ -729,15 +786,37 @@ impl World {
                 }
                 MatterKind::RawMatter | MatterKind::Composite => {
                     // Decay is fast when moist and warm, dramatically slower when dry or cold.
+                    let moist_factor = 0.12 + obj.props.moisture * 1.4;
+                    let temp_factor = (tile_temp * 1.6).clamp(0.10, 1.4);
                     if obj.props.nutrition > 0.02 {
-                        let moist_factor = 0.12 + obj.props.moisture * 1.4;
-                        let temp_factor = (tile_temp * 1.6).clamp(0.10, 1.4);
                         let d_rate = DECAY_BASE_RATE * stride as f32 * moist_factor * temp_factor;
                         obj.props.decay = (obj.props.decay + d_rate).min(1.0);
                         if obj.props.decay >= 0.98 && obj.props.durability < 0.55 {
                             self.tiles[ti].soil_fertility =
                                 (self.tiles[ti].soil_fertility + 0.04).min(1.0);
-                            to_destroy.push(idx);
+                            to_destroy.push((idx, false, obj.x, obj.y));
+                            continue;
+                        }
+                    } else if obj.carried_by.is_none() && obj.props.hardness < 0.70 {
+                        // Humid warm era dampens loose woody fuel left outdoors.
+                        if self.mild_climate_override && obj.props.hardness >= 0.20 && obj.props.hardness <= 0.68 {
+                            obj.props.moisture = (obj.props.moisture + 0.025).min(0.52);
+                        }
+                        // Dead organic wood/fiber decomposes back into soil;
+                        // placed structures & bound composites last ~4.5x longer so ruins endure
+                        // without choking MAX_WORLD_OBJECTS over multi-decade runs.
+                        let mult = if obj.is_placed || obj.part_count > 1 {
+                            0.35
+                        } else {
+                            1.6
+                        };
+                        let d_rate =
+                            DECAY_BASE_RATE * mult * stride as f32 * moist_factor * temp_factor;
+                        obj.props.decay = (obj.props.decay + d_rate).min(1.0);
+                        if obj.props.decay >= 0.98 {
+                            self.tiles[ti].soil_fertility =
+                                (self.tiles[ti].soil_fertility + 0.03).min(1.0);
+                            to_destroy.push((idx, false, obj.x, obj.y));
                             continue;
                         }
                     }
@@ -757,12 +836,57 @@ impl World {
             }
         }
 
-        for idx in to_destroy {
+        for (idx, was_plant, px, py) in to_destroy {
             self.destroy_object(idx);
+            if was_plant {
+                let ti = self.tile_idx(px, py);
+                let organic_clutter = self.tiles[ti]
+                    .objects
+                    .iter()
+                    .filter(|&&oidx| {
+                        let o = &self.objects[oidx];
+                        o.alive
+                            && !o.is_placed
+                            && o.kind != MatterKind::LivingPlant
+                            && o.kind != MatterKind::Fauna
+                            && o.props.nutrition <= 0.02
+                            && o.props.hardness < 0.70
+                    })
+                    .count();
+                if organic_clutter < 2 {
+                    let fallen_wood = MatterProps {
+                        mass: 0.45,
+                        hardness: 0.46,
+                        sharpness: 0.06,
+                        flexibility: 0.22,
+                        moisture: if self.mild_climate_override { 0.48 } else { 0.20 },
+                        nutrition: 0.0,
+                        decay: 0.0,
+                        temperature: self.tiles[ti].temp,
+                        viability: 0.0,
+                        durability: 0.62,
+                    };
+                    self.spawn_object(px, py, fallen_wood, MatterKind::RawMatter);
+                }
+            }
         }
         for (seed_idx, x, y) in to_germinate {
             let ti = self.tile_idx(x, y);
             if (self.tiles[ti].plant_count as usize) >= MAX_PLANTS_PER_TILE {
+                continue;
+            }
+            // Canopy shading competition: seeds only sprout where 3x3 neighborhood has <= 2 plants.
+            let min_x = x.saturating_sub(1);
+            let max_x = (x + 1).min(self.width - 1);
+            let min_y = y.saturating_sub(1);
+            let max_y = (y + 1).min(self.height - 1);
+            let mut neighbor_plants = 0usize;
+            for ny in min_y..=max_y {
+                for nx in min_x..=max_x {
+                    neighbor_plants += self.tiles[self.tile_idx(nx, ny)].plant_count as usize;
+                }
+            }
+            if neighbor_plants > 2 {
                 continue;
             }
             self.destroy_object(seed_idx);
@@ -785,7 +909,39 @@ impl World {
         }
         for (x, y) in to_shed {
             let ti = self.tile_idx(x, y);
+            let edible_on_tile = self.tiles[ti]
+                .objects
+                .iter()
+                .filter(|&&oidx| {
+                    let o = &self.objects[oidx];
+                    o.alive
+                        && o.kind != MatterKind::LivingPlant
+                        && !o.is_placed
+                        && o.props.nutrition > 0.05
+                })
+                .count();
+            if edible_on_tile >= 2 {
+                continue;
+            }
             let roll = self.rng.next_f32();
+            if roll >= 0.70 {
+                let organic_clutter = self.tiles[ti]
+                    .objects
+                    .iter()
+                    .filter(|&&oidx| {
+                        let o = &self.objects[oidx];
+                        o.alive
+                            && !o.is_placed
+                            && o.kind != MatterKind::LivingPlant
+                            && o.kind != MatterKind::Fauna
+                            && o.props.nutrition <= 0.02
+                            && o.props.hardness < 0.70
+                    })
+                    .count();
+                if organic_clutter >= 2 {
+                    continue;
+                }
+            }
             let props = if roll < 0.70 {
                 MatterProps {
                     mass: 0.16,
@@ -805,7 +961,7 @@ impl World {
                     hardness: 0.46,
                     sharpness: 0.08,
                     flexibility: 0.25,
-                    moisture: 0.18,
+                    moisture: if self.mild_climate_override { 0.48 } else { 0.18 },
                     nutrition: 0.0,
                     decay: 0.0,
                     temperature: self.tiles[ti].temp,
@@ -848,20 +1004,27 @@ impl World {
     }
 
     fn step_bodies(&mut self) {
-        // Pre-count living positions cheaply via per-body scan (fast for <= 400 bodies).
+        // Pre-count living positions cheaply via per-body scan (fast for <= 256 bodies).
         let n_bodies = self.bodies.len();
-        let positions: Vec<(usize, usize, bool, bool)> = self
+        let positions: Vec<(u64, usize, usize, bool, bool, f32, f32)> = self
             .bodies
             .iter()
             .map(|b| {
                 (
+                    b.id,
                     b.x,
                     b.y,
                     b.alive,
                     b.age_ticks < CHILDHOOD_TICKS && b.feelings.comfort < 0.55,
+                    b.energy,
+                    b.warmth,
                 )
             })
             .collect();
+
+        let mut living_count = positions.iter().filter(|p| p.3).count();
+        let mut nurse_transfers: Vec<(usize, usize, f32)> = Vec::new();
+        let mut newly_dead: Vec<(usize, usize, usize)> = Vec::new();
 
         for i in 0..n_bodies {
             if !self.bodies[i].alive {
@@ -884,12 +1047,55 @@ impl World {
 
             let b = &mut self.bodies[i];
             b.age_ticks += 1;
+            if b.repro_cooldown > 0 {
+                b.repro_cooldown -= 1;
+            }
 
-            // Childhood strength ramp up to adult baseline.
+            // Childhood strength growth & malnutrition plasticity.
             if b.age_ticks < CHILDHOOD_TICKS {
+                if b.energy < 0.35 {
+                    b.childhood_malnutrition = (b.childhood_malnutrition + 0.004).min(1.0);
+                }
+                let stunting = 1.0 - b.childhood_malnutrition * 0.25;
                 let frac = b.age_ticks as f32 / CHILDHOOD_TICKS as f32;
-                let target_s = BASE_HUMAN_STRENGTH * b.dna.base_frame * (0.35 + 0.65 * frac);
+                let target_s = BASE_HUMAN_STRENGTH * b.dna.base_frame * stunting * (0.35 + 0.65 * frac);
                 b.strength = b.strength.max(target_s);
+            } else {
+                // Old-age senescence gently caps strength above 80% of lifespan.
+                let cap = b.adult_strength_ceiling();
+                if b.strength > cap {
+                    b.strength = (b.strength - 0.002).max(cap);
+                }
+            }
+
+            // Mammalian infancy nursing & carrying check against living biological parents.
+            if b.age_ticks < INFANCY_TICKS {
+                let p0 = b.parent_ids[0];
+                let p1 = b.parent_ids[1];
+                if p0 != 0 || p1 != 0 {
+                    let mut chosen: Option<(usize, usize, usize, f32, f32)> = None;
+                    for (j, &(oid, ox, oy, oalive, _, oenergy, owarmth)) in
+                        positions.iter().enumerate()
+                    {
+                        if j == i || !oalive {
+                            continue;
+                        }
+                        if oid == p0 {
+                            chosen = Some((j, ox, oy, oenergy, owarmth));
+                            break;
+                        } else if oid == p1 && chosen.is_none() {
+                            chosen = Some((j, ox, oy, oenergy, owarmth));
+                        }
+                    }
+                    if let Some((pj, px, py, penergy, pwarmth)) = chosen {
+                        // Helpless infant stays physically carried with living parent.
+                        b.x = px;
+                        b.y = py;
+                        if b.energy < 0.85 && penergy > 0.42 {
+                            nurse_transfers.push((i, pj, pwarmth));
+                        }
+                    }
+                }
             }
 
             // Thermal equilibrium with ambient tile, shelter, cold tolerance, acclimation, and carried heat.
@@ -956,13 +1162,14 @@ impl World {
                     obj.y = by;
                     self.tiles[ti].objects.push(cidx);
                 }
+                newly_dead.push((i, bx, by));
                 continue;
             }
 
             // Nearby body scan for raw closeness & care feelings.
             let mut nearby_bodies = 0usize;
             let mut nearby_young_distressed = false;
-            for (j, &(ox, oy, oalive, oyoung)) in positions.iter().enumerate() {
+            for (j, &(_, ox, oy, oalive, oyoung, _, _)) in positions.iter().enumerate() {
                 if j == i || !oalive {
                     continue;
                 }
@@ -991,6 +1198,118 @@ impl World {
                 nearby_young_distressed,
                 novelty,
             );
+        }
+
+        // Apply nursing energy/warmth transfers after main pass.
+        for (infant_idx, parent_idx, parent_warmth) in nurse_transfers {
+            if self.bodies[infant_idx].alive
+                && self.bodies[parent_idx].alive
+                && self.bodies[parent_idx].energy > 0.42
+            {
+                self.bodies[parent_idx].energy =
+                    (self.bodies[parent_idx].energy - INFANT_NURSE_PARENT_COST).max(0.0);
+                let inf = &mut self.bodies[infant_idx];
+                inf.energy = (inf.energy + INFANT_NURSE_RATE).min(0.85);
+                inf.warmth = (inf.warmth + (parent_warmth - inf.warmth).max(0.0) * 0.04).min(1.0);
+            }
+        }
+
+        // Process deaths: recycle slots & return nutrients to soil.
+        for (slot_idx, dx, dy) in newly_dead {
+            self.total_deaths += 1;
+            living_count = living_count.saturating_sub(1);
+            let ti = self.tile_idx(dx, dy);
+            self.tiles[ti].soil_fertility = (self.tiles[ti].soil_fertility + 0.05).min(1.0);
+            if self.enable_reproduction {
+                self.free_body_slots.push(slot_idx);
+            }
+        }
+
+        // Biological reproduction (only when enabled in Layer 2+).
+        if self.enable_reproduction && living_count < MAX_LIVING_BODIES {
+            let max_scan = self.bodies.len();
+            let mut eligible = Vec::new();
+            for i in 0..max_scan {
+                let b = &self.bodies[i];
+                let max_repro_age = (b.max_lifespan * 82) / 100;
+                if b.alive
+                    && b.age_ticks >= REPRO_MIN_AGE
+                    && b.age_ticks <= max_repro_age
+                    && b.repro_cooldown == 0
+                    && b.energy >= REPRO_MIN_ENERGY
+                    && b.warmth >= REPRO_MIN_WARMTH
+                    && b.integrity >= REPRO_MIN_INTEGRITY
+                {
+                    eligible.push(i);
+                }
+            }
+
+            let mut used = vec![false; max_scan];
+            for idx_pos in 0..eligible.len() {
+                if living_count >= MAX_LIVING_BODIES {
+                    break;
+                }
+                let a = eligible[idx_pos];
+                if used[a] || !self.bodies[a].alive || self.bodies[a].repro_cooldown > 0 {
+                    continue;
+                }
+                let (ax, ay) = (self.bodies[a].x, self.bodies[a].y);
+                let mut partner_opt = None;
+                for &b in eligible.iter().skip(idx_pos + 1) {
+                    if used[b] || !self.bodies[b].alive || self.bodies[b].repro_cooldown > 0 {
+                        continue;
+                    }
+                    if self.bodies[b].x.abs_diff(ax) <= 4 && self.bodies[b].y.abs_diff(ay) <= 4 {
+                        partner_opt = Some(b);
+                        break;
+                    }
+                }
+                if let Some(b) = partner_opt {
+                    used[a] = true;
+                    used[b] = true;
+                    let (dna_a, id_a, gen_a) = (
+                        self.bodies[a].dna,
+                        self.bodies[a].id,
+                        self.bodies[a].generation,
+                    );
+                    let (dna_b, id_b, gen_b) = (
+                        self.bodies[b].dna,
+                        self.bodies[b].id,
+                        self.bodies[b].generation,
+                    );
+                    self.bodies[a].energy =
+                        (self.bodies[a].energy - REPRO_ENERGY_COST_PRIMARY).max(0.15);
+                    self.bodies[a].repro_cooldown = REPRO_COOLDOWN_TICKS;
+                    self.bodies[a].children_born += 1;
+
+                    self.bodies[b].energy =
+                        (self.bodies[b].energy - REPRO_ENERGY_COST_PARTNER).max(0.15);
+                    self.bodies[b].repro_cooldown = REPRO_COOLDOWN_TICKS / 4;
+                    self.bodies[b].children_born += 1;
+
+                    let child_dna = Dna::inherit(&dna_a, &dna_b, &mut self.rng);
+                    let child_gen = gen_a.max(gen_b) + 1;
+                    if let Some(slot_idx) = self.spawn_body_with_lineage(
+                        ax,
+                        ay,
+                        child_dna,
+                        false,
+                        child_gen,
+                        [id_a, id_b],
+                    ) {
+                        let body_id = self.bodies[slot_idx].id;
+                        self.births_this_tick.push(BirthEvent {
+                            slot_idx,
+                            body_id,
+                            generation: child_gen,
+                            parent_a_id: id_a,
+                            parent_b_id: id_b,
+                        });
+                        self.total_births += 1;
+                        living_count += 1;
+                    }
+                }
+            }
         }
     }
 }

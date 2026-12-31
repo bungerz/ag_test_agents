@@ -13,4 +13,4 @@ pub use body::{Body, DeathCause, Dna};
 pub use feelings::FeelingState;
 pub use matter::{MatterKind, MatterObject, MatterProps, SurfaceMarks};
 pub use rng::SeededRng;
-pub use world::{PendingForce, Tile, World, WorldAction, WorldPreset};
+pub use world::{BirthEvent, PendingForce, Tile, World, WorldAction, WorldPreset};

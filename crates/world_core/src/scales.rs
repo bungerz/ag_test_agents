@@ -72,8 +72,28 @@ pub const BIND_MIN_FLEX: f32 = 0.45;
 pub const STRENGTH_PLASTICITY_RATE: f32 = 0.0025;
 pub const COLD_ACCLIMATION_RATE: f32 = 0.06 / YEAR_TICKS as f32;
 /// Maximum active objects kept per world to maintain flat memory/speed.
-pub const MAX_WORLD_OBJECTS: usize = 2400;
+pub const MAX_WORLD_OBJECTS: usize = 4800;
 /// Maximum living plants per tile before crowding suppresses germination.
 pub const MAX_PLANTS_PER_TILE: usize = 1;
 /// Maximum items stacked on a tile before crowding slows plant shedding.
 pub const MAX_SHED_PER_TILE: usize = 4;
+
+// --- Layer 2 derived biological reproduction & infancy ratios ---
+/// Early helpless infancy window eligible for mammalian nursing.
+pub const INFANCY_TICKS: u32 = CHILDHOOD_TICKS / 2;
+/// Minimum reproductive maturity age.
+pub const REPRO_MIN_AGE: u32 = CHILDHOOD_TICKS;
+/// Cooldown between births derived from YEAR_TICKS.
+pub const REPRO_COOLDOWN_TICKS: u32 = YEAR_TICKS / 3;
+/// Biological condition thresholds for reproduction.
+pub const REPRO_MIN_ENERGY: f32 = 0.62;
+pub const REPRO_MIN_WARMTH: f32 = 0.42;
+pub const REPRO_MIN_INTEGRITY: f32 = 0.65;
+/// Metabolic cost of bringing a newborn into the world.
+pub const REPRO_ENERGY_COST_PRIMARY: f32 = 0.20;
+pub const REPRO_ENERGY_COST_PARTNER: f32 = 0.05;
+/// Mammalian nursing energy transfer per tick from adjacent biological parent.
+pub const INFANT_NURSE_RATE: f32 = 0.008;
+pub const INFANT_NURSE_PARENT_COST: f32 = 0.005;
+/// Hard RAM safety ceiling on body slots in one world.
+pub const MAX_LIVING_BODIES: usize = 256;

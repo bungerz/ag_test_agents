@@ -69,6 +69,7 @@ pub mod eff {
     pub const WARM_CLOSER: u32 = 1 << 17;
     pub const MOVED: u32 = 1 << 18;
     pub const NEAR_NUTR_GAINED: u32 = 1 << 19;
+    pub const MATTER_SOFTENED: u32 = 1 << 20;
 }
 
 /// Encodes raw sensory perception into a compact situation bitmask.

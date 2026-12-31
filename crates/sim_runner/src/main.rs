@@ -2,9 +2,11 @@
 
 mod bench;
 mod bridge;
+mod layer2;
 mod runner;
 
 use bench::run_speed_bench;
+use layer2::{layer2_reports_to_json, run_layer2_suite, run_mill_principle_suite};
 use runner::{reports_to_json, run_layer1_suite, MindKind};
 use std::env;
 use std::fs;
@@ -59,17 +61,36 @@ fn main() {
         }
     }
 
-    if suite.as_deref() == Some("layer1") {
-        let reports = run_layer1_suite(worlds);
-        if let Some(path) = json_out {
-            fs::write(&path, reports_to_json(&reports)).expect("failed writing json output");
-            println!("Wrote JSON report to {}", path);
+    match suite.as_deref() {
+        Some("layer1") => {
+            let reports = run_layer1_suite(worlds);
+            if let Some(ref path) = json_out {
+                fs::write(path, reports_to_json(&reports)).expect("failed writing json output");
+                println!("Wrote JSON report to {}", path);
+            }
+            print_layer1_summary(&reports);
         }
-        print_layer1_summary(&reports);
+        Some("layer2") => {
+            let reports = run_layer2_suite(worlds);
+            let mill = run_mill_principle_suite();
+            if let Some(ref path) = json_out {
+                fs::write(path, layer2_reports_to_json(&reports, &mill))
+                    .expect("failed writing json output");
+                println!("Wrote JSON report to {}", path);
+            }
+            print_layer2_summary(&reports, &mill);
+        }
+        Some("mill") => {
+            let mill = run_mill_principle_suite();
+            print_mill_summary(&mill);
+        }
+        _ => {}
     }
 
     if !bench_speed && suite.is_none() {
-        eprintln!("Usage: sim_runner [--bench-speed] [--suite layer1 --worlds 10] [--json-out path]");
+        eprintln!(
+            "Usage: sim_runner [--bench-speed] [--suite layer1|layer2|mill --worlds 10] [--json-out path]"
+        );
     }
 }
 
@@ -233,6 +254,244 @@ fn print_layer1_summary(reports: &[runner::WorldRunReport]) {
             chunk_worlds,
             g_sub.len(),
             if gate_chunks { "PASS" } else { "FAIL" }
+        );
+    }
+}
+
+fn print_layer2_summary(reports: &[layer2::Layer2WorldReport], mill: &[layer2::MillPhaseReport]) {
+    println!(
+        "=== LAYER 2 MULTI-GENERATION RESULTS ({} runs, 12,000 ticks = 25 years) ===",
+        reports.len()
+    );
+    println!(
+        "{:<17} {:<13} {:>4} {:>4} {:>4} {:>5} {:>5} {:>4} {:>5} {:>5} {:>5} {:>5} {:>5} {:>5} {:>5} {:>5}",
+        "preset", "mind", "end", "max", "mgen", "birth", "death", "slot", "objs", "plnt", "food", "e_us", "l_us", "forg", "c_tol", "acc"
+    );
+    for r in reports {
+        println!(
+            "{:<17} {:<13} {:>4} {:>4} {:>4} {:>5} {:>5} {:>4} {:>5} {:>5} {:>5} {:>5.2} {:>5.2} {:>5} {:>5.3} {:>5.3}",
+            r.preset,
+            r.mind,
+            r.final_living,
+            r.max_living,
+            r.max_generation,
+            r.total_births,
+            r.total_deaths,
+            r.final_body_vec_len,
+            r.final_objects,
+            r.final_plants,
+            r.final_edible_items,
+            r.early_us_per_agent_tick,
+            r.late_us_per_agent_tick,
+            r.total_forgotten_across_lives,
+            r.final_cold_tol,
+            r.mean_final_cold_acclimation,
+        );
+    }
+
+    println!("\n=== AGGREGATE BY MIND ===");
+    for kind in [MindKind::GrowingIdea, MindKind::SimpleReflex, MindKind::Random] {
+        let sub: Vec<_> = reports.iter().filter(|r| r.mind == kind.name()).collect();
+        if sub.is_empty() {
+            continue;
+        }
+        let n = sub.len() as f32;
+        let survived = sub.iter().filter(|r| r.final_living > 0).count();
+        let mean_end = sub.iter().map(|r| r.final_living as f32).sum::<f32>() / n;
+        let mean_mgen = sub.iter().map(|r| r.max_generation as f32).sum::<f32>() / n;
+        let max_mgen = sub.iter().map(|r| r.max_generation).max().unwrap_or(0);
+        let hits_cap = sub.iter().filter(|r| r.hit_pop_cap).count();
+        let births: u64 = sub.iter().map(|r| r.total_births).sum();
+        let deaths: u64 = sub.iter().map(|r| r.total_deaths).sum();
+        let forg: u64 = sub.iter().map(|r| r.total_forgotten_across_lives).sum();
+        let g0_ct = sub.iter().map(|r| r.gen0_cold_tol).sum::<f32>() / n;
+        let f_ct = sub.iter().filter(|r| r.final_living > 0).map(|r| r.final_cold_tol).sum::<f32>()
+            / survived.max(1) as f32;
+        let f_acc = sub
+            .iter()
+            .filter(|r| r.final_living > 0)
+            .map(|r| r.mean_final_cold_acclimation)
+            .sum::<f32>()
+            / survived.max(1) as f32;
+        let f_mal = sub
+            .iter()
+            .filter(|r| r.final_living > 0)
+            .map(|r| r.mean_childhood_malnutrition)
+            .sum::<f32>()
+            / survived.max(1) as f32;
+        let f_str = sub
+            .iter()
+            .filter(|r| r.final_living > 0)
+            .map(|r| r.mean_final_strength)
+            .sum::<f32>()
+            / survived.max(1) as f32;
+        let e_us = sub
+            .iter()
+            .filter(|r| r.early_us_per_agent_tick > 0.0)
+            .map(|r| r.early_us_per_agent_tick)
+            .sum::<f64>()
+            / sub
+                .iter()
+                .filter(|r| r.early_us_per_agent_tick > 0.0)
+                .count()
+                .max(1) as f64;
+        let l_us = sub
+            .iter()
+            .filter(|r| r.late_us_per_agent_tick > 0.0)
+            .map(|r| r.late_us_per_agent_tick)
+            .sum::<f64>()
+            / sub
+                .iter()
+                .filter(|r| r.late_us_per_agent_tick > 0.0)
+                .count()
+                .max(1) as f64;
+        println!(
+            "{:<13}: persisted={}/{} end_pop={:.1} max_gen_mean={:.1} best_gen={} cap_hits={}/{} | births={} deaths={} forg={} | DNA cold_tol {:.3}->{:.3} | plast[str={:.3} acc={:.3} mal={:.3}] | speed {:.2}->{:.2} us/at",
+            kind.name(),
+            survived,
+            sub.len(),
+            mean_end,
+            mean_mgen,
+            max_mgen,
+            hits_cap,
+            sub.len(),
+            births,
+            deaths,
+            forg,
+            g0_ct,
+            f_ct,
+            f_str,
+            f_acc,
+            f_mal,
+            e_us,
+            l_us
+        );
+    }
+
+    print_mill_summary(mill);
+
+    let gi: Vec<_> = reports
+        .iter()
+        .filter(|r| r.mind == MindKind::GrowingIdea.name())
+        .collect();
+    if !gi.is_empty() {
+        let persisted = gi.iter().filter(|r| r.final_living > 0).count();
+        let best_gen = gi.iter().map(|r| r.max_generation).max().unwrap_or(0);
+        let max_slots = gi.iter().map(|r| r.final_body_vec_len).max().unwrap_or(0);
+        let e_us_vals: Vec<f64> = gi
+            .iter()
+            .filter(|r| r.early_us_per_agent_tick > 0.0 && r.late_us_per_agent_tick > 0.0)
+            .map(|r| r.early_us_per_agent_tick)
+            .collect();
+        let l_us_vals: Vec<f64> = gi
+            .iter()
+            .filter(|r| r.early_us_per_agent_tick > 0.0 && r.late_us_per_agent_tick > 0.0)
+            .map(|r| r.late_us_per_agent_tick)
+            .collect();
+        let mean_e = if !e_us_vals.is_empty() {
+            e_us_vals.iter().sum::<f64>() / e_us_vals.len() as f64
+        } else {
+            0.0
+        };
+        let mean_l = if !l_us_vals.is_empty() {
+            l_us_vals.iter().sum::<f64>() / l_us_vals.len() as f64
+        } else {
+            0.0
+        };
+        let speed_ratio = if mean_e > 0.0 { mean_l / mean_e } else { 0.0 };
+        let total_forg: u64 = gi.iter().map(|r| r.total_forgotten_across_lives).sum();
+
+        let (m_drop, m_rec) = mill_metrics(mill);
+        println!("\n=== PRE-COMMITTED LAYER 2 GATES ===");
+        println!(
+            "1. Persistence >= 7/10 worlds & max_gen >= 15 ({}/10, best_gen={}): {}",
+            persisted,
+            best_gen,
+            if persisted >= 7 && best_gen >= 15 {
+                "PASS"
+            } else {
+                "FAIL"
+            }
+        );
+        println!(
+            "2. Flat speed (<=1.25x) & bounded slots (<=256) (slots={}, ratio={:.2}x): {}",
+            max_slots,
+            speed_ratio,
+            if max_slots <= world_core::scales::MAX_LIVING_BODIES && speed_ratio <= 1.25 && mean_l > 0.0 {
+                "PASS"
+            } else {
+                "FAIL"
+            }
+        );
+        println!(
+            "3. Natural forgetting in living worlds (total_forgotten={}): {}",
+            total_forg,
+            if total_forg > 0 { "PASS" } else { "FAIL" }
+        );
+        println!(
+            "4. Mill Principle resource shift (>=50% drop in P2 & recovery in P3): drop={:.1}%, recovered={}: {}",
+            m_drop * 100.0,
+            m_rec,
+            if m_drop >= 0.50 && m_rec { "PASS" } else { "FAIL" }
+        );
+    }
+}
+
+fn mill_metrics(mill: &[layer2::MillPhaseReport]) -> (f32, bool) {
+    if mill.is_empty() {
+        return (0.0, false);
+    }
+    let n = mill.len() as f32;
+    let p1 = mill.iter().map(|m| m.p1_crush_idea_frac + m.p1_fire_idea_frac).sum::<f32>() / (2.0 * n);
+    let p2 = mill.iter().map(|m| m.p2_crush_idea_frac + m.p2_fire_idea_frac).sum::<f32>() / (2.0 * n);
+    let p3 = mill.iter().map(|m| m.p3_crush_idea_frac + m.p3_fire_idea_frac).sum::<f32>() / (2.0 * n);
+    let drop = if p1 > 0.001 { (p1 - p2) / p1 } else { 0.0 };
+    (drop, p3 > p2)
+}
+
+fn print_mill_summary(mill: &[layer2::MillPhaseReport]) {
+    println!("\n=== MILL PRINCIPLE 3-PHASE SHIFT (P1 hard+cold -> P2 soft+mild -> P3 hard+cold) ===");
+    println!(
+        "{:<17} {:>4}/{:>4}/{:>4} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>6}",
+        "preset", "p1n", "p2n", "p3n", "cr1%", "cr2%", "cr3%", "fr1%", "fr2%", "fr3%", "forg"
+    );
+    for m in mill {
+        println!(
+            "{:<17} {:>4}/{:>4}/{:>4} {:>6.1}% {:>6.1}% {:>6.1}% {:>6.1}% {:>6.1}% {:>6.1}% {:>6}",
+            m.preset,
+            m.p1_living,
+            m.p2_living,
+            m.p3_living,
+            m.p1_crush_idea_frac * 100.0,
+            m.p2_crush_idea_frac * 100.0,
+            m.p3_crush_idea_frac * 100.0,
+            m.p1_fire_idea_frac * 100.0,
+            m.p2_fire_idea_frac * 100.0,
+            m.p3_fire_idea_frac * 100.0,
+            m.total_forgotten,
+        );
+    }
+    if !mill.is_empty() {
+        let n = mill.len() as f32;
+        let c1 = mill.iter().map(|m| m.p1_crush_idea_frac).sum::<f32>() / n * 100.0;
+        let c2 = mill.iter().map(|m| m.p2_crush_idea_frac).sum::<f32>() / n * 100.0;
+        let c3 = mill.iter().map(|m| m.p3_crush_idea_frac).sum::<f32>() / n * 100.0;
+        let f1 = mill.iter().map(|m| m.p1_fire_idea_frac).sum::<f32>() / n * 100.0;
+        let f2 = mill.iter().map(|m| m.p2_fire_idea_frac).sum::<f32>() / n * 100.0;
+        let f3 = mill.iter().map(|m| m.p3_fire_idea_frac).sum::<f32>() / n * 100.0;
+        let s1 = mill.iter().map(|m| m.p1_shape_per_1k).sum::<f32>() / n;
+        let s2 = mill.iter().map(|m| m.p2_shape_per_1k).sum::<f32>() / n;
+        let s3 = mill.iter().map(|m| m.p3_shape_per_1k).sum::<f32>() / n;
+        let fr1 = mill.iter().map(|m| m.p1_fire_per_1k).sum::<f32>() / n;
+        let fr2 = mill.iter().map(|m| m.p2_fire_per_1k).sum::<f32>() / n;
+        let fr3 = mill.iter().map(|m| m.p3_fire_per_1k).sum::<f32>() / n;
+        println!(
+            "MEAN ideas:  crush {:.1}% -> {:.1}% -> {:.1}% | fire {:.1}% -> {:.1}% -> {:.1}%",
+            c1, c2, c3, f1, f2, f3
+        );
+        println!(
+            "MEAN /1k at: shape {:.2} -> {:.2} -> {:.2} | fire {:.2} -> {:.2} -> {:.2}",
+            s1, s2, s3, fr1, fr2, fr3
         );
     }
 }

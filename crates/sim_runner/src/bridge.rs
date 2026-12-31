@@ -88,12 +88,19 @@ pub fn fill_perception(
     let max_y = (by + VIEW_RADIUS).min(world.height - 1);
     for ty in min_y..=max_y {
         let row = ty * world.width;
+        let dy = ty.abs_diff(by);
         for tx in min_x..=max_x {
+            let distant = tx.abs_diff(bx).max(dy) >= 2;
             let t = &world.tiles[row + tx];
+            let mut pushed = 0usize;
             for &oidx in &t.objects {
                 let obj = &world.objects[oidx];
                 if obj.alive {
                     out.local_objects.push(to_matter_view(oidx, obj, bx, by));
+                    pushed += 1;
+                    if distant && pushed >= 3 {
+                        break;
+                    }
                 }
             }
         }

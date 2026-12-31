@@ -42,6 +42,7 @@ pub struct GrowingIdeaMind {
     prev_carrying_sharp: f32,
     prev_carrying_parts: u8,
     prev_had_warm: bool,
+    prev_adj_usable_nutr: f32,
     has_prev: bool,
     last_template: Option<ActionTemplate>,
     last_idea_id: Option<u64>,
@@ -84,6 +85,7 @@ impl GrowingIdeaMind {
             prev_carrying_sharp: 0.0,
             prev_carrying_parts: 0,
             prev_had_warm: false,
+            prev_adj_usable_nutr: 0.0,
             has_prev: false,
             last_template: None,
             last_idea_id: None,
@@ -102,6 +104,47 @@ impl GrowingIdeaMind {
     #[inline]
     fn find_idea_idx(&self, id: u64) -> Option<usize> {
         self.ideas.iter().position(|it| it.id == id)
+    }
+
+    /// Recursively refreshes an active idea and any constituent chunk children.
+    fn refresh_idea_tree(&mut self, id: u64, boost: f32, depth_guard: u8) {
+        if depth_guard > 4 {
+            return;
+        }
+        let Some(idx) = self.find_idea_idx(id) else {
+            return;
+        };
+        self.ideas[idx].freshness = (self.ideas[idx].freshness + boost).min(1.0);
+        if let IdeaBody::Chunk([a, b]) = self.ideas[idx].body {
+            self.refresh_idea_tree(a, boost * 0.8, depth_guard + 1);
+            self.refresh_idea_tree(b, boost * 0.8, depth_guard + 1);
+        }
+    }
+
+    fn idea_contains_template(&self, id: u64, target: ActionTemplate, depth_guard: u8) -> bool {
+        if depth_guard > 4 {
+            return false;
+        }
+        let Some(idx) = self.find_idea_idx(id) else {
+            return false;
+        };
+        match self.ideas[idx].body {
+            IdeaBody::Primitive(t) => t == target,
+            IdeaBody::Chunk([a, b]) => {
+                self.idea_contains_template(a, target, depth_guard + 1)
+                    || self.idea_contains_template(b, target, depth_guard + 1)
+            }
+        }
+    }
+
+    /// Read-only scientific inspection: whether an active, currently-valued idea uses `t`.
+    pub fn has_active_template(&self, t: ActionTemplate) -> bool {
+        self.ideas.iter().any(|it| {
+            let useful = it.reality_score > 0.02
+                || it.expected_delta[0] > 0.015
+                || it.expected_delta[1] > 0.015;
+            it.freshness > 0.15 && useful && self.idea_contains_template(it.id, t, 0)
+        })
     }
 
     /// Maps an `ActionTemplate` to a concrete physical `Action` using only current `Perception`.
@@ -354,13 +397,12 @@ impl GrowingIdeaMind {
         }
     }
 
-    /// Finds an existing idea whose learned `expected_effects` directly helps satisfy `missing_bits`.
-    fn find_enabler(&self, missing_bits: u64, cur_sit: u64) -> Option<usize> {
+    fn wanted_effects_for(missing_bits: u64) -> u32 {
         let mut wanted_eff = 0u32;
         if (missing_bits & sit::TILE_NUTR) != 0 {
             wanted_eff |= eff::REACHED_TILE_NUTR | eff::FOOD_CLOSER;
         }
-        if (missing_bits & sit::NEAR_NUTR) != 0 {
+        if (missing_bits & (sit::NEAR_NUTR | sit::ADJ_NUTR)) != 0 {
             wanted_eff |= eff::NEAR_NUTR_GAINED;
         }
         if (missing_bits & sit::CARRY_ANY) != 0 {
@@ -381,6 +423,12 @@ impl GrowingIdeaMind {
         if (missing_bits & sit::ON_SHELTER) != 0 {
             wanted_eff |= eff::REACHED_SHELTER | eff::SHELTER_ROSE;
         }
+        wanted_eff
+    }
+
+    /// Finds an existing idea whose learned `expected_effects` directly helps satisfy `missing_bits`.
+    fn find_enabler(&self, missing_bits: u64, cur_sit: u64) -> Option<usize> {
+        let wanted_eff = Self::wanted_effects_for(missing_bits);
         if wanted_eff == 0 {
             return None;
         }
@@ -400,11 +448,11 @@ impl GrowingIdeaMind {
         best.map(|(i, _)| i)
     }
 
-    /// 1-3 hop backward chaining from a high-need goal idea whose precondition isn't met yet.
+    /// 1-4 hop backward chaining from a high-need goal idea whose precondition isn't met yet.
     fn plan_backward_chain(&mut self, goal_idx: usize, cur_sit: u64) -> Option<Vec<(u64, ActionTemplate)>> {
-        let mut chain_ids = Vec::with_capacity(4);
+        let mut chain_ids = Vec::with_capacity(5);
         let mut cur_goal_idx = goal_idx;
-        for _ in 0..3 {
+        for _ in 0..4 {
             chain_ids.push(self.ideas[cur_goal_idx].id);
             let req = self.ideas[cur_goal_idx].precondition & sit::ENV_MASK;
             let missing = req & !cur_sit;
@@ -427,15 +475,9 @@ impl GrowingIdeaMind {
                 cur_goal_idx = enabler_idx;
             } else {
                 // One more hop: look for an enabler even if its precondition also needs chaining.
-                let mut wanted = 0u32;
-                if (missing & sit::TILE_NUTR) != 0 {
-                    wanted |= eff::REACHED_TILE_NUTR | eff::FOOD_CLOSER;
-                }
-                if (missing & sit::ADJ_PLANT) != 0 {
-                    wanted |= eff::ADJ_PLANT_GAINED;
-                }
-                if (missing & sit::TILE_WARM) != 0 {
-                    wanted |= eff::FIRE_STARTED | eff::REACHED_TILE_WARM | eff::WARM_CLOSER;
+                let wanted = Self::wanted_effects_for(missing);
+                if wanted == 0 {
+                    return None;
                 }
                 let next_opt = self
                     .ideas
@@ -504,7 +546,11 @@ impl GrowingIdeaMind {
             existing.reality_score = (existing.reality_score * 0.8 + net.clamp(-1.0, 1.0) * 0.2)
                 .clamp(-1.0, 1.0);
             existing.uses += 1;
-            existing.freshness = (existing.freshness + 0.35).min(1.0);
+            if net > 0.005 || (effects != 0 && existing.reality_score > -0.02) {
+                existing.freshness = (existing.freshness + 0.18).min(1.0);
+            } else if net < -0.005 && effects == 0 {
+                existing.freshness = (existing.freshness - 0.04).max(0.0);
+            }
             return existing.id;
         }
 
@@ -549,9 +595,27 @@ impl GrowingIdeaMind {
     fn consolidate(&mut self) {
         self.ticks_since_consolidate = 0;
 
-        // 1. Decay freshness of all ideas (natural forgetting).
+        // 1. Decay freshness of all ideas (time-based natural forgetting).
         for it in &mut self.ideas {
-            it.freshness = (it.freshness - 0.015).max(0.0);
+            it.freshness = (it.freshness - 0.018).max(0.0);
+        }
+        let before_expire = self.ideas.len();
+        self.ideas.retain(|it| it.freshness > 0.01);
+        self.forgotten_count += (before_expire - self.ideas.len()) as u64;
+
+        // Referential integrity: prune any Chunk whose constituent child was forgotten.
+        loop {
+            let live_ids: Vec<u64> = self.ideas.iter().map(|it| it.id).collect();
+            let before_orphan = self.ideas.len();
+            self.ideas.retain(|it| match it.body {
+                IdeaBody::Primitive(_) => true,
+                IdeaBody::Chunk([a, b]) => live_ids.contains(&a) && live_ids.contains(&b),
+            });
+            let removed = before_orphan - self.ideas.len();
+            if removed == 0 {
+                break;
+            }
+            self.forgotten_count += removed as u64;
         }
 
         // 2. Delayed credit assignment backward over recent steps whose transition enabled a real gain.
@@ -683,6 +747,12 @@ impl AutonomousMind for GrowingIdeaMind {
         self.prev_carrying_sharp = perception.carrying.map(|c| c.sharpness).unwrap_or(0.0);
         self.prev_carrying_parts = perception.carrying.map(|c| c.part_count).unwrap_or(0);
         self.prev_had_warm = perception.local_objects.iter().any(|o| o.is_warm_source());
+        self.prev_adj_usable_nutr = perception
+            .local_objects
+            .iter()
+            .filter(|o| o.chebyshev_dist() <= 1)
+            .map(|o| o.usable_nutrition())
+            .fold(0.0f32, f32::max);
         self.has_prev = true;
 
         // Track recent situation novelty for curiosity.
@@ -704,20 +774,21 @@ impl AutonomousMind for GrowingIdeaMind {
             }
         }
 
-        // Exploration probability rises with raw curiosity and drops slowly as ideas mature.
+        // Exploration probability rises with raw curiosity and drops when raw fear is high.
         let base_eps = if self.ideas.len() < 8 {
             0.55
         } else {
             (0.10 + perception.feelings.curiosity * 0.14 + if sit_novel { 0.08 } else { 0.0 })
                 .clamp(0.06, 0.36)
         };
+        let eps = (base_eps * (1.0 - perception.feelings.fear * 0.78)).max(0.03);
         let r = ((mix64(rng_seed ^ 0x517cc1b727220a95) >> 40) as f32) * (1.0 / (1u64 << 24) as f32);
 
         let needs = Self::need_weights(perception);
         let max_need = needs[0].max(needs[1]).max(needs[2]).max(needs[3]);
 
         // Fast path: pick the best currently applicable idea weighted by raw need deficits.
-        if r > base_eps && !self.ideas.is_empty() {
+        if r > eps && !self.ideas.is_empty() {
             let mut best_run: Option<(usize, f32)> = None;
             let mut best_goal: Option<(usize, f32)> = None;
 
@@ -768,7 +839,7 @@ impl AutonomousMind for GrowingIdeaMind {
                         let first = steps.remove(0);
                         self.plan_queue = steps;
                         self.ideas[bi].uses += 1;
-                        self.ideas[bi].freshness = (self.ideas[bi].freshness + 0.12).min(1.0);
+                        self.refresh_idea_tree(chosen_id, 0.16, 0);
                         self.try_counts[first.1.index()] =
                             self.try_counts[first.1.index()].saturating_add(1);
                         self.last_template = Some(first.1);
@@ -862,13 +933,23 @@ impl AutonomousMind for GrowingIdeaMind {
         }
         if next.x != self.prev_x || next.y != self.prev_y {
             effects |= eff::MOVED;
+        } else {
+            let now_adj_nutr = next
+                .local_objects
+                .iter()
+                .filter(|o| o.chebyshev_dist() <= 1)
+                .map(|o| o.usable_nutrition())
+                .fold(0.0f32, f32::max);
+            if now_adj_nutr > self.prev_adj_usable_nutr + 0.04 {
+                effects |= eff::MATTER_SOFTENED;
+            }
         }
 
         let net_gain = delta[0] * 2.2 + delta[1] * 1.6 + delta[2] * 2.5 + delta[3] * 0.35;
 
         let mut recorded_idea_id = self.last_idea_id.unwrap_or(0);
         if let Some(t) = self.last_template {
-            let meaningful = effects != 0 || net_gain.abs() > 0.02;
+            let meaningful = effects != 0 || net_gain > 0.015;
             if meaningful {
                 let id = self.mint_primitive_idea(t, self.prev_sit, effects, delta);
                 if recorded_idea_id == 0 {
@@ -876,6 +957,7 @@ impl AutonomousMind for GrowingIdeaMind {
                 }
             }
             if let Some(cid) = self.last_idea_id {
+                let should_refresh = net_gain > 0.0 || effects != 0;
                 if let Some(ci) = self.find_idea_idx(cid) {
                     let it = &mut self.ideas[ci];
                     for k in 0..4 {
@@ -884,7 +966,12 @@ impl AutonomousMind for GrowingIdeaMind {
                     it.expected_effects |= effects;
                     it.reality_score = (it.reality_score * 0.82 + net_gain.clamp(-1.0, 1.0) * 0.18)
                         .clamp(-1.0, 1.0);
-                    it.freshness = (it.freshness + 0.10).min(1.0);
+                    if should_refresh {
+                        it.freshness = (it.freshness + 0.10).min(1.0);
+                    }
+                }
+                if should_refresh {
+                    self.refresh_idea_tree(cid, 0.08, 0);
                 }
             }
 
@@ -934,6 +1021,13 @@ impl AutonomousMind for GrowingIdeaMind {
             active_lineages: lineages.len(),
         }
     }
+
+    fn has_active_template_idx(&self, template_idx: usize) -> bool {
+        if template_idx >= NUM_TEMPLATES {
+            return false;
+        }
+        self.has_active_template(ActionTemplate::ALL[template_idx])
+    }
 }
 
 #[cfg(test)]
@@ -964,5 +1058,92 @@ mod tests {
             mind.ideas.iter().all(|it| it.freshness > 0.5),
             "stale low-freshness ideas should have been forgotten first"
         );
+    }
+
+    #[test]
+    fn unused_idea_decays_and_is_forgotten_while_active_idea_persists() {
+        let mut mind = GrowingIdeaMind::new();
+        mind.ideas.push(Idea {
+            id: 1,
+            lineage_id: 1,
+            depth: 1,
+            precondition: 0,
+            body: IdeaBody::Primitive(ActionTemplate::EatLocalNutritious),
+            expected_effects: 0,
+            expected_delta: [0.3, 0.0, 0.0, 0.0],
+            reality_score: 0.6,
+            uses: 10,
+            freshness: 0.85,
+        });
+        mind.ideas.push(Idea {
+            id: 2,
+            lineage_id: 2,
+            depth: 1,
+            precondition: 0,
+            body: IdeaBody::Primitive(ActionTemplate::ApplyForceNutritious),
+            expected_effects: 0,
+            expected_delta: [0.1, 0.0, 0.0, 0.0],
+            reality_score: 0.4,
+            uses: 10,
+            freshness: 0.85,
+        });
+        for _ in 0..85 {
+            mind.refresh_idea_tree(1, 0.05, 0);
+            mind.consolidate();
+        }
+        assert!(
+            mind.has_active_template(ActionTemplate::EatLocalNutritious),
+            "actively refreshed idea must persist"
+        );
+        assert!(
+            !mind.has_active_template(ActionTemplate::ApplyForceNutritious),
+            "unused idea must decay and be forgotten even below MAX_IDEAS"
+        );
+        assert!(mind.forgotten_count >= 1);
+    }
+
+    #[test]
+    fn forgetting_child_prunes_orphan_chunk_cleanly() {
+        let mut mind = GrowingIdeaMind::new();
+        mind.ideas.push(Idea {
+            id: 1,
+            lineage_id: 1,
+            depth: 1,
+            precondition: 0,
+            body: IdeaBody::Primitive(ActionTemplate::MoveTowardNutritious),
+            expected_effects: 0,
+            expected_delta: [0.0; 4],
+            reality_score: 0.3,
+            uses: 2,
+            freshness: 0.90,
+        });
+        mind.ideas.push(Idea {
+            id: 2,
+            lineage_id: 2,
+            depth: 1,
+            precondition: 0,
+            body: IdeaBody::Primitive(ActionTemplate::ApplyForceDryFuel),
+            expected_effects: 0,
+            expected_delta: [0.0; 4],
+            reality_score: 0.3,
+            uses: 2,
+            freshness: 0.015,
+        });
+        mind.ideas.push(Idea {
+            id: 3,
+            lineage_id: 1,
+            depth: 2,
+            precondition: 0,
+            body: IdeaBody::Chunk([1, 2]),
+            expected_effects: 0,
+            expected_delta: [0.0; 4],
+            reality_score: 0.4,
+            uses: 2,
+            freshness: 0.95,
+        });
+        mind.consolidate();
+        assert_eq!(mind.ideas.len(), 1, "expired child and orphan chunk must both be pruned");
+        assert_eq!(mind.ideas[0].id, 1);
+        assert_eq!(mind.forgotten_count, 2);
     }
 }

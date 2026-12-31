@@ -274,3 +274,89 @@ fn apply_force_agent_injures_body() {
     assert!(w.bodies[b].feelings.fear > 0.0);
     assert!(w.bodies[b].feelings.unfairness > 0.0);
 }
+
+#[test]
+fn reproduction_inherits_dna_recycles_slots_and_increments_generation() {
+    use world_core::scales::MAX_LIVING_BODIES;
+    let mut w = World::new(24, 24, WorldPreset::LushRiver, 101);
+    w.enable_reproduction = true;
+    let mut dna_a = Dna::sample_baseline(&mut w.rng);
+    dna_a.cold_tolerance = 1.32;
+    let mut dna_b = Dna::sample_baseline(&mut w.rng);
+    dna_b.cold_tolerance = 1.30;
+    let a = w.spawn_body(12, 12, dna_a, true);
+    let b = w.spawn_body(13, 12, dna_b, true);
+    w.bodies[a].energy = 0.95;
+    w.bodies[b].energy = 0.95;
+
+    // Kill one slot beforehand to verify slot recycling works on birth.
+    let c = w.spawn_body(2, 2, dna_a, true);
+    w.bodies[c].energy = 0.0001;
+    w.bodies[a].age_ticks = world_core::scales::REPRO_MIN_AGE + 20;
+    w.bodies[b].age_ticks = world_core::scales::REPRO_MIN_AGE + 20;
+    w.bodies[a].energy = 0.50; // Prevent reproducing on tick 1 before c dies.
+    w.begin_tick();
+    w.finish_tick();
+    assert!(!w.bodies[c].alive);
+    assert!(w.free_body_slots.contains(&c));
+
+    // Next tick: a and b reproduce, reusing slot c!
+    w.bodies[a].energy = 0.95;
+    w.bodies[b].energy = 0.95;
+    w.bodies[a].warmth = 0.85;
+    w.bodies[b].warmth = 0.85;
+    w.begin_tick();
+    w.finish_tick();
+
+    assert_eq!(w.total_births, 1, "expected 1 birth");
+    assert_eq!(w.births_this_tick[0].slot_idx, c, "birth must recycle freed slot");
+    assert_eq!(w.bodies[c].generation, 1);
+    assert_eq!(w.bodies[c].parent_ids, [w.bodies[a].id, w.bodies[b].id]);
+    assert!(w.bodies[c].dna.cold_tolerance > 1.05, "child DNA should inherit from high-tolerance parents");
+    assert!(w.bodies.len() <= MAX_LIVING_BODIES);
+}
+
+#[test]
+fn childhood_malnutrition_reduces_adult_strength_ceiling() {
+    let mut dna = Dna::sample_baseline(&mut world_core::SeededRng::from_seed(55));
+    dna.base_frame = 1.0;
+    let mut well_fed = World::new(16, 16, WorldPreset::TemperateValley, 55);
+    let wf = well_fed.spawn_body_with_lineage(8, 8, dna, false, 1, [0, 0]).unwrap();
+    let mut starved = World::new(16, 16, WorldPreset::TemperateValley, 55);
+    let st = starved.spawn_body_with_lineage(8, 8, dna, false, 1, [0, 0]).unwrap();
+
+    for _ in 0..80 {
+        well_fed.bodies[wf].energy = 0.90;
+        well_fed.begin_tick();
+        well_fed.finish_tick();
+
+        starved.bodies[st].energy = 0.18;
+        starved.begin_tick();
+        starved.finish_tick();
+    }
+
+    assert!(starved.bodies[st].childhood_malnutrition > 0.2);
+    assert!(
+        starved.bodies[st].adult_strength_ceiling() < well_fed.bodies[wf].adult_strength_ceiling(),
+        "malnourished child must have a lower adult strength ceiling"
+    );
+}
+
+#[test]
+fn infancy_nursing_transfers_energy_from_adjacent_parent() {
+    let mut w = World::new(16, 16, WorldPreset::TemperateValley, 77);
+    let dna = Dna::sample_baseline(&mut w.rng);
+    let p = w.spawn_body(8, 8, dna, true);
+    let pid = w.bodies[p].id;
+    let inf = w.spawn_body_with_lineage(8, 8, dna, false, 1, [pid, 0]).unwrap();
+    w.bodies[p].energy = 0.90;
+    w.bodies[inf].energy = 0.40;
+    let inf_before = w.bodies[inf].energy;
+    let par_before = w.bodies[p].energy;
+
+    w.begin_tick();
+    w.finish_tick();
+
+    assert!(w.bodies[inf].energy > inf_before, "adjacent parent must nurse infant energy upward");
+    assert!(w.bodies[p].energy < par_before, "nursing must cost parent energy");
+}
