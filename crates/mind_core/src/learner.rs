@@ -721,12 +721,7 @@ impl GrowingIdeaMind {
         let bodily_ok = ((p.energy - 0.55) * 2.5).clamp(0.0, 1.0)
             * ((p.warmth - 0.50) * 2.5).clamp(0.0, 1.0)
             * ((p.integrity - 0.70) * 3.3).clamp(0.0, 1.0);
-        let alarm_boost = if p.feelings.fear > 0.30 || p.feelings.unfairness > 0.20 {
-            0.18 * (p.feelings.fear + p.feelings.unfairness).min(1.0)
-        } else {
-            0.0
-        };
-        let w_close = (1.0 - p.feelings.closeness).max(0.0) * 0.08 * bodily_ok + alarm_boost;
+        let w_close = (1.0 - p.feelings.closeness).max(0.0) * 0.08 * bodily_ok;
         [w_energy, w_warmth, w_integ, w_stam, w_close]
     }
 
@@ -2614,5 +2609,23 @@ mod tests {
             let body_gained = seen & (eff::ENERGY_ROSE | eff::WARMTH_ROSE) != 0;
             assert_eq!(promises_something, body_gained, "effect bit {bit}");
         }
+    }
+
+    /// A feeling is only a feeling: being afraid, hurt, angry, proud or caring must not decide what
+    /// a person needs. Only the wish for company answers to closeness, its own feeling.
+    #[test]
+    fn no_feeling_decides_what_a_person_needs() {
+        let needs_when = |change: fn(&mut crate::interface::FeelingSignals)| {
+            let mut p = people_at(&[(1, 0)]);
+            p.feelings.closeness = 0.5;
+            change(&mut p.feelings);
+            GrowingIdeaMind::need_weights(&p)
+        };
+        let calm = needs_when(|_| {});
+        assert_eq!(needs_when(|f| f.fear = 1.0), calm, "fear");
+        assert_eq!(needs_when(|f| f.unfairness = 1.0), calm, "being treated badly");
+        assert_eq!(needs_when(|f| f.anger = 1.0), calm, "anger");
+        assert_eq!(needs_when(|f| f.pride = 1.0), calm, "pride");
+        assert_eq!(needs_when(|f| f.care = 1.0), calm, "care");
     }
 }
