@@ -51,6 +51,8 @@ struct EpisodeEntry {
     delta: [f32; 5],
     net_gain: f32,
     valid: bool,
+    /// Whether this outcome has already been credited to the steps before it.
+    credited: bool,
 }
 
 /// Completely blank-at-birth general learner.
@@ -1146,6 +1148,35 @@ impl GrowingIdeaMind {
         }
     }
 
+    /// Moves an existing idea's expectations toward what just happened.
+    fn learn_from_outcome(&mut self, id: u64, delta: [f32; 5], effects: u32, net_gain: f32) {
+        let Some(idx) = self.find_idea_idx(id) else {
+            return;
+        };
+        let it = &mut self.ideas[idx];
+        for k in 0..5 {
+            it.expected_delta[k] = it.expected_delta[k] * 0.78 + delta[k] * 0.22;
+        }
+        it.expected_effects |= effects;
+        it.reality_score =
+            (it.reality_score * 0.82 + net_gain.clamp(-1.0, 1.0) * 0.18).clamp(-1.0, 1.0);
+        if net_gain > 0.0 || effects != 0 {
+            it.freshness = (it.freshness + 0.10).min(1.0);
+            self.refresh_idea_tree(id, 0.08, 0);
+        }
+    }
+
+    fn record_episode(&mut self, idea_id: u64, delta: [f32; 5], net_gain: f32) {
+        self.episodes[self.ep_cursor] = EpisodeEntry {
+            idea_id,
+            delta,
+            net_gain,
+            valid: true,
+            credited: false,
+        };
+        self.ep_cursor = (self.ep_cursor + 1) % EPISODE_CAP;
+    }
+
     /// Periodic rest consolidation: delayed credit assignment, hierarchical chunking, and forgetting.
     fn consolidate(&mut self, tick: u64) {
         self.ticks_since_consolidate = 0;
@@ -1179,10 +1210,15 @@ impl GrowingIdeaMind {
         for offset in 0..n {
             let idx = (self.ep_cursor + n - 1 - offset) % n;
             let entry = self.episodes[idx];
-            if !entry.valid || entry.net_gain <= 0.04 {
+            if !entry.valid || entry.credited {
                 continue;
             }
-            for back in 1..=3 {
+            self.episodes[idx].credited = true;
+            if entry.net_gain <= 0.04 {
+                continue;
+            }
+            // Stop at the oldest episode: beyond it the ring wraps to steps that came later.
+            for back in 1..=3.min(n - 1 - offset) {
                 let prev_idx = (idx + n - back) % n;
                 let pe = self.episodes[prev_idx];
                 if !pe.valid || pe.idea_id == 0 {
@@ -1601,38 +1637,17 @@ impl AutonomousMind for GrowingIdeaMind {
         let mut recorded_idea_id = self.last_idea_id.unwrap_or(0);
         if let Some(t) = self.last_template {
             let meaningful = effects != 0 || net_gain > 0.015 || net_gain < -0.03;
-            if meaningful {
-                let id = self.mint_primitive_idea(t, self.prev_sit, effects, delta);
-                if recorded_idea_id == 0 {
-                    recorded_idea_id = id;
-                }
+            let minted =
+                meaningful.then(|| self.mint_primitive_idea(t, self.prev_sit, effects, delta));
+            if recorded_idea_id == 0 {
+                recorded_idea_id = minted.unwrap_or(0);
             }
-            if let Some(cid) = self.last_idea_id {
-                let should_refresh = net_gain > 0.0 || effects != 0;
-                if let Some(ci) = self.find_idea_idx(cid) {
-                    let it = &mut self.ideas[ci];
-                    for k in 0..5 {
-                        it.expected_delta[k] = it.expected_delta[k] * 0.78 + delta[k] * 0.22;
-                    }
-                    it.expected_effects |= effects;
-                    it.reality_score = (it.reality_score * 0.82 + net_gain.clamp(-1.0, 1.0) * 0.18)
-                        .clamp(-1.0, 1.0);
-                    if should_refresh {
-                        it.freshness = (it.freshness + 0.10).min(1.0);
-                    }
-                }
-                if should_refresh {
-                    self.refresh_idea_tree(cid, 0.08, 0);
-                }
+            // The chosen idea learns from its outcome once: here only if minting did not update it.
+            if let Some(cid) = self.last_idea_id.filter(|cid| Some(*cid) != minted) {
+                self.learn_from_outcome(cid, delta, effects, net_gain);
             }
 
-            self.episodes[self.ep_cursor] = EpisodeEntry {
-                idea_id: recorded_idea_id,
-                delta,
-                net_gain,
-                valid: true,
-            };
-            self.ep_cursor = (self.ep_cursor + 1) % EPISODE_CAP;
+            self.record_episode(recorded_idea_id, delta, net_gain);
         }
 
         self.ticks_since_consolidate += 1;
@@ -2149,5 +2164,82 @@ mod tests {
         assert_eq!(mind.ideas.len(), 1, "expired child and orphan chunk must both be pruned");
         assert_eq!(mind.ideas[0].id, 1);
         assert_eq!(mind.forgotten_count, 2);
+    }
+
+    /// A bare idea for tests: one action, given expected change, already well used.
+    fn known(id: u64, t: ActionTemplate, expected_delta: [f32; 5], effects: u32) -> Idea {
+        Idea {
+            id,
+            lineage_id: id,
+            origin_body_id: 0,
+            origin_gen: 0,
+            cultural_hops: 0,
+            source: IdeaSource::SelfInvented,
+            depth: 1,
+            precondition: t.physical_req(),
+            body: IdeaBody::Primitive(t),
+            expected_effects: effects,
+            expected_delta,
+            reality_score: 0.5,
+            uses: 5,
+            freshness: 0.9,
+        }
+    }
+
+    #[test]
+    fn one_gain_is_credited_to_earlier_steps_only_once() {
+        let mut mind = GrowingIdeaMind::new();
+        mind.ideas.push(known(1, ActionTemplate::Drop, [0.0; 5], eff::MOVED));
+        let gain = [0.3, 0.0, 0.0, 0.0, 0.0];
+        mind.record_episode(1, [0.0; 5], 0.0);
+        mind.record_episode(999, gain, 0.66);
+        let mut scores = vec![mind.ideas[0].reality_score];
+        for tick in 0..4 {
+            mind.consolidate(tick);
+            scores.push(mind.ideas[0].reality_score);
+        }
+        assert!(scores[1] > scores[0], "the enabling step must be credited");
+        assert!(
+            scores[2..].iter().all(|s| *s == scores[1]),
+            "the same gain must not be paid out again: {scores:?}"
+        );
+    }
+
+    #[test]
+    fn credit_never_reaches_a_step_that_came_later() {
+        let mut mind = GrowingIdeaMind::new();
+        mind.ideas.push(known(1, ActionTemplate::Drop, [0.0; 5], eff::MOVED));
+        // Oldest episode in a full buffer is the gain; every later step is idea 1.
+        mind.record_episode(999, [0.3, 0.0, 0.0, 0.0, 0.0], 0.66);
+        for _ in 1..EPISODE_CAP {
+            mind.record_episode(1, [0.0; 5], 0.0);
+        }
+        let before = mind.ideas[0].reality_score;
+        mind.consolidate(0);
+        assert_eq!(mind.ideas[0].reality_score, before);
+    }
+
+    #[test]
+    fn chosen_action_learns_from_its_outcome_exactly_once() {
+        let mut mind = GrowingIdeaMind::new();
+        mind.ideas
+            .push(known(1, ActionTemplate::Rest, [0.0, 0.5, 0.0, 0.0, 0.0], eff::WARMTH_ROSE));
+        let at = |warmth: f32| Perception {
+            energy: 0.9,
+            warmth,
+            integrity: 1.0,
+            stamina: 0.9,
+            ..Default::default()
+        };
+        // Skip curiosity draws until the known idea is the one chosen.
+        let chosen = (0..200u64).any(|seed| {
+            mind.decide(&at(0.2), seed);
+            mind.last_idea_id == Some(1)
+        });
+        assert!(chosen, "a strongly needed idea must be chosen sometimes");
+        mind.observe_outcome(&at(0.3));
+        let one_step = 0.5 * 0.72 + 0.1 * 0.28;
+        let got = mind.ideas[0].expected_delta[1];
+        assert!((got - one_step).abs() < 1e-4, "expected one learning step {one_step}, got {got}");
     }
 }
