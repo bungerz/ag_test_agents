@@ -6,7 +6,7 @@ use crate::interface::Perception;
 pub const MAX_IDEAS: usize = 192;
 
 /// Number of material-grounded primitive motor schemas.
-pub const NUM_TEMPLATES: usize = 25;
+pub const NUM_TEMPLATES: usize = 35;
 
 /// Bit positions for compact physical situation encoding (`u64`).
 pub mod sit {
@@ -45,6 +45,13 @@ pub mod sit {
     pub const NEAR_AGENT: u64 = 1 << 32;
     pub const NEAR_LARGE_FAUNA: u64 = 1 << 33;
     pub const ADJ_COMPOSITE: u64 = 1 << 34;
+    pub const HEARD_SIG_A: u64 = 1 << 35;
+    pub const HEARD_SIG_B: u64 = 1 << 36;
+    pub const ADJ_MARKABLE: u64 = 1 << 37;
+    pub const NEAR_MARKED: u64 = 1 << 38;
+    pub const NEAR_FAMILIAR_GOOD: u64 = 1 << 39;
+    pub const NEAR_FAMILIAR_BAD: u64 = 1 << 40;
+    pub const ADJ_AGENT: u64 = 1 << 41;
 
     /// Masks out volatile need bits when checking causal environment preconditions.
     pub const ENV_MASK: u64 = !(HUNGRY | VERY_HUNGRY | CHILLY | COLD | TIRED | INJURED);
@@ -75,6 +82,11 @@ pub mod eff {
     pub const MATTER_SOFTENED: u32 = 1 << 20;
     pub const CLOSENESS_ROSE: u32 = 1 << 21;
     pub const ADJ_FAUNA_GAINED: u32 = 1 << 22;
+    pub const SIGNAL_EMITTED: u32 = 1 << 23;
+    pub const SURFACE_MARKED: u32 = 1 << 24;
+    pub const AGENT_DIST_ROSE: u32 = 1 << 25;
+    pub const SIGNAL_CLOSER: u32 = 1 << 26;
+    pub const MARK_CLOSER: u32 = 1 << 27;
 }
 
 /// Encodes raw sensory perception into a compact situation bitmask.
@@ -135,6 +147,19 @@ pub fn encode_situation(p: &Perception) -> (u64, u8, u8) {
 
     if !p.nearby_agents.is_empty() {
         bits |= sit::NEAR_AGENT;
+        if p.nearby_agents
+            .iter()
+            .any(|a| a.dx.unsigned_abs().max(a.dy.unsigned_abs()) <= 1)
+        {
+            bits |= sit::ADJ_AGENT;
+        }
+    }
+    for s in &p.heard_signals {
+        if s.token == 1 {
+            bits |= sit::HEARD_SIG_A;
+        } else if s.token == 2 {
+            bits |= sit::HEARD_SIG_B;
+        }
     }
 
     let mut min_food_dist = 255u8;
@@ -200,6 +225,12 @@ pub fn encode_situation(p: &Perception) -> (u64, u8, u8) {
         if obj.part_count >= 2 && d <= 1 {
             bits |= sit::ADJ_COMPOSITE;
         }
+        if d <= 1 && !obj.is_living_plant && !obj.is_fauna && obj.durability >= 0.25 {
+            bits |= sit::ADJ_MARKABLE;
+        }
+        if obj.mark_len > 0 && obj.mark_clarity >= 0.15 && d >= 1 {
+            bits |= sit::NEAR_MARKED;
+        }
     }
 
     (bits, min_food_dist, min_warm_dist)
@@ -234,6 +265,16 @@ pub enum ActionTemplate {
     Rest = 22,
     MoveTowardFauna = 23,
     MoveTowardAgent = 24,
+    EmitSignalA = 25,
+    EmitSignalB = 26,
+    MoveTowardSignalA = 27,
+    MoveTowardSignalB = 28,
+    MoveAwayFromSignalA = 29,
+    MoveAwayFromSignalB = 30,
+    MarkNearbySurface = 31,
+    MoveTowardMarked = 32,
+    MoveAwayFromAgent = 33,
+    ApplyForceAgent = 34,
 }
 
 impl ActionTemplate {
@@ -263,6 +304,16 @@ impl ActionTemplate {
         ActionTemplate::Rest,
         ActionTemplate::MoveTowardFauna,
         ActionTemplate::MoveTowardAgent,
+        ActionTemplate::EmitSignalA,
+        ActionTemplate::EmitSignalB,
+        ActionTemplate::MoveTowardSignalA,
+        ActionTemplate::MoveTowardSignalB,
+        ActionTemplate::MoveAwayFromSignalA,
+        ActionTemplate::MoveAwayFromSignalB,
+        ActionTemplate::MarkNearbySurface,
+        ActionTemplate::MoveTowardMarked,
+        ActionTemplate::MoveAwayFromAgent,
+        ActionTemplate::ApplyForceAgent,
     ];
 
     /// Minimal physical precondition bit required to even attempt the motor schema.
@@ -293,6 +344,16 @@ impl ActionTemplate {
             ActionTemplate::Rest => 0,
             ActionTemplate::MoveTowardFauna => sit::NEAR_FAUNA,
             ActionTemplate::MoveTowardAgent => sit::NEAR_AGENT,
+            ActionTemplate::EmitSignalA => 0,
+            ActionTemplate::EmitSignalB => 0,
+            ActionTemplate::MoveTowardSignalA => sit::HEARD_SIG_A,
+            ActionTemplate::MoveTowardSignalB => sit::HEARD_SIG_B,
+            ActionTemplate::MoveAwayFromSignalA => sit::HEARD_SIG_A,
+            ActionTemplate::MoveAwayFromSignalB => sit::HEARD_SIG_B,
+            ActionTemplate::MarkNearbySurface => sit::ADJ_MARKABLE,
+            ActionTemplate::MoveTowardMarked => sit::NEAR_MARKED,
+            ActionTemplate::MoveAwayFromAgent => sit::NEAR_AGENT,
+            ActionTemplate::ApplyForceAgent => sit::ADJ_AGENT,
         }
     }
 

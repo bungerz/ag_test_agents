@@ -149,6 +149,9 @@ pub struct World {
     pub enable_reproduction: bool,
     /// Toggle for Layer 3 no_combined_force control (default true).
     pub enable_combined_force: bool,
+    /// Toggles for Layer 4 no_signals / no_marks controls (default true).
+    pub enable_signals: bool,
+    pub enable_marks: bool,
     pub total_births: u64,
     pub total_deaths: u64,
     pub max_generation: u32,
@@ -167,6 +170,8 @@ pub struct World {
     pub total_combined_force_hits: u64,
     pub total_large_fauna_coop_kills: u64,
     pub total_heavy_boulder_coop_moves: u64,
+    pub total_signals_emitted: u64,
+    pub total_marks_made: u64,
 }
 
 impl World {
@@ -242,6 +247,8 @@ impl World {
             births_this_tick: Vec::new(),
             enable_reproduction: false,
             enable_combined_force: true,
+            enable_signals: true,
+            enable_marks: true,
             total_births: 0,
             total_deaths: 0,
             max_generation: 0,
@@ -257,6 +264,8 @@ impl World {
             total_combined_force_hits: 0,
             total_large_fauna_coop_kills: 0,
             total_heavy_boulder_coop_moves: 0,
+            total_signals_emitted: 0,
+            total_marks_made: 0,
         };
 
         world.populate_initial_nature(plant_density, stone_density, fauna_density);

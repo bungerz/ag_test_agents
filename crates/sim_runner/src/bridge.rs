@@ -1,11 +1,15 @@
 //! Adapter bridging `world_core` and `mind_core` strictly through the SensoryMotor contract.
 //! Ensures invisible lineage metadata is never exposed to minds.
 
-use mind_core::{Action, AgentView, AuditProvenance, AutonomousMind, FeelingSignals, MatterView, Perception};
+use mind_core::{
+    Action, AgentView, AuditProvenance, AutonomousMind, FeelingSignals, HeardSignal, MatterView,
+    Perception,
+};
 use world_core::scales::{CHILDHOOD_TICKS, DAY_TICKS, YEAR_TICKS};
 use world_core::{MatterKind, MatterObject, World, WorldAction};
 
 pub const VIEW_RADIUS: usize = 4;
+pub const HEAR_RADIUS: usize = 6;
 
 #[inline]
 fn to_matter_view(obj_idx: usize, obj: &MatterObject, bx: usize, by: usize) -> MatterView {
@@ -74,6 +78,7 @@ pub fn fill_perception(
         comfort: b.feelings.comfort,
         homeostatic_delta: b.feelings.homeostatic_delta,
     };
+    out.last_harmed_by = b.last_harmed_by;
     out.carrying = b.carrying.and_then(|cidx| {
         let obj = &world.objects[cidx];
         if obj.alive {
@@ -138,34 +143,50 @@ pub fn fill_perception(
     }
 
     out.nearby_agents.clear();
-    world.for_each_body_near(bx, by, VIEW_RADIUS, |j| {
-        if j == agent_idx || out.nearby_agents.len() >= 8 {
+    out.heard_signals.clear();
+    world.for_each_body_near(bx, by, HEAR_RADIUS, |j| {
+        if j == agent_idx {
             return;
         }
         let ob = &world.bodies[j];
-        let (carrying_sharp, carrying_food) = ob
-            .carrying
-            .map(|cidx| {
-                let o = &world.objects[cidx];
-                (o.props.sharpness >= 0.35, o.props.usable_nutrition() >= 0.08)
-            })
-            .unwrap_or((false, false));
-        out.nearby_agents.push(AgentView {
-            handle: j,
-            entity_id: ob.id,
-            dx: (ob.x as i32 - bx as i32).clamp(-127, 127) as i8,
-            dy: (ob.y as i32 - by as i32).clamp(-127, 127) as i8,
-            action_tag: ob.last_action_tag,
-            visible_schema: ob.last_visible_schema,
-            visible_effects: ob.last_visible_effects,
-            signal_tokens: ob.last_signal.0,
-            signal_len: ob.last_signal.1,
-            carrying_any: ob.carrying.is_some(),
-            carrying_sharp,
-            carrying_food,
-            is_young: ob.age_ticks < CHILDHOOD_TICKS,
-            apparent_comfort: ob.feelings.comfort,
-        });
+        let dx = (ob.x as i32 - bx as i32).clamp(-127, 127) as i8;
+        let dy = (ob.y as i32 - by as i32).clamp(-127, 127) as i8;
+        let dist = dx.unsigned_abs().max(dy.unsigned_abs()) as usize;
+
+        if dist <= VIEW_RADIUS && out.nearby_agents.len() < 8 {
+            let (carrying_sharp, carrying_food) = ob
+                .carrying
+                .map(|cidx| {
+                    let o = &world.objects[cidx];
+                    (o.props.sharpness >= 0.35, o.props.usable_nutrition() >= 0.08)
+                })
+                .unwrap_or((false, false));
+            out.nearby_agents.push(AgentView {
+                handle: j,
+                entity_id: ob.id,
+                dx,
+                dy,
+                action_tag: ob.last_action_tag,
+                visible_schema: ob.last_visible_schema,
+                visible_effects: ob.last_visible_effects,
+                signal_tokens: ob.last_signal.0,
+                signal_len: ob.last_signal.1,
+                carrying_any: ob.carrying.is_some(),
+                carrying_sharp,
+                carrying_food,
+                is_young: ob.age_ticks < CHILDHOOD_TICKS,
+                apparent_comfort: ob.feelings.comfort,
+            });
+        }
+
+        if ob.last_signal.1 > 0 && out.heard_signals.len() < 6 {
+            out.heard_signals.push(HeardSignal {
+                sender_id: ob.id,
+                dx,
+                dy,
+                token: ob.last_signal.0[0],
+            });
+        }
     });
 }
 

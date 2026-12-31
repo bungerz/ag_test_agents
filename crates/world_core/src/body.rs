@@ -109,6 +109,8 @@ pub struct Body {
     pub resting_this_tick: bool,
     /// Recent physical harm received this tick (feeds raw pain/fear/anger/unfairness).
     pub harm_this_tick: f32,
+    /// Entity ID of the adjacent body that struck this body this tick (0 = none).
+    pub last_harmed_by: u64,
     /// Recent energy/warmth change tracked for homeostatic delta.
     pub prev_homeostasis: [f32; 4],
     /// Current raw feeling state.
@@ -187,6 +189,7 @@ impl Body {
             last_signal: ([0; 4], 0),
             resting_this_tick: false,
             harm_this_tick: 0.0,
+            last_harmed_by: 0,
             prev_homeostasis: if start_adult {
                 [0.90, 0.85, 1.0, 1.0]
             } else {

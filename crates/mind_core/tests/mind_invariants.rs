@@ -283,3 +283,169 @@ fn no_copying_control_never_copies_from_observers() {
     assert_eq!(tel.idea_count, 0);
 }
 
+#[test]
+fn face_memory_learns_to_avoid_harmful_face_and_respects_disable_toggle() {
+    use mind_core::{AgentView, MindConfig};
+
+    let make_p = |tick: u64, harm_by: u64, dx: i8, integ: f32| Perception {
+        tick,
+        x: 5,
+        y: 5,
+        world_width: 20,
+        world_height: 20,
+        energy: 0.9,
+        warmth: 0.9,
+        integrity: integ,
+        stamina: 0.9,
+        strength: 1.0,
+        last_harmed_by: harm_by,
+        feelings: FeelingSignals {
+            comfort: 0.7,
+            fear: if harm_by != 0 { 0.8 } else { 0.1 },
+            unfairness: if harm_by != 0 { 0.8 } else { 0.0 },
+            ..Default::default()
+        },
+        nearby_agents: vec![AgentView {
+            handle: 0,
+            entity_id: 42,
+            dx,
+            dy: 0,
+            apparent_comfort: 0.8,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+
+    let mut mind = GrowingIdeaMind::new_with_config(1, 0, MindConfig::default());
+    mind.decide(&make_p(1, 0, 1, 0.95), 11);
+    mind.observe_outcome(&make_p(2, 42, 1, 0.75));
+    let val = mind.audit_face_valence(42).expect("harmful face must be stored");
+    assert!(val < -0.1, "expected negative valence after harm, got {}", val);
+    assert_eq!(mind.telemetry().negative_faces, 1);
+
+    // Control with face memory disabled stores zero faces.
+    let mut no_face = GrowingIdeaMind::new_with_config(
+        2,
+        0,
+        MindConfig {
+            enable_face_memory: false,
+            ..MindConfig::default()
+        },
+    );
+    no_face.decide(&make_p(1, 0, 1, 0.95), 11);
+    no_face.observe_outcome(&make_p(2, 42, 1, 0.75));
+    assert_eq!(no_face.telemetry().known_faces, 0);
+    assert!(no_face.audit_face_valence(42).is_none());
+}
+
+#[test]
+fn listener_learns_distinct_responses_to_two_meaningless_signals() {
+    use mind_core::{Action, HeardSignal, MindConfig};
+
+    let mut mind = GrowingIdeaMind::new_with_config(1, 0, MindConfig::default());
+    let sig_p = |tick: u64, tok: u8, energy: f32, integ: f32| Perception {
+        tick,
+        x: 10,
+        y: 10,
+        world_width: 24,
+        world_height: 24,
+        energy,
+        warmth: 0.8,
+        integrity: integ,
+        stamina: 0.85,
+        strength: 1.0,
+        feelings: FeelingSignals {
+            comfort: (energy + integ) * 0.4,
+            fear: if integ < 0.6 { 0.7 } else { 0.1 },
+            ..Default::default()
+        },
+        heard_signals: vec![HeardSignal {
+            sender_id: 99,
+            dx: 4,
+            dy: 0,
+            token: tok,
+        }],
+        ..Default::default()
+    };
+
+    // Train pure associations: approaching token 1 yields energy; retreating from token 2 restores integrity.
+    let mut saw_toward_a = false;
+    let mut saw_away_b = false;
+    for t in 0..80u64 {
+        let p_a = sig_p(t * 4, 1, 0.55, 0.85);
+        let act_a = mind.decide(&p_a, t * 97 + 3);
+        let moved_right = matches!(act_a, Action::Move(dx, _) if dx > 0);
+        if moved_right {
+            saw_toward_a = true;
+            mind.observe_outcome(&sig_p(t * 4 + 1, 1, 0.78, 0.85));
+        } else {
+            mind.observe_outcome(&sig_p(t * 4 + 1, 1, 0.54, 0.85));
+        }
+
+        let p_b = sig_p(t * 4 + 2, 2, 0.75, 0.52);
+        let act_b = mind.decide(&p_b, t * 131 + 7);
+        let moved_left = matches!(act_b, Action::Move(dx, _) if dx < 0);
+        if moved_left {
+            saw_away_b = true;
+            mind.observe_outcome(&sig_p(t * 4 + 3, 2, 0.75, 0.72));
+        } else {
+            mind.observe_outcome(&sig_p(t * 4 + 3, 2, 0.75, 0.46));
+        }
+    }
+    assert!(saw_toward_a && saw_away_b, "mind must be able to try both approaching A and retreating from B");
+    assert!(mind.telemetry().idea_count >= 2);
+}
+
+#[test]
+fn surface_mark_can_be_created_and_approached_without_hardcoded_meaning() {
+    use mind_core::{Action, MindConfig};
+
+    let mut mind = GrowingIdeaMind::new_with_config(1, 0, MindConfig::default());
+    let p_mark = Perception {
+        tick: 1,
+        x: 8,
+        y: 8,
+        world_width: 20,
+        world_height: 20,
+        energy: 0.8,
+        warmth: 0.8,
+        integrity: 0.9,
+        stamina: 0.9,
+        strength: 1.0,
+        local_objects: vec![MatterView {
+            handle: 3,
+            dx: 0,
+            dy: 0,
+            hardness: 0.8,
+            durability: 0.9,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let mut marked = false;
+    for t in 0..80u64 {
+        if matches!(mind.decide(&p_mark, t * 53 + 1), Action::MarkSurface(3, [1, 0, 0, 0], 1)) {
+            marked = true;
+            break;
+        }
+        mind.observe_outcome(&p_mark);
+    }
+    assert!(marked, "mind must explore MarkNearbySurface on durable adjacent matter");
+    assert!(mind.telemetry().marks_made >= 1);
+
+    // Disabled marks control never emits MarkSurface.
+    let mut no_mark = GrowingIdeaMind::new_with_config(
+        2,
+        0,
+        MindConfig {
+            enable_marks: false,
+            ..MindConfig::default()
+        },
+    );
+    for t in 0..80u64 {
+        let act = no_mark.decide(&p_mark, t * 53 + 1);
+        assert!(!matches!(act, Action::MarkSurface(..)));
+        no_mark.observe_outcome(&p_mark);
+    }
+    assert_eq!(no_mark.telemetry().marks_made, 0);
+}

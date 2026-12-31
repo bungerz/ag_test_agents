@@ -103,6 +103,15 @@ pub struct FeelingSignals {
     pub homeostatic_delta: f32,
 }
 
+/// Raw acoustic token heard from another body within hearing range (wider than vision).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct HeardSignal {
+    pub sender_id: u64,
+    pub dx: i8,
+    pub dy: i8,
+    pub token: u8,
+}
+
 /// Reusable perception packet handed to a mind each tick.
 #[derive(Clone, Debug, Default)]
 pub struct Perception {
@@ -123,9 +132,12 @@ pub struct Perception {
     pub season_phase: f32,
     pub day_phase: f32,
     pub feelings: FeelingSignals,
+    /// Entity ID of the adjacent body that struck this body this tick (0 = none).
+    pub last_harmed_by: u64,
     pub carrying: Option<MatterView>,
     pub local_objects: Vec<MatterView>,
     pub nearby_agents: Vec<AgentView>,
+    pub heard_signals: Vec<HeardSignal>,
 }
 
 /// Strictly invisible provenance metadata passed only for scientific cultural-ratchet tracking.
@@ -173,6 +185,11 @@ pub struct MindTelemetry {
     pub ancestor_chunks_active: usize,
     pub max_cultural_hops: u32,
     pub oldest_active_origin_gen: u32,
+    pub known_faces: usize,
+    pub positive_faces: usize,
+    pub negative_faces: usize,
+    pub signals_emitted: u64,
+    pub marks_made: u64,
 }
 
 /// World-agnostic autonomous mind contract.
@@ -212,5 +229,9 @@ pub trait AutonomousMind: Send {
     /// `template_idx` (includes setup/craft actions whose single-tick delta is exertion cost).
     fn has_retained_template_idx(&self, _template_idx: usize) -> bool {
         false
+    }
+    /// Read-only scientific audit: this mind's stored valence for `entity_id` (never called by agents).
+    fn audit_face_valence(&self, _entity_id: u64) -> Option<f32> {
+        None
     }
 }

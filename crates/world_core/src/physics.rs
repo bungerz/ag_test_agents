@@ -28,6 +28,8 @@ impl World {
                 b.prev_homeostasis = b.homeostasis();
                 b.resting_this_tick = false;
                 b.harm_this_tick = 0.0;
+                b.last_harmed_by = 0;
+                b.last_signal = ([0; 4], 0);
                 b.last_visible_schema = 255;
                 b.last_visible_effects = 0;
             }
@@ -61,8 +63,17 @@ impl World {
             }
             WorldAction::EmitSignal(tokens, len) => {
                 let len = len.min(4);
-                self.bodies[agent_idx].last_signal = (tokens, len);
-                self.bodies[agent_idx].last_action_tag = 10;
+                let b = &mut self.bodies[agent_idx];
+                b.stamina = (b.stamina - 0.015).max(0.0);
+                if self.enable_signals && len > 0 {
+                    b.last_signal = (tokens, len);
+                    b.last_action_tag = 10;
+                    b.last_visible_effects |= 1 << 23;
+                    self.total_signals_emitted += 1;
+                } else {
+                    b.last_signal = ([0; 4], 0);
+                    b.last_action_tag = 10;
+                }
             }
             WorldAction::MarkSurface(obj_idx, tokens, len) => {
                 self.action_mark_surface(agent_idx, obj_idx, tokens, len);
@@ -622,12 +633,18 @@ impl World {
         } else {
             (0.25, 0.05)
         };
-        let dmg = (strength * (0.12 + striker_mass * 0.08) * (1.0 + striker_sharp * 0.9))
-            .clamp(0.04, 0.55);
+        let dmg = (strength * (0.05 + striker_mass * 0.05) * (1.0 + striker_sharp * 0.8))
+            .clamp(0.03, 0.24);
+        let is_non_infant = self.bodies[target_idx].age_ticks >= CHILDHOOD_TICKS / 2;
 
         let a = &mut self.bodies[actor_idx];
-        a.stamina = (a.stamina - FORCE_STAMINA_COST).max(0.0);
+        let actor_id = a.id;
+        a.stamina = (a.stamina - FORCE_STAMINA_COST * 1.3).max(0.0);
         a.energy = (a.energy - FORCE_ENERGY_COST).max(0.0);
+        if is_non_infant {
+            a.integrity = (a.integrity - 0.025).max(0.0);
+            a.harm_this_tick += 0.025;
+        }
         a.force_count += 1;
         a.last_action_tag = 7;
 
@@ -635,7 +652,8 @@ impl World {
         let t = &mut self.bodies[target_idx];
         t.integrity = (t.integrity - dmg).max(0.0);
         t.harm_this_tick += dmg;
-        if dmg > 0.22 {
+        t.last_harmed_by = actor_id;
+        if dmg > 0.14 {
             if let Some(dropped) = t.carrying.take() {
                 let ti = t.y * w + t.x;
                 let obj = &mut self.objects[dropped];
@@ -709,18 +727,31 @@ impl World {
     }
 
     fn action_mark_surface(&mut self, agent_idx: usize, obj_idx: usize, tokens: [u8; 4], len: u8) {
+        if !self.enable_marks || len == 0 {
+            return;
+        }
         if obj_idx >= self.objects.len() || !self.objects[obj_idx].alive {
+            return;
+        }
+        if self.bodies[agent_idx].stamina < 0.025 {
             return;
         }
         let (bx, by) = (self.bodies[agent_idx].x, self.bodies[agent_idx].y);
         let obj = &mut self.objects[obj_idx];
+        if obj.kind == MatterKind::Fauna || obj.kind == MatterKind::LivingPlant {
+            return;
+        }
         if obj.x.abs_diff(bx) > 1 || obj.y.abs_diff(by) > 1 {
             return;
         }
         obj.marks.tokens = tokens;
         obj.marks.len = len.min(4);
         obj.marks.clarity = 1.0;
-        self.bodies[agent_idx].last_action_tag = 11;
+        let b = &mut self.bodies[agent_idx];
+        b.stamina = (b.stamina - 0.025).max(0.0);
+        b.last_action_tag = 11;
+        b.last_visible_effects |= 1 << 24;
+        self.total_marks_made += 1;
     }
 
     fn step_environment(&mut self) {

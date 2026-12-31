@@ -481,3 +481,108 @@ fn spatial_body_grid_matches_bruteforce_neighbors() {
     }
 }
 
+#[test]
+fn signal_emits_for_one_tick_and_respects_enable_signals_toggle() {
+    let mut w = World::new(16, 16, WorldPreset::TemperateValley, 401);
+    let dna = Dna::sample_baseline(&mut w.rng);
+    let a = w.spawn_body(8, 8, dna, true);
+    let stam_before = w.bodies[a].stamina;
+
+    w.begin_tick();
+    w.apply_agent_action(a, WorldAction::EmitSignal([1, 0, 0, 0], 1));
+    assert_eq!(w.bodies[a].last_signal, ([1, 0, 0, 0], 1));
+    assert_eq!(w.total_signals_emitted, 1);
+    assert!(w.bodies[a].stamina < stam_before);
+    assert_ne!(w.bodies[a].last_visible_effects & (1 << 23), 0);
+    w.finish_tick();
+
+    // Next tick resets the transient acoustic signal.
+    w.begin_tick();
+    assert_eq!(w.bodies[a].last_signal.1, 0);
+
+    // Control toggle suppresses signal emission.
+    w.enable_signals = false;
+    w.apply_agent_action(a, WorldAction::EmitSignal([2, 0, 0, 0], 1));
+    assert_eq!(w.bodies[a].last_signal.1, 0);
+    assert_eq!(w.total_signals_emitted, 1);
+}
+
+#[test]
+fn surface_mark_persists_weathers_and_respects_enable_marks_toggle() {
+    let mut w = World::new(16, 16, WorldPreset::TemperateValley, 402);
+    let dna = Dna::sample_baseline(&mut w.rng);
+    let a = w.spawn_body(8, 8, dna, true);
+    let stone_props = MatterProps {
+        mass: 0.70,
+        hardness: 0.85,
+        sharpness: 0.10,
+        flexibility: 0.05,
+        moisture: 0.10,
+        nutrition: 0.0,
+        decay: 0.0,
+        temperature: 0.45,
+        viability: 0.0,
+        durability: 0.90,
+    };
+    let s = w.spawn_object(8, 8, stone_props, MatterKind::RawMatter).unwrap();
+    let fauna_props = MatterProps {
+        mass: 0.80,
+        hardness: 0.30,
+        sharpness: 0.05,
+        flexibility: 0.50,
+        moisture: 0.55,
+        nutrition: 0.60,
+        decay: 0.0,
+        temperature: 0.60,
+        viability: 0.0,
+        durability: 0.80,
+    };
+    let f = w.spawn_object(8, 8, fauna_props, MatterKind::Fauna).unwrap();
+
+    w.begin_tick();
+    w.apply_agent_action(a, WorldAction::MarkSurface(f, [1, 0, 0, 0], 1));
+    assert_eq!(w.objects[f].marks.len, 0, "living fauna must not accept surface marks");
+
+    let stam_before = w.bodies[a].stamina;
+    w.apply_agent_action(a, WorldAction::MarkSurface(s, [1, 0, 0, 0], 1));
+    assert_eq!(w.objects[s].marks.len, 1);
+    assert_eq!(w.objects[s].marks.tokens[0], 1);
+    assert_eq!(w.objects[s].marks.clarity, 1.0);
+    assert_eq!(w.total_marks_made, 1);
+    assert!(w.bodies[a].stamina < stam_before);
+    assert_ne!(w.bodies[a].last_visible_effects & (1 << 24), 0);
+    w.finish_tick();
+
+    // Mark persists and weathers slowly over time.
+    for _ in 0..40 {
+        w.begin_tick();
+        w.finish_tick();
+    }
+    assert!(w.objects[s].marks.clarity < 1.0 && w.objects[s].marks.clarity > 0.5);
+
+    // Toggle disables new marks.
+    w.enable_marks = false;
+    let s2 = w.spawn_object(8, 8, stone_props, MatterKind::RawMatter).unwrap();
+    w.begin_tick();
+    w.apply_agent_action(a, WorldAction::MarkSurface(s2, [2, 0, 0, 0], 1));
+    assert_eq!(w.objects[s2].marks.len, 0);
+    assert_eq!(w.total_marks_made, 1);
+}
+
+#[test]
+fn force_agent_records_last_harmed_by_and_resets_next_tick() {
+    let mut w = World::new(16, 16, WorldPreset::TemperateValley, 403);
+    let dna = Dna::sample_baseline(&mut w.rng);
+    let a = w.spawn_body(8, 8, dna, true);
+    let b = w.spawn_body(8, 8, dna, true);
+    let a_id = w.bodies[a].id;
+
+    w.begin_tick();
+    w.apply_agent_action(a, WorldAction::ApplyForceAgent(b));
+    assert_eq!(w.bodies[b].last_harmed_by, a_id);
+    assert!(w.bodies[b].harm_this_tick > 0.0);
+    w.finish_tick();
+
+    w.begin_tick();
+    assert_eq!(w.bodies[b].last_harmed_by, 0);
+}
