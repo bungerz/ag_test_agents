@@ -41,6 +41,7 @@ impl Layer3Condition {
 pub fn is_craft_label(label: &str) -> bool {
     const CRAFT_TOKENS: &[&str] = &[
         "ApplyForcePlant",
+        "ApplyForceFullPlant",
         "ApplyForceHard",
         "ApplyForceDryFuel",
         "ApplyForceNutritious",

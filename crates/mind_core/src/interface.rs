@@ -19,6 +19,8 @@ pub struct MatterView {
     pub temperature: f32,
     pub viability: f32,
     pub durability: f32,
+    /// How full a living plant is: near 0 when stripped or just sprouted, 1 when laden.
+    pub growth: f32,
     pub is_living_plant: bool,
     pub is_fauna: bool,
     pub is_placed: bool,
@@ -49,6 +51,11 @@ impl MatterView {
             && self.hardness <= 0.68
             && self.moisture <= 0.35
             && self.durability >= 0.15
+    }
+
+    #[inline]
+    pub fn is_full_plant(&self) -> bool {
+        self.is_living_plant && self.growth >= 0.5
     }
 
     #[inline]

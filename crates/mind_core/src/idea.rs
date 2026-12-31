@@ -7,7 +7,7 @@ use crate::interface::Perception;
 pub const MAX_IDEAS: usize = 192;
 
 /// Number of material-grounded primitive motor schemas.
-pub const NUM_TEMPLATES: usize = 35;
+pub const NUM_TEMPLATES: usize = 37;
 
 /// Bit positions for compact physical situation encoding (`u64`).
 pub mod sit {
@@ -53,9 +53,11 @@ pub mod sit {
     pub const NEAR_FAMILIAR_GOOD: u64 = 1 << 39;
     pub const NEAR_FAMILIAR_BAD: u64 = 1 << 40;
     pub const ADJ_AGENT: u64 = 1 << 41;
+    pub const NEAR_FULL_PLANT: u64 = 1 << 42;
+    pub const ADJ_FULL_PLANT: u64 = 1 << 43;
 
     /// Number of situation bits in use.
-    pub const COUNT: usize = 42;
+    pub const COUNT: usize = 44;
 
     /// Masks out volatile need bits when checking causal environment preconditions.
     pub const ENV_MASK: u64 = !(HUNGRY | VERY_HUNGRY | CHILLY | COLD | TIRED | INJURED);
@@ -198,6 +200,12 @@ pub fn encode_situation(p: &Perception) -> (u64, u8, u8) {
                 bits |= sit::ADJ_PLANT;
             }
         }
+        if obj.is_full_plant() {
+            bits |= sit::NEAR_FULL_PLANT;
+            if d <= 1 {
+                bits |= sit::ADJ_FULL_PLANT;
+            }
+        }
         if obj.hardness >= 0.65 && !obj.is_living_plant && !obj.is_fauna {
             bits |= sit::NEAR_HARD;
             if d <= 1 {
@@ -278,6 +286,8 @@ pub enum ActionTemplate {
     MoveTowardMarked = 32,
     MoveAwayFromAgent = 33,
     ApplyForceAgent = 34,
+    ApplyForceFullPlant = 35,
+    MoveTowardFullPlant = 36,
 }
 
 impl ActionTemplate {
@@ -317,6 +327,8 @@ impl ActionTemplate {
         ActionTemplate::MoveTowardMarked,
         ActionTemplate::MoveAwayFromAgent,
         ActionTemplate::ApplyForceAgent,
+        ActionTemplate::ApplyForceFullPlant,
+        ActionTemplate::MoveTowardFullPlant,
     ];
 
     /// Minimal physical precondition bit required to even attempt the motor schema.
@@ -357,6 +369,8 @@ impl ActionTemplate {
             ActionTemplate::MoveTowardMarked => sit::NEAR_MARKED,
             ActionTemplate::MoveAwayFromAgent => sit::NEAR_AGENT,
             ActionTemplate::ApplyForceAgent => sit::ADJ_AGENT,
+            ActionTemplate::ApplyForceFullPlant => sit::ADJ_FULL_PLANT,
+            ActionTemplate::MoveTowardFullPlant => sit::NEAR_FULL_PLANT,
         }
     }
 

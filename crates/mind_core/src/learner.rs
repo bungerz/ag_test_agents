@@ -36,7 +36,7 @@ const EPISODE_CAP: usize = 64;
 const FACE_CAP: usize = 16;
 /// How many kinds of objects a mind can remember: as many as ideas, and enough for one life.
 const KIND_CAP: usize = MAX_IDEAS;
-const LOOK_LEN: usize = 15;
+const LOOK_LEN: usize = 16;
 /// Two things look like the same kind when no visible quality differs by more than this.
 const SAME_LOOK: f32 = 0.25;
 /// How strong a feeling about a person must be to be part of the situation.
@@ -96,6 +96,7 @@ fn look_of(o: &MatterView) -> [f32; LOOK_LEN] {
         o.temperature,
         o.viability,
         o.durability,
+        o.growth,
         f32::from(u8::from(o.is_living_plant)),
         f32::from(u8::from(o.is_fauna)),
         f32::from(u8::from(o.is_placed)),
@@ -523,6 +524,7 @@ impl GrowingIdeaMind {
             PickUpDryFuel => liftable(o) && o.is_dry_fuel(),
             PickUpWarm => liftable(o) && o.is_warm_source(),
             ApplyForcePlant => o.is_living_plant,
+            ApplyForceFullPlant => o.is_full_plant(),
             ApplyForceHard => loose(o) && o.hardness >= 0.65,
             ApplyForceDryFuel => o.is_dry_fuel(),
             ApplyForceNutritious => loose(o) && o.usable_nutrition() >= 0.08,
@@ -567,6 +569,7 @@ impl GrowingIdeaMind {
             | ActionTemplate::PickUpDryFuel
             | ActionTemplate::PickUpWarm => touch(&|o| Action::PickUp(o.handle)),
             ActionTemplate::ApplyForcePlant
+            | ActionTemplate::ApplyForceFullPlant
             | ActionTemplate::ApplyForceHard
             | ActionTemplate::ApplyForceDryFuel
             | ActionTemplate::ApplyForceNutritious
@@ -589,6 +592,11 @@ impl GrowingIdeaMind {
             }
             ActionTemplate::MoveTowardPlant => {
                 closest(&|o| o.is_living_plant && o.chebyshev_dist() >= 1)
+                    .map(|o| step_toward(o.dx, o.dy))
+                    .unwrap_or_else(|| self.explore_move(p, rng_seed))
+            }
+            ActionTemplate::MoveTowardFullPlant => {
+                closest(&|o| o.is_full_plant() && o.chebyshev_dist() >= 1)
                     .map(|o| step_toward(o.dx, o.dy))
                     .unwrap_or_else(|| self.explore_move(p, rng_seed))
             }
@@ -2630,5 +2638,44 @@ mod tests {
         let voices = share(&[ActionTemplate::EmitSignalA, ActionTemplate::EmitSignalB]);
         assert!(strikes > 0.6, "striking the plant is what brings fruit: {strikes}");
         assert!(voices < 0.08, "sounds never brought any: {voices}");
+    }
+
+    /// Eyes can tell a full plant from a stripped one, and that is all: nothing suggests that a
+    /// full plant is good for anything. A mind that has lived nothing favours neither.
+    #[test]
+    fn a_blank_mind_does_not_favour_full_plants() {
+        let plant = |dx: i8, growth: f32| MatterView {
+            handle: dx as usize,
+            dx,
+            mass: 2.0,
+            hardness: 0.5,
+            durability: 0.8,
+            is_living_plant: true,
+            growth,
+            ..Default::default()
+        };
+        let p = Perception {
+            energy: 0.2,
+            warmth: 0.9,
+            integrity: 1.0,
+            stamina: 1.0,
+            strength: 1.0,
+            world_width: 20,
+            world_height: 20,
+            local_objects: vec![plant(0, 0.2), plant(1, 0.9)],
+            ..Default::default()
+        };
+        let mut strikes = [0u32; 2];
+        for seed in 0..20_000 {
+            let mut mind = GrowingIdeaMind::new();
+            mind.decide(&p, seed);
+            match mind.last_template {
+                Some(ActionTemplate::ApplyForcePlant) => strikes[0] += 1,
+                Some(ActionTemplate::ApplyForceFullPlant) => strikes[1] += 1,
+                _ => {}
+            }
+        }
+        let ratio = strikes[1] as f32 / strikes[0] as f32;
+        assert!(strikes[0] > 200 && (0.8..1.25).contains(&ratio), "any plant, full plant: {strikes:?}");
     }
 }

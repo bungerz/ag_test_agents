@@ -28,6 +28,7 @@ fn to_matter_view(obj_idx: usize, obj: &MatterObject, bx: usize, by: usize) -> M
         temperature: p.temperature,
         viability: p.viability,
         durability: p.durability,
+        growth: obj.growth,
         is_living_plant: obj.kind == MatterKind::LivingPlant,
         is_fauna: obj.kind == MatterKind::Fauna,
         is_placed: obj.is_placed,
@@ -266,5 +267,27 @@ mod tests {
             }
             assert_eq!(heard_when_deciding, [0, 1, 0, 0], "speaker in slot {speaker}");
         }
+    }
+
+    /// A plant laden with fruit and one just stripped must not look the same.
+    #[test]
+    fn eyes_can_tell_a_full_plant_from_a_stripped_one() {
+        let mut world = World::new(24, 24, WorldPreset::ALL[0], 3);
+        let slot = {
+            let dna = Dna::sample_baseline(&mut world.rng);
+            world.spawn_body(12, 12, dna, true)
+        };
+        world.rebuild_body_grid();
+        let see = |world: &World| {
+            let mut p = Perception::default();
+            fill_perception(world, slot, &[], &mut p);
+            let v = p.local_objects.iter().find(|o| o.is_living_plant).copied();
+            v.expect("a plant is in view")
+        };
+        let plant = see(&world).handle;
+        world.objects[plant].growth = 0.9;
+        assert!(see(&world).is_full_plant());
+        world.objects[plant].growth = 0.2;
+        assert!(!see(&world).is_full_plant());
     }
 }
