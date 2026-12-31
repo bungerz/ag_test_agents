@@ -595,8 +595,8 @@ fn print_layer3_summary(reports: &[layer3::Layer3WorldReport], seeds: usize) {
     if seeds > 1 {
         println!("\n=== PER-PRESET SUMMARY (PERSISTED / MEAN END / MEAN BIRTHS ACROSS {} SEEDS) ===", seeds);
         println!(
-            "{:<17} {:<18} {:<18} {:<18}",
-            "preset", "full (p/end/brth)", "no_copy (p/e/b)", "no_cf (p/end/brth)"
+            "{:<17} {:<18} {:<18} {:<18} {:<18}",
+            "preset", "full (p/end/brth)", "no_copy (p/e/b)", "no_cf (p/end/brth)", "no_obj_cur (p/e/b)"
         );
         for preset in world_core::WorldPreset::ALL {
             let pname = preset.name();
@@ -615,11 +615,12 @@ fn print_layer3_summary(reports: &[layer3::Layer3WorldReport], seeds: usize) {
             };
             if reports.iter().any(|r| r.preset == pname) {
                 println!(
-                    "{:<17} {:<18} {:<18} {:<18}",
+                    "{:<17} {:<18} {:<18} {:<18} {:<18}",
                     pname,
                     fmt_cond("full"),
                     fmt_cond("no_copying"),
-                    fmt_cond("no_combined_force")
+                    fmt_cond("no_combined_force"),
+                    fmt_cond("no_object_curiosity")
                 );
             }
         }
@@ -689,56 +690,27 @@ fn print_layer3_summary(reports: &[layer3::Layer3WorldReport], seeds: usize) {
     let nocf: Vec<_> = reports.iter().filter(|r| r.condition == "no_combined_force").collect();
 
     if !full.is_empty() && !nocp.is_empty() && !nocf.is_empty() {
-        // Paired (preset, seed) win rates.
-        let mut fc_end_w = 0usize;
-        let mut fc_end_l = 0usize;
-        let mut fc_br_w = 0usize;
-        let mut fc_br_l = 0usize;
-        let mut ff_end_w = 0usize;
-        let mut ff_end_l = 0usize;
-        let mut ff_br_w = 0usize;
-        let mut ff_br_l = 0usize;
-        for f in &full {
-            if let Some(c) = nocp
-                .iter()
-                .find(|r| r.preset == f.preset && r.seed_idx == f.seed_idx)
-            {
-                if f.final_living > c.final_living {
-                    fc_end_w += 1;
-                } else if f.final_living < c.final_living {
-                    fc_end_l += 1;
-                }
-                if f.total_births > c.total_births {
-                    fc_br_w += 1;
-                } else if f.total_births < c.total_births {
-                    fc_br_l += 1;
-                }
-            }
-            if let Some(c) = nocf
-                .iter()
-                .find(|r| r.preset == f.preset && r.seed_idx == f.seed_idx)
-            {
-                if f.final_living > c.final_living {
-                    ff_end_w += 1;
-                } else if f.final_living < c.final_living {
-                    ff_end_l += 1;
-                }
-                if f.total_births > c.total_births {
-                    ff_br_w += 1;
-                } else if f.total_births < c.total_births {
-                    ff_br_l += 1;
-                }
-            }
-        }
         println!("\n=== PAIRED MATCHED-SEED WIN RATES ({} pairs) ===", full.len());
-        println!(
-            "full vs no_copying       : end_pop {}W/{}L | births {}W/{}L",
-            fc_end_w, fc_end_l, fc_br_w, fc_br_l
-        );
-        println!(
-            "full vs no_combined_force: end_pop {}W/{}L | births {}W/{}L",
-            ff_end_w, ff_end_l, ff_br_w, ff_br_l
-        );
+        for control in ["no_copying", "no_combined_force", "no_object_curiosity"] {
+            // [end_pop wins, end_pop losses, births wins, births losses]
+            let mut tally = [0usize; 4];
+            for f in &full {
+                let Some(c) = reports.iter().find(|r| {
+                    r.condition == control && r.preset == f.preset && r.seed_idx == f.seed_idx
+                }) else {
+                    continue;
+                };
+                tally[0] += usize::from(f.final_living > c.final_living);
+                tally[1] += usize::from(f.final_living < c.final_living);
+                tally[2] += usize::from(f.total_births > c.total_births);
+                tally[3] += usize::from(f.total_births < c.total_births);
+            }
+            let [end_w, end_l, births_w, births_l] = tally;
+            println!(
+                "full vs {:<20}: end_pop {}W/{}L | births {}W/{}L",
+                control, end_w, end_l, births_w, births_l
+            );
+        }
 
         // Top 12 surviving ancestor skills & chunks across all `full` worlds.
         let mut agg: HashMap<String, (usize, bool, u32, u32, f32)> = HashMap::new();

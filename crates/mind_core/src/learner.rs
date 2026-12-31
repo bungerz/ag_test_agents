@@ -6,7 +6,23 @@ use crate::idea::{
     eff, encode_situation, sit, ActionTemplate, Idea, IdeaBody, IdeaSource, MAX_IDEAS,
     NUM_TEMPLATES,
 };
-use crate::interface::{AgentView, Action, AuditProvenance, AutonomousMind, MindTelemetry, Perception};
+use crate::interface::{
+    Action, AgentView, AuditProvenance, AutonomousMind, MatterView, MindTelemetry, Perception,
+};
+
+/// How new something still feels after `times` tries or meetings.
+#[inline]
+fn novelty(times: f32) -> f32 {
+    1.0 / (1.0 + times * 0.45)
+}
+
+/// Every object a body can touch from where it stands, including the one in hand.
+fn within_reach(p: &Perception) -> impl Iterator<Item = &MatterView> {
+    p.local_objects
+        .iter()
+        .filter(|o| o.chebyshev_dist() <= 1)
+        .chain(p.carrying.as_ref())
+}
 
 #[inline]
 fn mix64(mut x: u64) -> u64 {
@@ -17,6 +33,11 @@ fn mix64(mut x: u64) -> u64 {
 
 const EPISODE_CAP: usize = 64;
 const FACE_CAP: usize = 16;
+/// How many kinds of objects a mind can keep in mind.
+const KIND_CAP: usize = 16;
+const LOOK_LEN: usize = 15;
+/// Two things look like the same kind when no visible quality differs by more than this.
+const SAME_LOOK: f32 = 0.25;
 /// How strong a feeling about a person must be to be part of the situation.
 const FELT: f32 = 0.05;
 
@@ -27,6 +48,8 @@ pub struct MindConfig {
     pub enable_face_memory: bool,
     pub enable_signals: bool,
     pub enable_marks: bool,
+    /// Whether unfamiliar kinds of objects within reach make this mind more curious.
+    pub enable_object_curiosity: bool,
 }
 
 impl Default for MindConfig {
@@ -36,6 +59,7 @@ impl Default for MindConfig {
             enable_face_memory: true,
             enable_signals: true,
             enable_marks: true,
+            enable_object_curiosity: true,
         }
     }
 }
@@ -46,6 +70,37 @@ struct FaceEntry {
     valence: f32,
     encounters: u16,
     last_seen_tick: u64,
+}
+
+/// One kind of object this mind has met, known only by how it looks.
+#[derive(Clone, Copy, Debug)]
+struct KindEntry {
+    look: [f32; LOOK_LEN],
+    /// Ticks spent within reach of this kind, fading over time.
+    met: f32,
+    last_met_tick: u64,
+}
+
+/// Everything visible about an object, each quality on a scale of about 0 to 1.
+/// No quality is singled out: they all count alike when judging whether two things look the same.
+fn look_of(o: &MatterView) -> [f32; LOOK_LEN] {
+    [
+        (o.mass * 0.5).min(1.0),
+        o.hardness,
+        o.sharpness,
+        o.flexibility,
+        o.moisture,
+        o.nutrition.min(1.0),
+        o.decay,
+        o.temperature,
+        o.viability,
+        o.durability,
+        f32::from(u8::from(o.is_living_plant)),
+        f32::from(u8::from(o.is_fauna)),
+        f32::from(u8::from(o.is_placed)),
+        f32::from(o.part_count.min(4)) * 0.5,
+        f32::from(u8::from(o.mark_len > 0)),
+    ]
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -119,6 +174,10 @@ pub struct GrowingIdeaMind {
     last_seen_pos: usize,
     /// Bounded associative face memory (raw lived valence per encountered individual).
     faces: [FaceEntry; FACE_CAP],
+    /// Bounded, fading memory of the kinds of objects met so far, by looks only.
+    kinds: Vec<KindEntry>,
+    /// Audit only: whether the current action was a curious touch of an unfamiliar made thing.
+    touching_new_artifact: bool,
     /// Strictly invisible identity & generation stamps for read-only ratchet auditing.
     self_body_id: u64,
     self_gen: u32,
@@ -187,6 +246,8 @@ impl GrowingIdeaMind {
             last_seen: [(0, 255, u64::MAX); 8],
             last_seen_pos: 0,
             faces: [FaceEntry::default(); FACE_CAP],
+            kinds: Vec::with_capacity(KIND_CAP),
+            touching_new_artifact: false,
             self_body_id: body_id,
             self_gen: generation,
             config,
@@ -248,6 +309,61 @@ impl GrowingIdeaMind {
             encounters: 1,
             last_seen_tick: tick,
         };
+    }
+
+    /// How unfamiliar an object looks: 1 for a kind never met, falling with time spent near it.
+    fn strangeness(&self, o: &MatterView) -> f32 {
+        if !self.config.enable_object_curiosity {
+            return 0.0;
+        }
+        self.kind_of(&look_of(o))
+            .map_or(1.0, |k| novelty(self.kinds[k].met))
+    }
+
+    fn kind_of(&self, look: &[f32; LOOK_LEN]) -> Option<usize> {
+        self.kinds.iter().position(|k| {
+            k.look
+                .iter()
+                .zip(look)
+                .all(|(a, b)| (a - b).abs() <= SAME_LOOK)
+        })
+    }
+
+    /// Gets used to every kind of object within reach, forgetting the longest unseen if full.
+    fn get_used_to_objects(&mut self, p: &Perception) {
+        if !self.config.enable_object_curiosity {
+            return;
+        }
+        for o in within_reach(p) {
+            let look = look_of(o);
+            match self.kind_of(&look) {
+                Some(k) if self.kinds[k].last_met_tick == p.tick => {}
+                Some(k) => {
+                    self.kinds[k].met += 1.0;
+                    self.kinds[k].last_met_tick = p.tick;
+                }
+                None => {
+                    if self.kinds.len() == KIND_CAP {
+                        let oldest = (0..KIND_CAP).min_by_key(|&k| self.kinds[k].last_met_tick);
+                        self.kinds.swap_remove(oldest.unwrap_or(0));
+                    }
+                    self.kinds.push(KindEntry {
+                        look,
+                        met: 1.0,
+                        last_met_tick: p.tick,
+                    });
+                }
+            }
+        }
+    }
+
+    /// Kinds of objects fade from memory exactly as faces do.
+    fn decay_stale_kinds(&mut self, tick: u64) {
+        self.kinds
+            .retain(|k| tick.saturating_sub(k.last_met_tick) <= 480);
+        for k in &mut self.kinds {
+            k.met *= 0.96;
+        }
     }
 
     fn decay_stale_faces(&mut self, tick: u64) {
@@ -378,13 +494,45 @@ impl GrowingIdeaMind {
         })
     }
 
+    /// The object an action would touch: the one in hand, or the nearest one within reach that a
+    /// body can physically do it to.
+    fn touched_object(t: ActionTemplate, p: &Perception) -> Option<&MatterView> {
+        use ActionTemplate::*;
+        let lift_cap = p.strength.max(0.2) * 1.15;
+        let loose = |o: &MatterView| !o.is_living_plant && !o.is_fauna;
+        let liftable = |o: &MatterView| p.carrying.is_none() && loose(o) && o.mass <= lift_cap;
+        let fits = |o: &MatterView| match t {
+            EatLocalNutritious => o.chebyshev_dist() == 0 && o.usable_nutrition() >= 0.05,
+            PickUpNutritious => liftable(o) && o.usable_nutrition() >= 0.06,
+            PickUpHard => liftable(o) && o.hardness >= 0.55,
+            PickUpFlexible => liftable(o) && o.flexibility >= 0.45,
+            PickUpDryFuel => liftable(o) && o.is_dry_fuel(),
+            PickUpWarm => liftable(o) && o.is_warm_source(),
+            ApplyForcePlant => o.is_living_plant,
+            ApplyForceHard => loose(o) && o.hardness >= 0.65,
+            ApplyForceDryFuel => o.is_dry_fuel(),
+            ApplyForceNutritious => loose(o) && o.usable_nutrition() >= 0.08,
+            ApplyForceFauna => o.is_fauna,
+            BindFlexible => p.carrying.is_some() && loose(o) && o.flexibility >= 0.45,
+            MarkNearbySurface => loose(o) && o.durability >= 0.25,
+            _ => false,
+        };
+        match t {
+            EatCarried | Drop | PlaceCarried => p.carrying.as_ref(),
+            _ => p
+                .local_objects
+                .iter()
+                .filter(|o| o.chebyshev_dist() <= 1 && fits(o))
+                .min_by_key(|o| o.chebyshev_dist()),
+        }
+    }
+
     /// Maps an `ActionTemplate` to a concrete physical `Action` using only current `Perception`.
     fn ground_template(&mut self, t: ActionTemplate, p: &Perception, rng_seed: u64) -> Action {
-        let strength = p.strength.max(0.2);
-        let lift_cap = strength * 1.15;
-        let has_carry = p.carrying.is_some();
-
-        let closest = |pred: &dyn Fn(&crate::interface::MatterView) -> bool| {
+        let touch = |act: &dyn Fn(&MatterView) -> Action| {
+            Self::touched_object(t, p).map_or(Action::Idle, act)
+        };
+        let closest = |pred: &dyn Fn(&MatterView) -> bool| {
             p.local_objects
                 .iter()
                 .filter(|o| pred(o))
@@ -395,145 +543,21 @@ impl GrowingIdeaMind {
         let step_toward = |dx: i8, dy: i8| Action::Move(dx.signum(), dy.signum());
 
         match t {
-            ActionTemplate::EatCarried => {
-                if has_carry {
-                    Action::Eat(None)
-                } else {
-                    Action::Idle
-                }
-            }
-            ActionTemplate::EatLocalNutritious => closest(&|o| o.chebyshev_dist() == 0 && o.usable_nutrition() >= 0.05)
-                .map(|o| Action::Eat(Some(o.handle)))
-                .unwrap_or(Action::Idle),
-            ActionTemplate::PickUpNutritious => {
-                if has_carry {
-                    Action::Idle
-                } else {
-                    closest(&|o| {
-                        o.chebyshev_dist() <= 1
-                            && !o.is_living_plant
-                            && !o.is_fauna
-                            && o.mass <= lift_cap
-                            && o.usable_nutrition() >= 0.06
-                    })
-                    .map(|o| Action::PickUp(o.handle))
-                    .unwrap_or(Action::Idle)
-                }
-            }
-            ActionTemplate::PickUpHard => {
-                if has_carry {
-                    Action::Idle
-                } else {
-                    closest(&|o| {
-                        o.chebyshev_dist() <= 1
-                            && !o.is_living_plant
-                            && !o.is_fauna
-                            && o.mass <= lift_cap
-                            && o.hardness >= 0.55
-                    })
-                    .map(|o| Action::PickUp(o.handle))
-                    .unwrap_or(Action::Idle)
-                }
-            }
-            ActionTemplate::PickUpFlexible => {
-                if has_carry {
-                    Action::Idle
-                } else {
-                    closest(&|o| {
-                        o.chebyshev_dist() <= 1
-                            && !o.is_living_plant
-                            && !o.is_fauna
-                            && o.mass <= lift_cap
-                            && o.flexibility >= 0.45
-                    })
-                    .map(|o| Action::PickUp(o.handle))
-                    .unwrap_or(Action::Idle)
-                }
-            }
-            ActionTemplate::PickUpDryFuel => {
-                if has_carry {
-                    Action::Idle
-                } else {
-                    closest(&|o| o.chebyshev_dist() <= 1 && o.mass <= lift_cap && o.is_dry_fuel())
-                        .map(|o| Action::PickUp(o.handle))
-                        .unwrap_or(Action::Idle)
-                }
-            }
-            ActionTemplate::PickUpWarm => {
-                if has_carry {
-                    Action::Idle
-                } else {
-                    closest(&|o| {
-                        o.chebyshev_dist() <= 1
-                            && !o.is_living_plant
-                            && !o.is_fauna
-                            && o.mass <= lift_cap
-                            && o.is_warm_source()
-                    })
-                    .map(|o| Action::PickUp(o.handle))
-                    .unwrap_or(Action::Idle)
-                }
-            }
-            ActionTemplate::Drop => {
-                if has_carry {
-                    Action::Drop
-                } else {
-                    Action::Idle
-                }
-            }
-            ActionTemplate::PlaceCarried => {
-                if has_carry {
-                    Action::PlaceCarried
-                } else {
-                    Action::Idle
-                }
-            }
-            ActionTemplate::ApplyForcePlant => {
-                closest(&|o| o.chebyshev_dist() <= 1 && o.is_living_plant)
-                    .map(|o| Action::ApplyForceMatter(o.handle))
-                    .unwrap_or(Action::Idle)
-            }
-            ActionTemplate::ApplyForceHard => {
-                closest(&|o| {
-                    o.chebyshev_dist() <= 1 && !o.is_living_plant && !o.is_fauna && o.hardness >= 0.65
-                })
-                .map(|o| Action::ApplyForceMatter(o.handle))
-                .unwrap_or(Action::Idle)
-            }
-            ActionTemplate::ApplyForceDryFuel => {
-                closest(&|o| o.chebyshev_dist() <= 1 && o.is_dry_fuel())
-                    .map(|o| Action::ApplyForceMatter(o.handle))
-                    .unwrap_or(Action::Idle)
-            }
-            ActionTemplate::ApplyForceNutritious => {
-                closest(&|o| {
-                    o.chebyshev_dist() <= 1
-                        && !o.is_living_plant
-                        && !o.is_fauna
-                        && o.usable_nutrition() >= 0.08
-                })
-                .map(|o| Action::ApplyForceMatter(o.handle))
-                .unwrap_or(Action::Idle)
-            }
-            ActionTemplate::ApplyForceFauna => {
-                closest(&|o| o.chebyshev_dist() <= 1 && o.is_fauna)
-                    .map(|o| Action::ApplyForceMatter(o.handle))
-                    .unwrap_or(Action::Idle)
-            }
-            ActionTemplate::BindFlexible => {
-                if has_carry {
-                    closest(&|o| {
-                        o.chebyshev_dist() <= 1
-                            && !o.is_living_plant
-                            && !o.is_fauna
-                            && o.flexibility >= 0.45
-                    })
-                    .map(|o| Action::Bind(o.handle))
-                    .unwrap_or(Action::Idle)
-                } else {
-                    Action::Idle
-                }
-            }
+            ActionTemplate::EatCarried => touch(&|_| Action::Eat(None)),
+            ActionTemplate::Drop => touch(&|_| Action::Drop),
+            ActionTemplate::PlaceCarried => touch(&|_| Action::PlaceCarried),
+            ActionTemplate::EatLocalNutritious => touch(&|o| Action::Eat(Some(o.handle))),
+            ActionTemplate::PickUpNutritious
+            | ActionTemplate::PickUpHard
+            | ActionTemplate::PickUpFlexible
+            | ActionTemplate::PickUpDryFuel
+            | ActionTemplate::PickUpWarm => touch(&|o| Action::PickUp(o.handle)),
+            ActionTemplate::ApplyForcePlant
+            | ActionTemplate::ApplyForceHard
+            | ActionTemplate::ApplyForceDryFuel
+            | ActionTemplate::ApplyForceNutritious
+            | ActionTemplate::ApplyForceFauna => touch(&|o| Action::ApplyForceMatter(o.handle)),
+            ActionTemplate::BindFlexible => touch(&|o| Action::Bind(o.handle)),
             ActionTemplate::MoveTowardNutritious => {
                 closest(&|o| o.usable_nutrition() >= 0.06 && o.chebyshev_dist() >= 1)
                     .map(|o| step_toward(o.dx, o.dy))
@@ -630,17 +654,11 @@ impl GrowingIdeaMind {
                     }
                 })
                 .unwrap_or_else(|| self.explore_move(p, rng_seed)),
-            ActionTemplate::MarkNearbySurface => closest(&|o| {
-                o.chebyshev_dist() <= 1
-                    && !o.is_living_plant
-                    && !o.is_fauna
-                    && o.durability >= 0.25
-            })
-            .map(|o| {
-                self.marks_made += 1;
-                Action::MarkSurface(o.handle, [1, 0, 0, 0], 1)
-            })
-            .unwrap_or(Action::Idle),
+            ActionTemplate::MarkNearbySurface => {
+                let action = touch(&|o| Action::MarkSurface(o.handle, [1, 0, 0, 0], 1));
+                self.marks_made += u64::from(action != Action::Idle);
+                action
+            }
             ActionTemplate::MoveTowardMarked => closest(&|o| {
                 o.mark_len > 0 && o.mark_clarity >= 0.15 && o.chebyshev_dist() >= 1
             })
@@ -887,6 +905,7 @@ impl GrowingIdeaMind {
         &self,
         cur_sit: u64,
         speakers: &[Option<usize>; NUM_TEMPLATES],
+        p: &Perception,
         rng_seed: u64,
     ) -> ActionTemplate {
         let mut best_score = -1.0f32;
@@ -907,7 +926,9 @@ impl GrowingIdeaMind {
             } else {
                 self.try_counts[t.index()]
             };
-            let novelty_w = 1.0 / (1.0 + eff_tries as f32 * 0.45);
+            // Doing something to an unfamiliar thing feels less tried, whatever the action is.
+            let strange = Self::touched_object(t, p).map_or(0.0, |o| self.strangeness(o));
+            let novelty_w = novelty(eff_tries as f32 * (1.0 - strange));
             let known_penalty = speakers[t.index()]
                 .map(|i| self.ideas[i].reality_score.min(0.0))
                 .unwrap_or(0.0);
@@ -954,6 +975,13 @@ impl GrowingIdeaMind {
             return None;
         }
 
+        let source = if self.touching_new_artifact {
+            self.reverse_eng_ideas_total += 1;
+            IdeaSource::ArtifactReverseEng
+        } else {
+            self.inventions += 1;
+            IdeaSource::SelfInvented
+        };
         let id = self.next_id;
         self.next_id += 1;
         let init_fresh = if net < -0.03 && effects == 0 {
@@ -974,7 +1002,7 @@ impl GrowingIdeaMind {
             origin_body_id: self.self_body_id,
             origin_gen: self.self_gen,
             cultural_hops: 0,
-            source: IdeaSource::SelfInvented,
+            source,
             depth: 1,
             precondition: t.physical_req(),
             body: IdeaBody::Primitive(t),
@@ -985,7 +1013,6 @@ impl GrowingIdeaMind {
             freshness: init_fresh,
             evidence: Some(evidence),
         });
-        self.inventions += 1;
         self.enforce_memory_cap();
         Some(id)
     }
@@ -1032,7 +1059,7 @@ impl GrowingIdeaMind {
         self.ideas.extend(learned);
     }
 
-    /// Inserts a tentatively copied or reverse-engineered primitive idea.
+    /// Inserts a tentatively copied primitive idea.
     /// Does NOT bump freshness when the primitive already exists — only lived use keeps a skill alive.
     /// Stamps strictly invisible audit metadata only; `decide()` never inspects provenance.
     fn insert_social_primitive(
@@ -1040,7 +1067,6 @@ impl GrowingIdeaMind {
         t: ActionTemplate,
         effects: u32,
         init_score: f32,
-        source: IdeaSource,
         origin_body_id: u64,
         origin_gen: u32,
         cultural_hops: u32,
@@ -1061,18 +1087,13 @@ impl GrowingIdeaMind {
             init_delta[0] = init_delta[0].max(0.04);
         }
         // SHARP_ROSE and BOUND_COMPOSITE keep init_delta at 0.0 (enablers for backward chaining only).
-        let init_fresh = if source == IdeaSource::ArtifactReverseEng {
-            0.38
-        } else {
-            0.45
-        };
         self.ideas.push(Idea {
             id,
             lineage_id: id,
             origin_body_id,
             origin_gen,
             cultural_hops,
-            source,
+            source: IdeaSource::ObservedCopy,
             depth: 1,
             precondition: t.physical_req(),
             body: IdeaBody::Primitive(t),
@@ -1080,14 +1101,10 @@ impl GrowingIdeaMind {
             expected_delta: init_delta,
             reality_score: init_score,
             uses: 0,
-            freshness: init_fresh,
+            freshness: 0.45,
             evidence: None,
         });
-        match source {
-            IdeaSource::ObservedCopy => self.copied_ideas_total += 1,
-            IdeaSource::ArtifactReverseEng => self.reverse_eng_ideas_total += 1,
-            IdeaSource::SelfInvented => self.inventions += 1,
-        }
+        self.copied_ideas_total += 1;
         self.enforce_memory_cap();
         id
     }
@@ -1097,7 +1114,6 @@ impl GrowingIdeaMind {
         a_id: u64,
         b_id: u64,
         effects: u32,
-        source: IdeaSource,
         origin_body_id: u64,
         origin_gen: u32,
         cultural_hops: u32,
@@ -1127,33 +1143,24 @@ impl GrowingIdeaMind {
         let id = self.next_id;
         self.next_id += 1;
         let lineage = self.ideas[ia].lineage_id;
-        let (init_r, init_fresh) = if source == IdeaSource::ArtifactReverseEng {
-            (0.0, 0.38)
-        } else {
-            (0.02, 0.50)
-        };
         self.ideas.push(Idea {
             id,
             lineage_id: lineage,
             origin_body_id,
             origin_gen,
             cultural_hops,
-            source,
+            source: IdeaSource::ObservedCopy,
             depth: new_depth,
             precondition: precond,
             body: IdeaBody::Chunk([a_id, b_id]),
             expected_effects: effects | self.ideas[ia].expected_effects | self.ideas[ib].expected_effects,
             expected_delta: delta,
-            reality_score: init_r,
+            reality_score: 0.02,
             uses: 0,
-            freshness: init_fresh,
+            freshness: 0.50,
             evidence: None,
         });
-        match source {
-            IdeaSource::ObservedCopy => self.copied_ideas_total += 1,
-            IdeaSource::ArtifactReverseEng => self.reverse_eng_ideas_total += 1,
-            IdeaSource::SelfInvented => self.inventions += 1,
-        }
+        self.copied_ideas_total += 1;
         self.enforce_memory_cap();
     }
 
@@ -1228,6 +1235,7 @@ impl GrowingIdeaMind {
     fn consolidate(&mut self, tick: u64) {
         self.ticks_since_consolidate = 0;
         self.decay_stale_faces(tick);
+        self.decay_stale_kinds(tick);
 
         // 1. Decay freshness of all ideas (time-based natural forgetting).
         for it in &mut self.ideas {
@@ -1392,10 +1400,9 @@ impl GrowingIdeaMind {
         // 5. Prune deadwood if over cap.
         self.enforce_memory_cap();
     }
-}
 
-impl AutonomousMind for GrowingIdeaMind {
-    fn decide(&mut self, perception: &Perception, rng_seed: u64) -> Action {
+    /// Chooses and grounds the next action.
+    fn choose_action(&mut self, perception: &Perception, rng_seed: u64) -> Action {
         let (raw_sit, food_dist, warm_dist) = encode_situation(perception);
         let sit_bits = self.augment_face_bits(perception, raw_sit);
         self.prev_sit = sit_bits;
@@ -1443,7 +1450,11 @@ impl AutonomousMind for GrowingIdeaMind {
             }
         }
 
-        // Exploration probability rises with raw curiosity, anger/unfairness, and drops when raw fear is high.
+        let strangest = within_reach(perception)
+            .map(|o| self.strangeness(o))
+            .fold(0.0f32, f32::max);
+
+        // Exploration probability rises with raw curiosity, unfamiliar things in reach, anger/unfairness, and drops when raw fear is high.
         let base_eps = if self.ideas.len() < 8 {
             0.55
         } else {
@@ -1453,7 +1464,7 @@ impl AutonomousMind for GrowingIdeaMind {
                 0.0
             };
             (0.10
-                + perception.feelings.curiosity * 0.14
+                + (perception.feelings.curiosity + strangest).min(1.0) * 0.14
                 + if sit_novel { 0.08 } else { 0.0 }
                 + agg)
                 .clamp(0.06, 0.40)
@@ -1535,10 +1546,21 @@ impl AutonomousMind for GrowingIdeaMind {
         }
 
         // Slow path: curiosity-driven exploration of untried/rare physical motor schemas.
-        let t = self.pick_curious_template(sit_bits, &speakers, rng_seed);
+        let t = self.pick_curious_template(sit_bits, &speakers, perception, rng_seed);
+        self.touching_new_artifact = Self::touched_object(t, perception)
+            .is_some_and(|o| (o.part_count >= 2 || o.is_placed) && self.strangeness(o) >= 0.5);
         self.try_counts[t.index()] = self.try_counts[t.index()].saturating_add(1);
         self.last_template = Some(t);
         self.ground_template(t, perception, rng_seed)
+    }
+}
+
+impl AutonomousMind for GrowingIdeaMind {
+    fn decide(&mut self, perception: &Perception, rng_seed: u64) -> Action {
+        self.touching_new_artifact = false;
+        let action = self.choose_action(perception, rng_seed);
+        self.get_used_to_objects(perception);
+        action
     }
 
     fn observe_outcome(&mut self, next: &Perception) {
@@ -1727,7 +1749,7 @@ impl AutonomousMind for GrowingIdeaMind {
             0.02f32
         };
 
-        // 1. Observational copying from thriving nearby bodies (at most 1 copy per tick).
+        // Observational copying from thriving nearby bodies (at most 1 copy per tick).
         for agent in &perception.nearby_agents {
             let s_u8 = agent.visible_schema;
             if s_u8 as usize >= NUM_TEMPLATES || agent.apparent_comfort < 0.48 {
@@ -1787,7 +1809,6 @@ impl AutonomousMind for GrowingIdeaMind {
                 copied_t,
                 copy_effects,
                 0.03,
-                IdeaSource::ObservedCopy,
                 orig_id,
                 orig_gen,
                 hops,
@@ -1802,7 +1823,6 @@ impl AutonomousMind for GrowingIdeaMind {
                             prev_t,
                             0,
                             0.02,
-                            IdeaSource::ObservedCopy,
                             orig_id,
                             orig_gen,
                             hops,
@@ -1811,7 +1831,6 @@ impl AutonomousMind for GrowingIdeaMind {
                             prev_id,
                             new_id,
                             copy_effects,
-                            IdeaSource::ObservedCopy,
                             orig_id,
                             orig_gen,
                             hops,
@@ -1820,117 +1839,6 @@ impl AutonomousMind for GrowingIdeaMind {
                 }
             }
             break;
-        }
-
-        // 2. Artifact reverse-engineering: occasional inspiration when curious or uncomfortable,
-        //    and only for skills this mind does NOT already hold (at most 1 per tick).
-        if perception.feelings.curiosity < 0.45 && perception.feelings.comfort >= 0.55 {
-            return;
-        }
-        let has_prim = |ideas: &[Idea], target: ActionTemplate| {
-            ideas
-                .iter()
-                .any(|it| matches!(it.body, IdeaBody::Primitive(pt) if pt == target))
-        };
-        for obj in &perception.local_objects {
-            if obj.chebyshev_dist() > 1 {
-                continue;
-            }
-            if obj.part_count >= 2 {
-                if has_prim(&self.ideas, ActionTemplate::BindFlexible) {
-                    continue;
-                }
-                h = mix64(h.wrapping_add(obj.handle as u64 ^ 0x2545f4914f6cdd1d));
-                let roll = ((h >> 40) as f32) * (1.0 / (1u64 << 24) as f32);
-                if roll < 0.008 {
-                    let a_id = self.insert_social_primitive(
-                        ActionTemplate::PickUpFlexible,
-                        eff::GAINED_CARRY,
-                        0.0,
-                        IdeaSource::ArtifactReverseEng,
-                        0,
-                        self.self_gen,
-                        1,
-                    );
-                    let b_id = self.insert_social_primitive(
-                        ActionTemplate::BindFlexible,
-                        eff::BOUND_COMPOSITE,
-                        0.0,
-                        IdeaSource::ArtifactReverseEng,
-                        0,
-                        self.self_gen,
-                        1,
-                    );
-                    self.insert_social_chunk(
-                        a_id,
-                        b_id,
-                        eff::BOUND_COMPOSITE,
-                        IdeaSource::ArtifactReverseEng,
-                        0,
-                        self.self_gen,
-                        1,
-                    );
-                    break;
-                }
-            } else if obj.is_placed && obj.is_shelter_like() {
-                if has_prim(&self.ideas, ActionTemplate::PlaceCarried) {
-                    continue;
-                }
-                h = mix64(h.wrapping_add(obj.handle as u64 ^ 0x94d049bb133111eb));
-                let roll = ((h >> 40) as f32) * (1.0 / (1u64 << 24) as f32);
-                if roll < 0.008 {
-                    let a_id = self.insert_social_primitive(
-                        ActionTemplate::PickUpHard,
-                        eff::GAINED_CARRY,
-                        0.0,
-                        IdeaSource::ArtifactReverseEng,
-                        0,
-                        self.self_gen,
-                        1,
-                    );
-                    let b_id = self.insert_social_primitive(
-                        ActionTemplate::PlaceCarried,
-                        eff::SHELTER_ROSE,
-                        0.0,
-                        IdeaSource::ArtifactReverseEng,
-                        0,
-                        self.self_gen,
-                        1,
-                    );
-                    self.insert_social_chunk(
-                        a_id,
-                        b_id,
-                        eff::SHELTER_ROSE,
-                        IdeaSource::ArtifactReverseEng,
-                        0,
-                        self.self_gen,
-                        1,
-                    );
-                    break;
-                }
-            } else if obj.hardness >= 0.65
-                && obj.sharpness >= 0.40
-                && !obj.is_living_plant
-                && !obj.is_fauna
-            {
-                if has_prim(&self.ideas, ActionTemplate::ApplyForceHard) {
-                    continue;
-                }
-                h = mix64(h.wrapping_add(obj.handle as u64 ^ 0xbf58476d1ce4e5b9));
-                let roll = ((h >> 40) as f32) * (1.0 / (1u64 << 24) as f32);
-                if roll < 0.008 {
-                    self.insert_social_primitive(
-                        ActionTemplate::ApplyForceHard,
-                        eff::SHARP_ROSE,
-                        0.0,
-                        IdeaSource::ArtifactReverseEng,
-                        0,
-                        self.self_gen,
-                        1,
-                    );
-                    break;
-                }
-            }
         }
     }
 
@@ -2569,5 +2477,99 @@ mod tests {
         assert_eq!(attended(&[0.1, -0.4, 0.2]), (2, sit::NEAR_FAMILIAR_BAD));
         assert_eq!(attended(&[-0.1, 0.4, -0.2]), (2, sit::NEAR_FAMILIAR_GOOD));
         assert_eq!(attended(&[0.0, 0.0, 0.0]), (1, 0));
+    }
+
+    /// A sharp stone beside a mind that has already tried everything many times.
+    fn beside_a_stone(tick: u64, sharpness: f32) -> Perception {
+        Perception {
+            tick,
+            local_objects: vec![MatterView {
+                handle: 7,
+                dx: 1,
+                mass: 0.4,
+                hardness: 0.8,
+                sharpness,
+                durability: 0.9,
+                part_count: 1,
+                ..Default::default()
+            }],
+            ..people_at(&[])
+        }
+    }
+
+    /// How often a mind that has tried everything 40 times touches the stone, out of 2000 moments.
+    fn touches(mind: &GrowingIdeaMind, p: &Perception) -> usize {
+        (0..2000u64)
+            .filter(|&seed| {
+                let mut m = mind.clone();
+                m.try_counts = [40; NUM_TEMPLATES];
+                m.decide(p, seed);
+                GrowingIdeaMind::touched_object(m.last_template.unwrap(), p).is_some()
+            })
+            .count()
+    }
+
+    #[test]
+    fn an_unfamiliar_kind_of_object_is_touched_more_until_it_becomes_familiar() {
+        let new_mind = GrowingIdeaMind::new();
+        let mut used_to_it = new_mind.clone();
+        for tick in 0..60 {
+            used_to_it.get_used_to_objects(&beside_a_stone(tick, 0.2));
+        }
+        let new = touches(&new_mind, &beside_a_stone(60, 0.2));
+        let familiar = touches(&used_to_it, &beside_a_stone(60, 0.2));
+        let similar = touches(&used_to_it, &beside_a_stone(60, 0.3));
+        let different = touches(&used_to_it, &beside_a_stone(60, 0.9));
+        assert!(new > familiar * 3 / 2, "new {new}, familiar {familiar}");
+        assert_eq!(similar, familiar, "a similar-looking stone is the same kind");
+        assert_eq!(different, new, "a very different-looking stone is a new kind");
+
+        let mut incurious = new_mind;
+        incurious.config.enable_object_curiosity = false;
+        let without = touches(&incurious, &beside_a_stone(60, 0.2));
+        assert!(new > without * 3 / 2, "new {new}, control {without}");
+    }
+
+    #[test]
+    fn unfamiliar_things_raise_exploration_of_an_experienced_mind() {
+        let explores = |curious: bool| {
+            let mut mind = GrowingIdeaMind::new();
+            mind.config.enable_object_curiosity = curious;
+            let mut rest = known(1, ActionTemplate::Rest, [0.0, 0.5, 0.0, 0.0, 0.0], 0);
+            rest.uses = 100;
+            mind.ideas = (2..10)
+                .map(|id| known(id, ActionTemplate::EatCarried, [0.0; 5], 0))
+                .chain([rest])
+                .collect();
+            let p = Perception {
+                warmth: 0.2,
+                ..beside_a_stone(1, 0.2)
+            };
+            (0..4000u64)
+                .filter(|&seed| {
+                    let mut m = mind.clone();
+                    m.decide(&p, seed);
+                    m.ideas.last().unwrap().uses == 100
+                })
+                .count()
+        };
+        let (curious, control) = (explores(true), explores(false));
+        // One whole step of strangeness adds the curiosity weight, 0.14, to the chance of exploring.
+        let added = (curious as f32 - control as f32) / 4000.0;
+        assert!((added - 0.14).abs() < 0.03, "added {added}");
+    }
+
+    #[test]
+    fn memory_for_kinds_is_bounded_and_fades() {
+        let mut mind = GrowingIdeaMind::new();
+        for k in 0..60u64 {
+            let mut p = beside_a_stone(k, (k % 4) as f32 / 3.0);
+            p.local_objects[0].moisture = (k / 4 % 4) as f32 / 3.0;
+            p.local_objects[0].temperature = (k / 16 % 4) as f32 / 3.0;
+            mind.get_used_to_objects(&p);
+        }
+        assert_eq!(mind.kinds.len(), KIND_CAP);
+        mind.decay_stale_kinds(60 + 481);
+        assert!(mind.kinds.is_empty(), "kinds unseen for long are forgotten");
     }
 }

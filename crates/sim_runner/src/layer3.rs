@@ -4,7 +4,9 @@
 
 use crate::bridge::{build_audit_provenance, fill_perception, to_world_action};
 use crate::parallel::{run_parallel, SuiteOpts};
-use mind_core::{ActionTemplate, AuditProvenance, AutonomousMind, GrowingIdeaMind, Perception};
+use mind_core::{
+    ActionTemplate, AuditProvenance, AutonomousMind, GrowingIdeaMind, MindConfig, Perception,
+};
 use std::collections::HashMap;
 use std::time::Instant;
 use world_core::scales::MAX_LIVING_BODIES;
@@ -15,13 +17,15 @@ pub enum Layer3Condition {
     Full,
     NoCopying,
     NoCombinedForce,
+    NoObjectCuriosity,
 }
 
 impl Layer3Condition {
-    pub const ALL: [Layer3Condition; 3] = [
+    pub const ALL: [Layer3Condition; 4] = [
         Layer3Condition::Full,
         Layer3Condition::NoCopying,
         Layer3Condition::NoCombinedForce,
+        Layer3Condition::NoObjectCuriosity,
     ];
 
     pub fn name(self) -> &'static str {
@@ -29,6 +33,7 @@ impl Layer3Condition {
             Layer3Condition::Full => "full",
             Layer3Condition::NoCopying => "no_copying",
             Layer3Condition::NoCombinedForce => "no_combined_force",
+            Layer3Condition::NoObjectCuriosity => "no_object_curiosity",
         }
     }
 }
@@ -110,7 +115,11 @@ pub fn run_layer3_world(
     n_founders: usize,
     total_ticks: u32,
 ) -> Layer3WorldReport {
-    let enable_social_copying = condition != Layer3Condition::NoCopying;
+    let config = MindConfig {
+        enable_social_copying: condition != Layer3Condition::NoCopying,
+        enable_object_curiosity: condition != Layer3Condition::NoObjectCuriosity,
+        ..MindConfig::default()
+    };
     let enable_combined_force = condition != Layer3Condition::NoCombinedForce;
 
     let mut world = World::new(48, 48, preset, seed);
@@ -119,7 +128,7 @@ pub fn run_layer3_world(
 
     let mut minds: Vec<Box<dyn AutonomousMind>> = (0..MAX_LIVING_BODIES)
         .map(|_| {
-            Box::new(GrowingIdeaMind::new_for_body(0, 0, enable_social_copying))
+            Box::new(GrowingIdeaMind::new_with_config(0, 0, config))
                 as Box<dyn AutonomousMind>
         })
         .collect();
@@ -152,11 +161,7 @@ pub fn run_layer3_world(
             min_age + world.rng.next_range_usize(max_age - min_age as usize) as u32;
         world.bodies[slot].repro_cooldown =
             world.rng.next_range_usize(world_core::scales::REPRO_COOLDOWN_TICKS as usize) as u32;
-        minds[slot] = Box::new(GrowingIdeaMind::new_for_body(
-            body_id,
-            0,
-            enable_social_copying,
-        ));
+        minds[slot] = Box::new(GrowingIdeaMind::new_with_config(body_id, 0, config));
         slot_was_alive[slot] = true;
     }
     world.rebuild_body_grid();
@@ -236,10 +241,10 @@ pub fn run_layer3_world(
                 total_reverse_eng += tel.reverse_eng_ideas_total;
                 peak_cultural_hops = peak_cultural_hops.max(tel.max_cultural_hops);
             }
-            minds[ev.slot_idx] = Box::new(GrowingIdeaMind::new_for_body(
+            minds[ev.slot_idx] = Box::new(GrowingIdeaMind::new_with_config(
                 ev.body_id,
                 ev.generation,
-                enable_social_copying,
+                config,
             ));
             perceptions[ev.slot_idx].local_objects.clear();
             perceptions[ev.slot_idx].nearby_agents.clear();
@@ -258,8 +263,8 @@ pub fn run_layer3_world(
             }
         }
 
-        // Social copying & artifact reverse-engineering using strictly separated audit provenance.
-        if enable_social_copying {
+        // Social copying using strictly separated audit provenance.
+        if config.enable_social_copying {
             for i in 0..n_slots_after {
                 if !world.bodies[i].alive {
                     continue;

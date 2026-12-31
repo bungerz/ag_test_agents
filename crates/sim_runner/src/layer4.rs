@@ -165,6 +165,7 @@ pub fn run_layer4_world(
         enable_face_memory: condition != Layer4Condition::NoFaceMemory,
         enable_signals: condition != Layer4Condition::NoSignals,
         enable_marks: condition != Layer4Condition::NoMarks,
+        enable_object_curiosity: true,
     };
 
     let mut world = World::new(48, 48, preset, seed);

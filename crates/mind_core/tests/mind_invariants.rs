@@ -200,40 +200,79 @@ fn observational_copying_acquires_teacher_skill_and_tracks_cultural_hops() {
     assert_eq!(tel.oldest_active_origin_gen, 0);
 }
 
-#[test]
-fn reverse_engineering_leftover_composite_infers_binding_idea() {
-    let mut mind = GrowingIdeaMind::new_for_body(50, 5, true);
-    let p = Perception {
-        tick: 10,
-        local_objects: vec![MatterView {
-            handle: 9,
-            dx: 1,
-            dy: 0,
-            mass: 0.9,
-            hardness: 0.7,
-            sharpness: 0.5,
-            flexibility: 0.5,
-            durability: 0.8,
-            part_count: 2,
-            part_summary: [0.5, 0.5, 0.6, 0.8],
-            ..Default::default()
-        }],
-        feelings: FeelingSignals {
-            curiosity: 0.7,
-            comfort: 0.5,
-            ..Default::default()
-        },
+/// Things people leave behind: a bound tool, a placed block and a sharpened stone.
+fn leftovers() -> [MatterView; 3] {
+    let thing = MatterView {
+        handle: 9,
+        dx: 1,
+        mass: 0.9,
+        hardness: 0.7,
+        sharpness: 0.1,
+        flexibility: 0.5,
+        durability: 0.8,
+        part_count: 1,
         ..Default::default()
     };
-    for t in 0..600u64 {
-        mind.observe_social(&p, t.wrapping_mul(4099) + 3, &[]);
-        if mind.telemetry().reverse_eng_ideas_total > 0 {
-            break;
+    [
+        MatterView { part_count: 2, ..thing },
+        MatterView { is_placed: true, ..thing },
+        MatterView { sharpness: 0.8, ..thing },
+    ]
+}
+
+/// Permanent guard for the First Rule: things can make a mind curious, never tell it what to do.
+#[test]
+fn only_looking_at_leftovers_never_creates_an_idea() {
+    for thing in leftovers() {
+        let mut mind = GrowingIdeaMind::new_for_body(50, 5, true);
+        let p = Perception {
+            local_objects: vec![thing],
+            feelings: FeelingSignals {
+                curiosity: 0.9,
+                comfort: 0.4,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        for t in 0..5_000u64 {
+            mind.observe_social(&p, t.wrapping_mul(4099) + 3, &[]);
         }
+        assert_eq!(mind.telemetry().idea_count, 0, "{thing:?}");
     }
-    let tel = mind.telemetry();
-    assert!(tel.reverse_eng_ideas_total > 0, "leftover composite must trigger reverse-engineering");
-    assert!(tel.ancestor_ideas_active > 0);
+}
+
+/// A made thing must not hint at how it was made: a blank mind treats a bound object exactly like
+/// an equally new unbound one with the same physical properties.
+#[test]
+fn how_a_thing_was_made_never_changes_what_a_blank_mind_does() {
+    let [bound, _, _] = leftovers();
+    let unbound = MatterView { part_count: 1, ..bound };
+    let see = |thing: MatterView, tick: u64| Perception {
+        tick,
+        x: 5,
+        y: 5,
+        world_width: 20,
+        world_height: 20,
+        energy: 0.8,
+        warmth: 0.8,
+        integrity: 1.0,
+        stamina: 0.9,
+        strength: 1.0,
+        feelings: FeelingSignals {
+            curiosity: 0.9,
+            comfort: 0.4,
+            ..Default::default()
+        },
+        local_objects: vec![thing],
+        ..Default::default()
+    };
+    let (mut a, mut b) = (GrowingIdeaMind::new(), GrowingIdeaMind::new());
+    for t in 0..3_000u64 {
+        let seed = t.wrapping_mul(4099) + 3;
+        a.observe_social(&see(bound, t), seed, &[]);
+        b.observe_social(&see(unbound, t), seed, &[]);
+        assert_eq!(a.decide(&see(bound, t), seed), b.decide(&see(unbound, t), seed), "tick {t}");
+    }
 }
 
 #[test]
