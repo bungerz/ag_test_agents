@@ -1,8 +1,11 @@
 //! GrowingIdeaMind: blank-at-birth autonomous causal learner with backward chaining,
 //! delayed credit assignment, hierarchical rest chunking, and natural forgetting.
 
-use crate::idea::{eff, encode_situation, sit, ActionTemplate, Idea, IdeaBody, MAX_IDEAS, NUM_TEMPLATES};
-use crate::interface::{Action, AutonomousMind, MindTelemetry, Perception};
+use crate::idea::{
+    eff, encode_situation, sit, ActionTemplate, Idea, IdeaBody, IdeaSource, MAX_IDEAS,
+    NUM_TEMPLATES,
+};
+use crate::interface::{Action, AuditProvenance, AutonomousMind, MindTelemetry, Perception};
 
 #[inline]
 fn mix64(mut x: u64) -> u64 {
@@ -16,7 +19,7 @@ const EPISODE_CAP: usize = 64;
 #[derive(Clone, Copy, Debug, Default)]
 struct EpisodeEntry {
     idea_id: u64,
-    delta: [f32; 4],
+    delta: [f32; 5],
     net_gain: f32,
     valid: bool,
 }
@@ -36,6 +39,7 @@ pub struct GrowingIdeaMind {
     prev_food_dist: u8,
     prev_warm_dist: u8,
     prev_homeostasis: [f32; 4],
+    prev_closeness: f32,
     prev_x: usize,
     prev_y: usize,
     prev_tile_shelter: f32,
@@ -55,10 +59,19 @@ pub struct GrowingIdeaMind {
     inventions: u64,
     forgotten_count: u64,
     backward_chains_used: u64,
+    copied_ideas_total: u64,
+    reverse_eng_ideas_total: u64,
     ticks_since_consolidate: u32,
     /// Small memory of recent situation novelty for curiosity.
     recent_sits: [u64; 16],
     recent_sit_pos: usize,
+    /// Short observational buffer of recently seen `(entity_id, schema, tick)` for 2-step copying.
+    last_seen: [(u64, u8, u64); 8],
+    last_seen_pos: usize,
+    /// Strictly invisible identity & generation stamps for read-only ratchet auditing.
+    self_body_id: u64,
+    self_gen: u32,
+    enable_social_copying: bool,
 }
 
 impl Default for GrowingIdeaMind {
@@ -69,6 +82,10 @@ impl Default for GrowingIdeaMind {
 
 impl GrowingIdeaMind {
     pub fn new() -> Self {
+        Self::new_for_body(0, 0, true)
+    }
+
+    pub fn new_for_body(body_id: u64, generation: u32, enable_social_copying: bool) -> Self {
         Self {
             ideas: Vec::new(),
             next_id: 1,
@@ -79,6 +96,7 @@ impl GrowingIdeaMind {
             prev_food_dist: 255,
             prev_warm_dist: 255,
             prev_homeostasis: [0.0; 4],
+            prev_closeness: 0.0,
             prev_x: 0,
             prev_y: 0,
             prev_tile_shelter: 0.0,
@@ -95,9 +113,16 @@ impl GrowingIdeaMind {
             inventions: 0,
             forgotten_count: 0,
             backward_chains_used: 0,
+            copied_ideas_total: 0,
+            reverse_eng_ideas_total: 0,
             ticks_since_consolidate: 0,
             recent_sits: [0; 16],
             recent_sit_pos: 0,
+            last_seen: [(0, 255, u64::MAX); 8],
+            last_seen_pos: 0,
+            self_body_id: body_id,
+            self_gen: generation,
+            enable_social_copying,
         }
     }
 
@@ -337,6 +362,18 @@ impl GrowingIdeaMind {
             }
             ActionTemplate::MoveExplore => self.explore_move(p, rng_seed),
             ActionTemplate::Rest => Action::Rest,
+            ActionTemplate::MoveTowardFauna => {
+                closest(&|o| o.is_fauna && o.chebyshev_dist() >= 1)
+                    .map(|o| step_toward(o.dx, o.dy))
+                    .unwrap_or_else(|| self.explore_move(p, rng_seed))
+            }
+            ActionTemplate::MoveTowardAgent => p
+                .nearby_agents
+                .iter()
+                .filter(|a| a.dx.unsigned_abs().max(a.dy.unsigned_abs()) >= 2)
+                .min_by_key(|a| a.dx.unsigned_abs().max(a.dy.unsigned_abs()))
+                .map(|a| step_toward(a.dx, a.dy))
+                .unwrap_or_else(|| self.explore_move(p, rng_seed)),
         }
     }
 
@@ -366,12 +403,16 @@ impl GrowingIdeaMind {
     }
 
     /// Computes raw need weights strictly from current bodily deficits (not hardcoded actions).
-    fn need_weights(p: &Perception) -> [f32; 4] {
+    fn need_weights(p: &Perception) -> [f32; 5] {
         let w_energy = (1.0 - p.energy).powf(1.3) * 2.4;
         let w_warmth = (1.0 - p.warmth).powf(1.3) * 2.1;
         let w_integ = (1.0 - p.integrity).powf(1.4) * 2.6;
         let w_stam = (1.0 - p.stamina).powf(1.5) * 0.7;
-        [w_energy, w_warmth, w_integ, w_stam]
+        let bodily_ok = ((p.energy - 0.55) * 2.5).clamp(0.0, 1.0)
+            * ((p.warmth - 0.50) * 2.5).clamp(0.0, 1.0)
+            * ((p.integrity - 0.70) * 3.3).clamp(0.0, 1.0);
+        let w_close = (1.0 - p.feelings.closeness).max(0.0) * 0.08 * bodily_ok;
+        [w_energy, w_warmth, w_integ, w_stam, w_close]
     }
 
     /// Returns whether an idea's learned preconditions are currently met.
@@ -416,6 +457,9 @@ impl GrowingIdeaMind {
         }
         if (missing_bits & sit::ADJ_HARD) != 0 {
             wanted_eff |= eff::ADJ_HARD_GAINED;
+        }
+        if (missing_bits & sit::ADJ_FAUNA) != 0 {
+            wanted_eff |= eff::ADJ_FAUNA_GAINED;
         }
         if (missing_bits & sit::TILE_WARM) != 0 {
             wanted_eff |= eff::REACHED_TILE_WARM | eff::WARM_CLOSER | eff::FIRE_STARTED;
@@ -529,7 +573,7 @@ impl GrowingIdeaMind {
         t: ActionTemplate,
         precond: u64,
         effects: u32,
-        delta: [f32; 4],
+        delta: [f32; 5],
     ) -> u64 {
         if let Some(existing) = self
             .ideas
@@ -539,10 +583,10 @@ impl GrowingIdeaMind {
             // Smoothly generalize precondition and update empirical model from lived reality.
             existing.precondition &= precond | t.physical_req();
             existing.expected_effects |= effects;
-            for k in 0..4 {
+            for k in 0..5 {
                 existing.expected_delta[k] = existing.expected_delta[k] * 0.72 + delta[k] * 0.28;
             }
-            let net = delta[0] * 2.0 + delta[1] * 1.5 + delta[2] * 2.2 + delta[3] * 0.4;
+            let net = delta[0] * 2.0 + delta[1] * 1.5 + delta[2] * 2.2 + delta[3] * 0.4 + delta[4] * 0.08;
             existing.reality_score = (existing.reality_score * 0.8 + net.clamp(-1.0, 1.0) * 0.2)
                 .clamp(-1.0, 1.0);
             existing.uses += 1;
@@ -556,10 +600,15 @@ impl GrowingIdeaMind {
 
         let id = self.next_id;
         self.next_id += 1;
-        let net = (delta[0] * 2.0 + delta[1] * 1.5 + delta[2] * 2.2 + delta[3] * 0.4).clamp(-1.0, 1.0);
+        let net = (delta[0] * 2.0 + delta[1] * 1.5 + delta[2] * 2.2 + delta[3] * 0.4 + delta[4] * 0.08)
+            .clamp(-1.0, 1.0);
         self.ideas.push(Idea {
             id,
             lineage_id: id,
+            origin_body_id: self.self_body_id,
+            origin_gen: self.self_gen,
+            cultural_hops: 0,
+            source: IdeaSource::SelfInvented,
             depth: 1,
             precondition: t.physical_req(),
             body: IdeaBody::Primitive(t),
@@ -572,6 +621,125 @@ impl GrowingIdeaMind {
         self.inventions += 1;
         self.enforce_memory_cap();
         id
+    }
+
+    /// Inserts or gently refreshes a tentatively copied or reverse-engineered primitive idea.
+    /// Stamps strictly invisible audit metadata only; `decide()` never inspects provenance.
+    fn insert_social_primitive(
+        &mut self,
+        t: ActionTemplate,
+        effects: u32,
+        init_score: f32,
+        source: IdeaSource,
+        origin_body_id: u64,
+        origin_gen: u32,
+        cultural_hops: u32,
+    ) -> u64 {
+        if let Some(idx) = self
+            .ideas
+            .iter()
+            .position(|it| matches!(it.body, IdeaBody::Primitive(pt) if pt == t))
+        {
+            let it = &mut self.ideas[idx];
+            if it.freshness < 0.45 {
+                it.freshness = (it.freshness + 0.12).min(0.60);
+            }
+            it.expected_effects |= effects;
+            return it.id;
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        let mut init_delta = [0.0f32; 5];
+        if (effects & eff::ENERGY_ROSE) != 0 {
+            init_delta[0] = 0.045;
+        }
+        if (effects & (eff::WARMTH_ROSE | eff::FIRE_STARTED | eff::SHELTER_ROSE)) != 0 {
+            init_delta[1] = 0.035;
+        }
+        if (effects & (eff::NEAR_NUTR_GAINED | eff::MATTER_SOFTENED)) != 0 {
+            init_delta[0] = init_delta[0].max(0.025);
+        }
+        if (effects & (eff::SHARP_ROSE | eff::BOUND_COMPOSITE)) != 0 {
+            init_delta[0] = init_delta[0].max(0.015);
+            init_delta[2] = 0.015;
+        }
+        self.ideas.push(Idea {
+            id,
+            lineage_id: id,
+            origin_body_id,
+            origin_gen,
+            cultural_hops,
+            source,
+            depth: 1,
+            precondition: t.physical_req(),
+            body: IdeaBody::Primitive(t),
+            expected_effects: effects,
+            expected_delta: init_delta,
+            reality_score: init_score,
+            uses: 0,
+            freshness: 0.45,
+        });
+        match source {
+            IdeaSource::ObservedCopy => self.copied_ideas_total += 1,
+            IdeaSource::ArtifactReverseEng => self.reverse_eng_ideas_total += 1,
+            IdeaSource::SelfInvented => self.inventions += 1,
+        }
+        self.enforce_memory_cap();
+        id
+    }
+
+    fn insert_social_chunk(
+        &mut self,
+        a_id: u64,
+        b_id: u64,
+        effects: u32,
+        origin_body_id: u64,
+        origin_gen: u32,
+        cultural_hops: u32,
+    ) {
+        if a_id == b_id {
+            return;
+        }
+        let exists = self
+            .ideas
+            .iter()
+            .any(|it| matches!(it.body, IdeaBody::Chunk([a, b]) if a == a_id && b == b_id));
+        if exists {
+            return;
+        }
+        let (Some(ia), Some(ib)) = (self.find_idea_idx(a_id), self.find_idea_idx(b_id)) else {
+            return;
+        };
+        let new_depth = self.ideas[ia].depth.max(self.ideas[ib].depth).saturating_add(1);
+        if new_depth > 4 {
+            return;
+        }
+        let precond = self.ideas[ia].precondition;
+        let mut delta = [0.0f32; 5];
+        for k in 0..5 {
+            delta[k] = (self.ideas[ia].expected_delta[k] + self.ideas[ib].expected_delta[k]) * 0.5;
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        let lineage = self.ideas[ia].lineage_id;
+        self.ideas.push(Idea {
+            id,
+            lineage_id: lineage,
+            origin_body_id,
+            origin_gen,
+            cultural_hops,
+            source: IdeaSource::ObservedCopy,
+            depth: new_depth,
+            precondition: precond,
+            body: IdeaBody::Chunk([a_id, b_id]),
+            expected_effects: effects | self.ideas[ia].expected_effects | self.ideas[ib].expected_effects,
+            expected_delta: delta,
+            reality_score: 0.03,
+            uses: 0,
+            freshness: 0.50,
+        });
+        self.copied_ideas_total += 1;
+        self.enforce_memory_cap();
     }
 
     fn enforce_memory_cap(&mut self) {
@@ -641,7 +809,7 @@ impl GrowingIdeaMind {
                     }
                     it.reality_score =
                         (it.reality_score + entry.net_gain * discount * 0.08).min(1.0);
-                    for k in 0..4 {
+                    for k in 0..5 {
                         if entry.delta[k] > 0.02 {
                             it.expected_delta[k] =
                                 it.expected_delta[k] * 0.94 + entry.delta[k] * discount * 0.06;
@@ -698,18 +866,40 @@ impl GrowingIdeaMind {
                 if new_depth <= 4 {
                     let precond = self.ideas[ia].precondition;
                     let effects = self.ideas[ia].expected_effects | self.ideas[ib].expected_effects;
-                    let mut delta = [0.0f32; 4];
-                    for k in 0..4 {
+                    let mut delta = [0.0f32; 5];
+                    for k in 0..5 {
                         // Per-step expected delta (avoids exponential inflation across chunk depths).
                         delta[k] = (self.ideas[ia].expected_delta[k] + self.ideas[ib].expected_delta[k]) * 0.5;
                     }
                     let avg_gain = (gain_sum / cnt as f32).clamp(0.05, 1.0);
                     let lineage = self.ideas[ia].lineage_id;
+                    let (origin_body_id, origin_gen, cultural_hops, source) =
+                        if self.ideas[ib].cultural_hops > self.ideas[ia].cultural_hops {
+                            (
+                                self.ideas[ib].origin_body_id,
+                                self.ideas[ib].origin_gen,
+                                self.ideas[ib].cultural_hops,
+                                self.ideas[ib].source,
+                            )
+                        } else if self.ideas[ia].cultural_hops > 0 {
+                            (
+                                self.ideas[ia].origin_body_id,
+                                self.ideas[ia].origin_gen,
+                                self.ideas[ia].cultural_hops,
+                                self.ideas[ia].source,
+                            )
+                        } else {
+                            (self.self_body_id, self.self_gen, 0, IdeaSource::SelfInvented)
+                        };
                     let new_id = self.next_id;
                     self.next_id += 1;
                     self.ideas.push(Idea {
                         id: new_id,
                         lineage_id: lineage,
+                        origin_body_id,
+                        origin_gen,
+                        cultural_hops,
+                        source,
                         depth: new_depth,
                         precondition: precond,
                         body: IdeaBody::Chunk([a_id, b_id]),
@@ -741,6 +931,7 @@ impl AutonomousMind for GrowingIdeaMind {
             perception.integrity,
             perception.stamina,
         ];
+        self.prev_closeness = perception.feelings.closeness;
         self.prev_x = perception.x;
         self.prev_y = perception.y;
         self.prev_tile_shelter = perception.tile_shelter;
@@ -794,7 +985,7 @@ impl AutonomousMind for GrowingIdeaMind {
 
             for (idx, idea) in self.ideas.iter().enumerate() {
                 let mut val = 0.0f32;
-                for k in 0..4 {
+                for k in 0..5 {
                     val += idea.expected_delta[k] * needs[k];
                 }
                 // Score strictly by how well this idea serves actual current needs,
@@ -868,6 +1059,7 @@ impl AutonomousMind for GrowingIdeaMind {
             next.warmth - self.prev_homeostasis[1],
             next.integrity - self.prev_homeostasis[2],
             next.stamina - self.prev_homeostasis[3],
+            next.feelings.closeness - self.prev_closeness,
         ];
 
         let mut effects = 0u32;
@@ -882,6 +1074,9 @@ impl AutonomousMind for GrowingIdeaMind {
         }
         if delta[3] > 0.03 {
             effects |= eff::STAMINA_ROSE;
+        }
+        if delta[4] > 0.05 {
+            effects |= eff::CLOSENESS_ROSE;
         }
         if (self.prev_sit & sit::CARRY_ANY) == 0 && (next_sit & sit::CARRY_ANY) != 0 {
             effects |= eff::GAINED_CARRY;
@@ -925,6 +1120,9 @@ impl AutonomousMind for GrowingIdeaMind {
         if (self.prev_sit & sit::ADJ_HARD) == 0 && (next_sit & sit::ADJ_HARD) != 0 {
             effects |= eff::ADJ_HARD_GAINED;
         }
+        if (self.prev_sit & sit::ADJ_FAUNA) == 0 && (next_sit & sit::ADJ_FAUNA) != 0 {
+            effects |= eff::ADJ_FAUNA_GAINED;
+        }
         if next_food_dist < self.prev_food_dist && self.prev_food_dist < 255 {
             effects |= eff::FOOD_CLOSER;
         }
@@ -945,7 +1143,8 @@ impl AutonomousMind for GrowingIdeaMind {
             }
         }
 
-        let net_gain = delta[0] * 2.2 + delta[1] * 1.6 + delta[2] * 2.5 + delta[3] * 0.35;
+        let net_gain =
+            delta[0] * 2.2 + delta[1] * 1.6 + delta[2] * 2.5 + delta[3] * 0.35 + delta[4] * 0.08;
 
         let mut recorded_idea_id = self.last_idea_id.unwrap_or(0);
         if let Some(t) = self.last_template {
@@ -960,7 +1159,7 @@ impl AutonomousMind for GrowingIdeaMind {
                 let should_refresh = net_gain > 0.0 || effects != 0;
                 if let Some(ci) = self.find_idea_idx(cid) {
                     let it = &mut self.ideas[ci];
-                    for k in 0..4 {
+                    for k in 0..5 {
                         it.expected_delta[k] = it.expected_delta[k] * 0.78 + delta[k] * 0.22;
                     }
                     it.expected_effects |= effects;
@@ -991,14 +1190,206 @@ impl AutonomousMind for GrowingIdeaMind {
         }
     }
 
+    fn observe_social(
+        &mut self,
+        perception: &Perception,
+        rng_seed: u64,
+        audit_origins: &[AuditProvenance],
+    ) {
+        if !self.enable_social_copying {
+            return;
+        }
+        let mut h = mix64(rng_seed ^ 0x9e3779b97f4a7c15);
+        let copy_p = if perception.age_ratio < 0.22 {
+            0.10f32
+        } else {
+            0.04f32
+        };
+
+        // 1. Observational copying from thriving nearby bodies (at most 1 copy per tick).
+        for agent in &perception.nearby_agents {
+            let s_u8 = agent.visible_schema;
+            if s_u8 as usize >= NUM_TEMPLATES || agent.apparent_comfort < 0.48 {
+                continue;
+            }
+            let comfort_advantage = agent.apparent_comfort > perception.feelings.comfort + 0.12
+                && agent.apparent_comfort >= 0.65
+                && self.ideas.len() < (MAX_IDEAS * 3) / 4;
+            if agent.visible_effects == 0 && !comfort_advantage {
+                continue;
+            }
+
+            h = mix64(h.wrapping_add(agent.entity_id).wrapping_add(s_u8 as u64));
+            let roll = ((h >> 40) as f32) * (1.0 / (1u64 << 24) as f32);
+
+            // Track previous visible action for 2-step sequence chunk copying.
+            let prev_step_opt = self
+                .last_seen
+                .iter()
+                .find(|&&(eid, prev_s, prev_t)| {
+                    eid == agent.entity_id
+                        && prev_s < NUM_TEMPLATES as u8
+                        && prev_s != s_u8
+                        && (perception.tick == prev_t.saturating_add(1)
+                            || perception.tick == prev_t.saturating_add(2))
+                })
+                .map(|&(_, ps, _)| ps);
+
+            self.last_seen[self.last_seen_pos] = (agent.entity_id, s_u8, perception.tick);
+            self.last_seen_pos = (self.last_seen_pos + 1) % self.last_seen.len();
+
+            if roll > copy_p {
+                continue;
+            }
+
+            // Look up strictly invisible provenance only for read-only audit stamping.
+            let (orig_id, orig_gen, hops) = audit_origins
+                .iter()
+                .find(|ao| ao.entity_id == agent.entity_id && ao.schema == s_u8)
+                .map(|ao| (ao.origin_body_id, ao.origin_gen, ao.cultural_hops.saturating_add(1)))
+                .unwrap_or((agent.entity_id, self.self_gen, 1));
+
+            // 10% realistic copying error: substitute a nearby physical schema index.
+            h = mix64(h ^ 0xd1b54a32d192ed03);
+            let err_roll = ((h >> 40) as f32) * (1.0 / (1u64 << 24) as f32);
+            let copied_idx = if err_roll < 0.10 {
+                let delta = if (h & 1) == 0 { 1usize } else { NUM_TEMPLATES - 1 };
+                (s_u8 as usize + delta) % NUM_TEMPLATES
+            } else {
+                s_u8 as usize
+            };
+            let copied_t = ActionTemplate::ALL[copied_idx];
+            let new_id = self.insert_social_primitive(
+                copied_t,
+                agent.visible_effects,
+                0.03,
+                IdeaSource::ObservedCopy,
+                orig_id,
+                orig_gen,
+                hops,
+            );
+
+            // 2-step sequence chunk copying only when step 2 produced a visible physical effect.
+            if err_roll >= 0.10 && agent.visible_effects != 0 {
+                if let Some(prev_s) = prev_step_opt {
+                    let prev_t = ActionTemplate::ALL[prev_s as usize];
+                    let prev_id = self.insert_social_primitive(
+                        prev_t,
+                        0,
+                        0.02,
+                        IdeaSource::ObservedCopy,
+                        orig_id,
+                        orig_gen,
+                        hops,
+                    );
+                    self.insert_social_chunk(
+                        prev_id,
+                        new_id,
+                        agent.visible_effects,
+                        orig_id,
+                        orig_gen,
+                        hops,
+                    );
+                }
+            }
+            break;
+        }
+
+        // 2. Artifact reverse-engineering from leftover physical objects (at most 1 per tick).
+        for obj in &perception.local_objects {
+            if obj.chebyshev_dist() > 1 {
+                continue;
+            }
+            if obj.part_count >= 2 {
+                h = mix64(h.wrapping_add(obj.handle as u64 ^ 0x2545f4914f6cdd1d));
+                let roll = ((h >> 40) as f32) * (1.0 / (1u64 << 24) as f32);
+                if roll < 0.04 {
+                    let a_id = self.insert_social_primitive(
+                        ActionTemplate::PickUpFlexible,
+                        eff::GAINED_CARRY,
+                        0.02,
+                        IdeaSource::ArtifactReverseEng,
+                        0,
+                        self.self_gen,
+                        1,
+                    );
+                    let b_id = self.insert_social_primitive(
+                        ActionTemplate::BindFlexible,
+                        eff::BOUND_COMPOSITE,
+                        0.03,
+                        IdeaSource::ArtifactReverseEng,
+                        0,
+                        self.self_gen,
+                        1,
+                    );
+                    self.insert_social_chunk(a_id, b_id, eff::BOUND_COMPOSITE, 0, self.self_gen, 1);
+                    break;
+                }
+            } else if obj.is_placed && obj.is_shelter_like() {
+                h = mix64(h.wrapping_add(obj.handle as u64 ^ 0x94d049bb133111eb));
+                let roll = ((h >> 40) as f32) * (1.0 / (1u64 << 24) as f32);
+                if roll < 0.04 {
+                    let a_id = self.insert_social_primitive(
+                        ActionTemplate::PickUpHard,
+                        eff::GAINED_CARRY,
+                        0.02,
+                        IdeaSource::ArtifactReverseEng,
+                        0,
+                        self.self_gen,
+                        1,
+                    );
+                    let b_id = self.insert_social_primitive(
+                        ActionTemplate::PlaceCarried,
+                        eff::SHELTER_ROSE,
+                        0.03,
+                        IdeaSource::ArtifactReverseEng,
+                        0,
+                        self.self_gen,
+                        1,
+                    );
+                    self.insert_social_chunk(a_id, b_id, eff::SHELTER_ROSE, 0, self.self_gen, 1);
+                    break;
+                }
+            } else if obj.hardness >= 0.65 && obj.sharpness >= 0.40 && !obj.is_living_plant && !obj.is_fauna {
+                h = mix64(h.wrapping_add(obj.handle as u64 ^ 0xbf58476d1ce4e5b9));
+                let roll = ((h >> 40) as f32) * (1.0 / (1u64 << 24) as f32);
+                if roll < 0.04 {
+                    self.insert_social_primitive(
+                        ActionTemplate::ApplyForceHard,
+                        eff::SHARP_ROSE,
+                        0.03,
+                        IdeaSource::ArtifactReverseEng,
+                        0,
+                        self.self_gen,
+                        1,
+                    );
+                    break;
+                }
+            }
+        }
+    }
+
     fn telemetry(&self) -> MindTelemetry {
         let mut chunk_count = 0usize;
         let mut max_chunk_depth = 0u8;
         let mut positive_chunks = 0usize;
+        let mut ancestor_ideas_active = 0usize;
+        let mut ancestor_chunks_active = 0usize;
+        let mut max_cultural_hops = 0u32;
+        let mut oldest_active_origin_gen = self.self_gen;
         let mut lineages = Vec::new();
         for it in &self.ideas {
             if !lineages.contains(&it.lineage_id) {
                 lineages.push(it.lineage_id);
+            }
+            if it.cultural_hops > 0 {
+                ancestor_ideas_active += 1;
+                if it.cultural_hops > max_cultural_hops {
+                    max_cultural_hops = it.cultural_hops;
+                }
+                if it.origin_gen < oldest_active_origin_gen {
+                    oldest_active_origin_gen = it.origin_gen;
+                }
             }
             if matches!(it.body, IdeaBody::Chunk(_)) {
                 chunk_count += 1;
@@ -1007,6 +1398,9 @@ impl AutonomousMind for GrowingIdeaMind {
                 }
                 if it.reality_score > 0.0 {
                     positive_chunks += 1;
+                }
+                if it.cultural_hops > 0 {
+                    ancestor_chunks_active += 1;
                 }
             }
         }
@@ -1019,6 +1413,12 @@ impl AutonomousMind for GrowingIdeaMind {
             forgotten_count: self.forgotten_count,
             backward_chains_used: self.backward_chains_used,
             active_lineages: lineages.len(),
+            copied_ideas_total: self.copied_ideas_total,
+            reverse_eng_ideas_total: self.reverse_eng_ideas_total,
+            ancestor_ideas_active,
+            ancestor_chunks_active,
+            max_cultural_hops,
+            oldest_active_origin_gen,
         }
     }
 
@@ -1027,6 +1427,22 @@ impl AutonomousMind for GrowingIdeaMind {
             return false;
         }
         self.has_active_template(ActionTemplate::ALL[template_idx])
+    }
+
+    fn last_executed_template_u8(&self) -> u8 {
+        self.last_template.map(|t| t as u8).unwrap_or(255)
+    }
+
+    fn audit_origin_for_schema(&self, schema: u8) -> Option<(u64, u32, u32)> {
+        if schema as usize >= NUM_TEMPLATES {
+            return None;
+        }
+        let t = ActionTemplate::ALL[schema as usize];
+        self.ideas
+            .iter()
+            .filter(|it| matches!(it.body, IdeaBody::Primitive(pt) if pt == t))
+            .max_by_key(|it| it.cultural_hops)
+            .map(|it| (it.origin_body_id, it.origin_gen, it.cultural_hops))
     }
 }
 
@@ -1041,11 +1457,15 @@ mod tests {
             mind.ideas.push(Idea {
                 id: i + 1,
                 lineage_id: i + 1,
+                origin_body_id: 0,
+                origin_gen: 0,
+                cultural_hops: 0,
+                source: IdeaSource::SelfInvented,
                 depth: 2,
                 precondition: 0,
                 body: IdeaBody::Chunk([1, 2]),
                 expected_effects: 0,
-                expected_delta: [0.0; 4],
+                expected_delta: [0.0; 5],
                 reality_score: 0.1,
                 uses: 1,
                 freshness: if i < 128 { 0.05 } else { 0.95 },
@@ -1066,11 +1486,15 @@ mod tests {
         mind.ideas.push(Idea {
             id: 1,
             lineage_id: 1,
+            origin_body_id: 0,
+            origin_gen: 0,
+            cultural_hops: 0,
+            source: IdeaSource::SelfInvented,
             depth: 1,
             precondition: 0,
             body: IdeaBody::Primitive(ActionTemplate::EatLocalNutritious),
             expected_effects: 0,
-            expected_delta: [0.3, 0.0, 0.0, 0.0],
+            expected_delta: [0.3, 0.0, 0.0, 0.0, 0.0],
             reality_score: 0.6,
             uses: 10,
             freshness: 0.85,
@@ -1078,11 +1502,15 @@ mod tests {
         mind.ideas.push(Idea {
             id: 2,
             lineage_id: 2,
+            origin_body_id: 0,
+            origin_gen: 0,
+            cultural_hops: 0,
+            source: IdeaSource::SelfInvented,
             depth: 1,
             precondition: 0,
             body: IdeaBody::Primitive(ActionTemplate::ApplyForceNutritious),
             expected_effects: 0,
-            expected_delta: [0.1, 0.0, 0.0, 0.0],
+            expected_delta: [0.1, 0.0, 0.0, 0.0, 0.0],
             reality_score: 0.4,
             uses: 10,
             freshness: 0.85,
@@ -1108,11 +1536,15 @@ mod tests {
         mind.ideas.push(Idea {
             id: 1,
             lineage_id: 1,
+            origin_body_id: 0,
+            origin_gen: 0,
+            cultural_hops: 0,
+            source: IdeaSource::SelfInvented,
             depth: 1,
             precondition: 0,
             body: IdeaBody::Primitive(ActionTemplate::MoveTowardNutritious),
             expected_effects: 0,
-            expected_delta: [0.0; 4],
+            expected_delta: [0.0; 5],
             reality_score: 0.3,
             uses: 2,
             freshness: 0.90,
@@ -1120,11 +1552,15 @@ mod tests {
         mind.ideas.push(Idea {
             id: 2,
             lineage_id: 2,
+            origin_body_id: 0,
+            origin_gen: 0,
+            cultural_hops: 0,
+            source: IdeaSource::SelfInvented,
             depth: 1,
             precondition: 0,
             body: IdeaBody::Primitive(ActionTemplate::ApplyForceDryFuel),
             expected_effects: 0,
-            expected_delta: [0.0; 4],
+            expected_delta: [0.0; 5],
             reality_score: 0.3,
             uses: 2,
             freshness: 0.015,
@@ -1132,11 +1568,15 @@ mod tests {
         mind.ideas.push(Idea {
             id: 3,
             lineage_id: 1,
+            origin_body_id: 0,
+            origin_gen: 0,
+            cultural_hops: 0,
+            source: IdeaSource::SelfInvented,
             depth: 2,
             precondition: 0,
             body: IdeaBody::Chunk([1, 2]),
             expected_effects: 0,
-            expected_delta: [0.0; 4],
+            expected_delta: [0.0; 5],
             reality_score: 0.4,
             uses: 2,
             freshness: 0.95,

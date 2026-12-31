@@ -23,6 +23,8 @@ pub struct MatterView {
     pub is_fauna: bool,
     pub is_placed: bool,
     pub part_count: u8,
+    /// Visible material composition summary [avg_hardness, max_sharpness, avg_flex, avg_durability].
+    pub part_summary: [f32; 4],
     pub mark_tokens: [u8; 4],
     pub mark_len: u8,
     pub mark_clarity: f32,
@@ -69,12 +71,21 @@ impl MatterView {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AgentView {
     pub handle: usize,
+    /// Persistent visible identity signature (allows tracking one person across adjacent ticks).
+    pub entity_id: u64,
     pub dx: i8,
     pub dy: i8,
     pub action_tag: u8,
+    /// Observable motor schema executed this tick (255 = none).
+    pub visible_schema: u8,
+    /// Observable physical effect bits produced this tick.
+    pub visible_effects: u32,
     pub signal_tokens: [u8; 4],
     pub signal_len: u8,
     pub carrying_any: bool,
+    pub carrying_sharp: bool,
+    pub carrying_food: bool,
+    pub is_young: bool,
     pub apparent_comfort: f32,
 }
 
@@ -105,6 +116,8 @@ pub struct Perception {
     pub integrity: f32,
     pub stamina: f32,
     pub strength: f32,
+    /// Normalized biological age in [0.0, 1.0].
+    pub age_ratio: f32,
     pub tile_temp: f32,
     pub tile_shelter: f32,
     pub season_phase: f32,
@@ -113,6 +126,17 @@ pub struct Perception {
     pub carrying: Option<MatterView>,
     pub local_objects: Vec<MatterView>,
     pub nearby_agents: Vec<AgentView>,
+}
+
+/// Strictly invisible provenance metadata passed only for scientific cultural-ratchet tracking.
+/// Never read by any mind's decision, valuation, or selection logic.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AuditProvenance {
+    pub entity_id: u64,
+    pub schema: u8,
+    pub origin_body_id: u64,
+    pub origin_gen: u32,
+    pub cultural_hops: u32,
 }
 
 /// Generic physical primitive action emitted by any mind.
@@ -143,6 +167,12 @@ pub struct MindTelemetry {
     pub forgotten_count: u64,
     pub backward_chains_used: u64,
     pub active_lineages: usize,
+    pub copied_ideas_total: u64,
+    pub reverse_eng_ideas_total: u64,
+    pub ancestor_ideas_active: usize,
+    pub ancestor_chunks_active: usize,
+    pub max_cultural_hops: u32,
+    pub oldest_active_origin_gen: u32,
 }
 
 /// World-agnostic autonomous mind contract.
@@ -150,9 +180,26 @@ pub trait AutonomousMind: Send {
     fn decide(&mut self, perception: &Perception, rng_seed: u64) -> Action;
     fn observe_outcome(&mut self, next: &Perception);
     fn telemetry(&self) -> MindTelemetry;
+    /// Optional social observation hook (separated from Perception so AuditProvenance
+    /// never leaks into decision logic).
+    fn observe_social(
+        &mut self,
+        _perception: &Perception,
+        _rng_seed: u64,
+        _audit_origins: &[AuditProvenance],
+    ) {
+    }
     /// Read-only scientific inspection hook: whether the mind currently retains an active idea
     /// referencing the given motor schema index (never read by agents themselves).
     fn has_active_template_idx(&self, _template_idx: usize) -> bool {
         false
+    }
+    /// Read-only last executed motor schema index (255 = none) for publishing visible posture.
+    fn last_executed_template_u8(&self) -> u8 {
+        255
+    }
+    /// Read-only invisible provenance lookup for a given schema (for external ratchet audit).
+    fn audit_origin_for_schema(&self, _schema: u8) -> Option<(u64, u32, u32)> {
+        None
     }
 }

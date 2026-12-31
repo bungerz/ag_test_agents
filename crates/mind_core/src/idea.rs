@@ -6,7 +6,7 @@ use crate::interface::Perception;
 pub const MAX_IDEAS: usize = 192;
 
 /// Number of material-grounded primitive motor schemas.
-pub const NUM_TEMPLATES: usize = 23;
+pub const NUM_TEMPLATES: usize = 25;
 
 /// Bit positions for compact physical situation encoding (`u64`).
 pub mod sit {
@@ -42,6 +42,9 @@ pub mod sit {
     pub const ADJ_NUTR: u64 = 1 << 29;
     pub const ADJ_FLEX: u64 = 1 << 30;
     pub const ADJ_FAUNA: u64 = 1 << 31;
+    pub const NEAR_AGENT: u64 = 1 << 32;
+    pub const NEAR_LARGE_FAUNA: u64 = 1 << 33;
+    pub const ADJ_COMPOSITE: u64 = 1 << 34;
 
     /// Masks out volatile need bits when checking causal environment preconditions.
     pub const ENV_MASK: u64 = !(HUNGRY | VERY_HUNGRY | CHILLY | COLD | TIRED | INJURED);
@@ -70,6 +73,8 @@ pub mod eff {
     pub const MOVED: u32 = 1 << 18;
     pub const NEAR_NUTR_GAINED: u32 = 1 << 19;
     pub const MATTER_SOFTENED: u32 = 1 << 20;
+    pub const CLOSENESS_ROSE: u32 = 1 << 21;
+    pub const ADJ_FAUNA_GAINED: u32 = 1 << 22;
 }
 
 /// Encodes raw sensory perception into a compact situation bitmask.
@@ -128,6 +133,10 @@ pub fn encode_situation(p: &Perception) -> (u64, u8, u8) {
         }
     }
 
+    if !p.nearby_agents.is_empty() {
+        bits |= sit::NEAR_AGENT;
+    }
+
     let mut min_food_dist = 255u8;
     let mut min_warm_dist = 255u8;
 
@@ -181,9 +190,15 @@ pub fn encode_situation(p: &Perception) -> (u64, u8, u8) {
         }
         if obj.is_fauna {
             bits |= sit::NEAR_FAUNA;
+            if obj.mass >= 1.4 {
+                bits |= sit::NEAR_LARGE_FAUNA;
+            }
             if d <= 1 {
                 bits |= sit::ADJ_FAUNA;
             }
+        }
+        if obj.part_count >= 2 && d <= 1 {
+            bits |= sit::ADJ_COMPOSITE;
         }
     }
 
@@ -217,6 +232,8 @@ pub enum ActionTemplate {
     MoveTowardDryFuel = 20,
     MoveExplore = 21,
     Rest = 22,
+    MoveTowardFauna = 23,
+    MoveTowardAgent = 24,
 }
 
 impl ActionTemplate {
@@ -244,6 +261,8 @@ impl ActionTemplate {
         ActionTemplate::MoveTowardDryFuel,
         ActionTemplate::MoveExplore,
         ActionTemplate::Rest,
+        ActionTemplate::MoveTowardFauna,
+        ActionTemplate::MoveTowardAgent,
     ];
 
     /// Minimal physical precondition bit required to even attempt the motor schema.
@@ -272,6 +291,8 @@ impl ActionTemplate {
             ActionTemplate::MoveTowardDryFuel => sit::NEAR_FUEL,
             ActionTemplate::MoveExplore => 0,
             ActionTemplate::Rest => 0,
+            ActionTemplate::MoveTowardFauna => sit::NEAR_FAUNA,
+            ActionTemplate::MoveTowardAgent => sit::NEAR_AGENT,
         }
     }
 
@@ -279,6 +300,15 @@ impl ActionTemplate {
     pub fn index(self) -> usize {
         self as usize
     }
+}
+
+/// Strictly invisible audit tag describing how an Idea first entered this mind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum IdeaSource {
+    SelfInvented = 0,
+    ObservedCopy = 1,
+    ArtifactReverseEng = 2,
 }
 
 /// Body of a learned causal idea: either a single primitive schema or a reusable chunk.
@@ -294,6 +324,11 @@ pub struct Idea {
     pub id: u64,
     /// Invisible provenance lineage ID for honest scientific tracking.
     pub lineage_id: u64,
+    /// Strictly invisible audit metadata (never read by decision/selection logic).
+    pub origin_body_id: u64,
+    pub origin_gen: u32,
+    pub cultural_hops: u32,
+    pub source: IdeaSource,
     /// 1 for primitives, >1 for hierarchical chunks built from earlier ideas.
     pub depth: u8,
     /// Required environment bits (computed from actual situations where this succeeded).
@@ -301,8 +336,8 @@ pub struct Idea {
     pub body: IdeaBody,
     /// Observed physical transition bits this idea produces.
     pub expected_effects: u32,
-    /// Exponentially smoothed lived body changes: [energy, warmth, integrity, stamina].
-    pub expected_delta: [f32; 4],
+    /// Exponentially smoothed lived body changes: [energy, warmth, integrity, stamina, closeness].
+    pub expected_delta: [f32; 5],
     /// Lived track record in [-1.0, 1.0].
     pub reality_score: f32,
     pub uses: u32,

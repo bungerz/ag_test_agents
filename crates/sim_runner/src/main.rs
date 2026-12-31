@@ -3,10 +3,12 @@
 mod bench;
 mod bridge;
 mod layer2;
+mod layer3;
 mod runner;
 
 use bench::run_speed_bench;
 use layer2::{layer2_reports_to_json, run_layer2_suite, run_mill_principle_suite};
+use layer3::{layer3_reports_to_json, run_layer3_suite, Layer3Condition};
 use runner::{reports_to_json, run_layer1_suite, MindKind};
 use std::env;
 use std::fs;
@@ -80,6 +82,15 @@ fn main() {
             }
             print_layer2_summary(&reports, &mill);
         }
+        Some("layer3") => {
+            let reports = run_layer3_suite(worlds);
+            if let Some(ref path) = json_out {
+                fs::write(path, layer3_reports_to_json(&reports))
+                    .expect("failed writing json output");
+                println!("Wrote JSON report to {}", path);
+            }
+            print_layer3_summary(&reports);
+        }
         Some("mill") => {
             let mill = run_mill_principle_suite();
             print_mill_summary(&mill);
@@ -89,7 +100,7 @@ fn main() {
 
     if !bench_speed && suite.is_none() {
         eprintln!(
-            "Usage: sim_runner [--bench-speed] [--suite layer1|layer2|mill --worlds 10] [--json-out path]"
+            "Usage: sim_runner [--bench-speed] [--suite layer1|layer2|layer3|mill --worlds 10] [--json-out path]"
         );
     }
 }
@@ -492,6 +503,149 @@ fn print_mill_summary(mill: &[layer2::MillPhaseReport]) {
         println!(
             "MEAN /1k at: shape {:.2} -> {:.2} -> {:.2} | fire {:.2} -> {:.2} -> {:.2}",
             s1, s2, s3, fr1, fr2, fr3
+        );
+    }
+}
+
+fn print_layer3_summary(reports: &[layer3::Layer3WorldReport]) {
+    println!(
+        "=== LAYER 3 MULTI-WORLD RESULTS ({} runs, 12,000 ticks = 25 years) ===",
+        reports.len()
+    );
+    println!(
+        "{:<17} {:<17} {:>4} {:>4} {:>4} {:>5} {:>4} {:>5} {:>5} {:>4} {:>4} {:>5} {:>5} {:>5} {:>4} {:>4} {:>4} {:>4}",
+        "preset", "condition", "end", "max", "mgen", "birth", "slot", "e_us", "l_us", "f_kl", "b_mv", "copy", "rev", "a_id", "a_ck", "hops", "ogen", "forg"
+    );
+    for r in reports {
+        println!(
+            "{:<17} {:<17} {:>4} {:>4} {:>4} {:>5} {:>4} {:>5.2} {:>5.2} {:>4} {:>4} {:>5} {:>5} {:>5} {:>4} {:>4} {:>4} {:>4}",
+            r.preset,
+            r.condition,
+            r.final_living,
+            r.max_living,
+            r.max_generation,
+            r.total_births,
+            r.final_body_vec_len,
+            r.early_us_per_agent_tick,
+            r.late_us_per_agent_tick,
+            r.total_large_fauna_coop_kills,
+            r.total_heavy_boulder_coop_moves,
+            r.total_copied_ideas,
+            r.total_reverse_eng_ideas,
+            r.final_ancestor_ideas_active,
+            r.final_ancestor_chunks_active,
+            r.max_cultural_hops,
+            r.oldest_active_origin_gen,
+            r.total_forgotten,
+        );
+    }
+
+    println!("\n=== AGGREGATE BY CONDITION ===");
+    for cond in Layer3Condition::ALL {
+        let sub: Vec<_> = reports.iter().filter(|r| r.condition == cond.name()).collect();
+        if sub.is_empty() {
+            continue;
+        }
+        let n = sub.len() as f32;
+        let persisted = sub.iter().filter(|r| r.final_living > 0).count();
+        let mean_end = sub.iter().map(|r| r.final_living as f32).sum::<f32>() / n;
+        let births: u64 = sub.iter().map(|r| r.total_births).sum();
+        let best_gen = sub.iter().map(|r| r.max_generation).max().unwrap_or(0);
+        let cf_hits: u64 = sub.iter().map(|r| r.total_combined_force_hits).sum();
+        let f_kl: u64 = sub.iter().map(|r| r.total_large_fauna_coop_kills).sum();
+        let b_mv: u64 = sub.iter().map(|r| r.total_heavy_boulder_coop_moves).sum();
+        let copies: u64 = sub.iter().map(|r| r.total_copied_ideas).sum();
+        let revs: u64 = sub.iter().map(|r| r.total_reverse_eng_ideas).sum();
+        let a_id: usize = sub.iter().map(|r| r.final_ancestor_ideas_active).sum();
+        let a_ck: usize = sub.iter().map(|r| r.final_ancestor_chunks_active).sum();
+        let max_hops = sub.iter().map(|r| r.max_cultural_hops).max().unwrap_or(0);
+        let ds: u64 = sub.iter().map(|r| r.deaths_starvation).sum();
+        let dh: u64 = sub.iter().map(|r| r.deaths_hypothermia).sum();
+        let di: u64 = sub.iter().map(|r| r.deaths_injury).sum();
+        let doa: u64 = sub.iter().map(|r| r.deaths_old_age).sum();
+        let e_us_cnt = sub.iter().filter(|r| r.early_us_per_agent_tick > 0.0).count();
+        let l_us_cnt = sub.iter().filter(|r| r.late_us_per_agent_tick > 0.0).count();
+        let e_us = sub.iter().map(|r| r.early_us_per_agent_tick).sum::<f64>()
+            / e_us_cnt.max(1) as f64;
+        let l_us = sub.iter().map(|r| r.late_us_per_agent_tick).sum::<f64>()
+            / l_us_cnt.max(1) as f64;
+        println!(
+            "{:<17}: persisted={}/{} end={:.1} births={} best_gen={} | cf_hits={} fauna_coop={} bldr_coop={} | copy={} rev={} anc_ideas={} anc_chunks={} max_hops={} | deaths[S={} H={} I={} O={}] | speed {:.2}->{:.2} us/at",
+            cond.name(),
+            persisted,
+            sub.len(),
+            mean_end,
+            births,
+            best_gen,
+            cf_hits,
+            f_kl,
+            b_mv,
+            copies,
+            revs,
+            a_id,
+            a_ck,
+            max_hops,
+            ds,
+            dh,
+            di,
+            doa,
+            e_us,
+            l_us
+        );
+    }
+
+    let full: Vec<_> = reports.iter().filter(|r| r.condition == "full").collect();
+    let nocp: Vec<_> = reports.iter().filter(|r| r.condition == "no_copying").collect();
+    let nocf: Vec<_> = reports.iter().filter(|r| r.condition == "no_combined_force").collect();
+    if !full.is_empty() && !nocp.is_empty() && !nocf.is_empty() {
+        let full_coop: u64 = full
+            .iter()
+            .map(|r| r.total_large_fauna_coop_kills + r.total_heavy_boulder_coop_moves)
+            .sum();
+        let nocf_coop: u64 = nocf
+            .iter()
+            .map(|r| r.total_large_fauna_coop_kills + r.total_heavy_boulder_coop_moves)
+            .sum();
+        let full_anc_chunks: usize = full.iter().map(|r| r.final_ancestor_chunks_active).sum();
+        let full_max_hops = full.iter().map(|r| r.max_cultural_hops).max().unwrap_or(0);
+        let nocp_anc_chunks: usize = nocp.iter().map(|r| r.final_ancestor_chunks_active).sum();
+        let max_slots = full.iter().map(|r| r.final_body_vec_len).max().unwrap_or(0);
+        let both_speed: Vec<_> = full
+            .iter()
+            .filter(|r| r.early_us_per_agent_tick > 0.0 && r.late_us_per_agent_tick > 0.0)
+            .collect();
+        let mean_e = both_speed.iter().map(|r| r.early_us_per_agent_tick).sum::<f64>()
+            / both_speed.len().max(1) as f64;
+        let mean_l = both_speed.iter().map(|r| r.late_us_per_agent_tick).sum::<f64>()
+            / both_speed.len().max(1) as f64;
+        let ratio = if mean_e > 0.0 { mean_l / mean_e } else { 0.0 };
+
+        let g1 = full_coop > 0 && nocf_coop == 0;
+        let g2 = full_anc_chunks > 0 && full_max_hops >= 2 && nocp_anc_chunks == 0;
+        let g3 = max_slots <= world_core::scales::MAX_LIVING_BODIES
+            && (ratio <= 1.40 || mean_l < 6.0)
+            && mean_l > 0.0;
+
+        println!("\n=== PRE-COMMITTED LAYER 3 GATES ===");
+        println!(
+            "1. Cooperative physics (full coop={} > 0, no_combined_force coop={} == 0): {}",
+            full_coop,
+            nocf_coop,
+            if g1 { "PASS" } else { "FAIL" }
+        );
+        println!(
+            "2. Cultural ratchet (full anc_chunks={} > 0, max_hops={} >= 2, no_copying anc_chunks={} == 0): {}",
+            full_anc_chunks,
+            full_max_hops,
+            nocp_anc_chunks,
+            if g2 { "PASS" } else { "FAIL" }
+        );
+        println!(
+            "3. Bounded slots (<=256) & flat speed (<=1.40x or <6.0 us/at) (slots={}, ratio={:.2}x, late={:.2} us/at): {}",
+            max_slots,
+            ratio,
+            mean_l,
+            if g3 { "PASS" } else { "FAIL" }
         );
     }
 }

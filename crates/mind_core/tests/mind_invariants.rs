@@ -151,3 +151,130 @@ fn bounded_memory_and_natural_forgetting() {
     // the exact cap & eviction branch is enforced deterministically below.
     assert!(tel.chunk_count > 0 || tel.inventions > 5);
 }
+
+#[test]
+fn observational_copying_acquires_teacher_skill_and_tracks_cultural_hops() {
+    use mind_core::{AgentView, AuditProvenance};
+
+    let mut student = GrowingIdeaMind::new_for_body(200, 3, true);
+    let make_p = |tick: u64, schema: u8, eff_bits: u32| Perception {
+        tick,
+        age_ratio: 0.08, // young learner boosts observation rate
+        nearby_agents: vec![AgentView {
+            handle: 0,
+            entity_id: 42,
+            dx: 1,
+            dy: 0,
+            visible_schema: schema,
+            visible_effects: eff_bits,
+            apparent_comfort: 0.78,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+
+    // Repeatedly observe thriving teacher performing a 2-step sequence with hop=2 provenance.
+    let mut got_chunk = false;
+    for t in 0..200u64 {
+        let schema = if t % 2 == 0 { 2 } else { 0 }; // PickUpNutritious -> EatCarried
+        let eff_bits = if t % 2 == 0 { 1 << 4 } else { 1 << 0 };
+        let p = make_p(t, schema, eff_bits);
+        let audit = vec![AuditProvenance {
+            entity_id: 42,
+            schema,
+            origin_body_id: 7,
+            origin_gen: 0,
+            cultural_hops: 2,
+        }];
+        student.observe_social(&p, t.wrapping_mul(7919) + 13, &audit);
+        let tel = student.telemetry();
+        if tel.ancestor_chunks_active >= 1 && tel.max_cultural_hops >= 3 {
+            got_chunk = true;
+            break;
+        }
+    }
+    let tel = student.telemetry();
+    assert!(tel.copied_ideas_total >= 1, "student must copy teacher's visible skill");
+    assert!(tel.max_cultural_hops >= 3, "cultural_hops must increment from teacher provenance");
+    assert!(got_chunk, "expected student to acquire a 2-step copied chunk from teacher");
+    assert_eq!(tel.oldest_active_origin_gen, 0);
+}
+
+#[test]
+fn reverse_engineering_leftover_composite_infers_binding_idea() {
+    let mut mind = GrowingIdeaMind::new_for_body(50, 5, true);
+    let p = Perception {
+        tick: 10,
+        local_objects: vec![MatterView {
+            handle: 9,
+            dx: 1,
+            dy: 0,
+            mass: 0.9,
+            hardness: 0.7,
+            sharpness: 0.5,
+            flexibility: 0.5,
+            durability: 0.8,
+            part_count: 2,
+            part_summary: [0.5, 0.5, 0.6, 0.8],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    for t in 0..240u64 {
+        mind.observe_social(&p, t.wrapping_mul(4099) + 3, &[]);
+        if mind.telemetry().reverse_eng_ideas_total > 0 {
+            break;
+        }
+    }
+    let tel = mind.telemetry();
+    assert!(tel.reverse_eng_ideas_total > 0, "leftover composite must trigger reverse-engineering");
+    assert!(tel.ancestor_ideas_active > 0);
+}
+
+#[test]
+fn no_copying_control_never_copies_from_observers() {
+    use mind_core::{AgentView, AuditProvenance};
+
+    let mut mind = GrowingIdeaMind::new_for_body(10, 2, false);
+    let p = Perception {
+        tick: 5,
+        age_ratio: 0.05,
+        nearby_agents: vec![AgentView {
+            handle: 0,
+            entity_id: 99,
+            dx: 1,
+            dy: 0,
+            visible_schema: 0,
+            visible_effects: 1 << 0,
+            apparent_comfort: 0.95,
+            ..Default::default()
+        }],
+        local_objects: vec![MatterView {
+            handle: 1,
+            dx: 0,
+            dy: 0,
+            part_count: 3,
+            hardness: 0.8,
+            sharpness: 0.7,
+            is_placed: true,
+            durability: 0.9,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let audit = vec![AuditProvenance {
+        entity_id: 99,
+        schema: 0,
+        origin_body_id: 1,
+        origin_gen: 0,
+        cultural_hops: 1,
+    }];
+    for t in 0..100u64 {
+        mind.observe_social(&p, t.wrapping_mul(1237) + 5, &audit);
+    }
+    let tel = mind.telemetry();
+    assert_eq!(tel.copied_ideas_total, 0);
+    assert_eq!(tel.reverse_eng_ideas_total, 0);
+    assert_eq!(tel.idea_count, 0);
+}
+

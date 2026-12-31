@@ -28,8 +28,11 @@ impl World {
                 b.prev_homeostasis = b.homeostasis();
                 b.resting_this_tick = false;
                 b.harm_this_tick = 0.0;
+                b.last_visible_schema = 255;
+                b.last_visible_effects = 0;
             }
         }
+        self.rebuild_body_grid();
     }
 
     /// Executes one body's physical action. Force actions against matter are queued
@@ -72,6 +75,7 @@ impl World {
         self.resolve_pending_forces();
         self.step_environment();
         self.step_bodies();
+        self.rebuild_body_grid();
         self.tick += 1;
     }
 
@@ -200,6 +204,7 @@ impl World {
         self.bodies[agent_idx].last_action_tag = 4;
         self.bodies[agent_idx].place_events += 1;
         if shelter_contrib > 0.15 {
+            self.bodies[agent_idx].last_visible_effects |= 1 << 9;
             self.recompute_shelter_around(bx, by);
             self.total_shelter_placements += 1;
         }
@@ -232,6 +237,7 @@ impl World {
         b.total_energy_gained += gain;
         b.eat_count += 1;
         b.last_action_tag = 5;
+        b.last_visible_effects |= 1 << 0;
 
         // Reduce remaining nutrition proportional to bite taken.
         let obj_mut = &mut self.objects[target_idx];
@@ -298,7 +304,9 @@ impl World {
             return;
         }
         let mut forces = std::mem::take(&mut self.pending_forces);
-        forces.sort_unstable_by_key(|f| f.target_obj_idx);
+        if self.enable_combined_force {
+            forces.sort_unstable_by_key(|f| f.target_obj_idx);
+        }
 
         let mut i = 0;
         while i < forces.len() {
@@ -309,13 +317,23 @@ impl World {
             let mut max_sharpness = 0.0f32;
             let mut any_dry_woody = false;
             let mut max_striker_mass = 0.0f32;
-            while i < forces.len() && forces[i].target_obj_idx == target {
+            if self.enable_combined_force {
+                while i < forces.len() && forces[i].target_obj_idx == target {
+                    let f = forces[i];
+                    total_force += f.force_mag;
+                    max_hardness = max_hardness.max(f.striker_hardness);
+                    max_sharpness = max_sharpness.max(f.striker_sharpness);
+                    any_dry_woody |= f.striker_dry_woody;
+                    max_striker_mass = max_striker_mass.max(f.striker_mass);
+                    i += 1;
+                }
+            } else {
                 let f = forces[i];
-                total_force += f.force_mag;
-                max_hardness = max_hardness.max(f.striker_hardness);
-                max_sharpness = max_sharpness.max(f.striker_sharpness);
-                any_dry_woody |= f.striker_dry_woody;
-                max_striker_mass = max_striker_mass.max(f.striker_mass);
+                total_force = f.force_mag;
+                max_hardness = f.striker_hardness;
+                max_sharpness = f.striker_sharpness;
+                any_dry_woody = f.striker_dry_woody;
+                max_striker_mass = f.striker_mass;
                 i += 1;
             }
             let contributors = i - start;
@@ -415,47 +433,87 @@ impl World {
                                     .is_some()
                                 {
                                     self.bodies[primary_actor].harvest_events += 1;
+                                    for f in &forces[start..i] {
+                                        self.bodies[f.actor_idx].last_visible_effects |= 1 << 19;
+                                    }
                                 }
                             }
                         }
                     }
                 }
                 MatterKind::Fauna => {
-                    // Damage scales with unified force & sharpness; large fauna resist small solo hits.
-                    let dmg = (total_force * (0.35 + max_sharpness * 0.65))
-                        / (0.55 + target_props.mass * 0.55);
-                    self.objects[target].fauna_energy -= dmg;
-                    if self.objects[target].fauna_energy <= 0.0 {
-                        let nutrition = target_props.nutrition;
-                        let mass = target_props.mass;
-                        self.destroy_object(target);
-                        let meat = MatterProps {
-                            mass: (mass * 0.35).clamp(0.20, 0.75),
-                            hardness: 0.14,
-                            sharpness: 0.0,
-                            flexibility: 0.35,
-                            moisture: 0.65,
-                            nutrition: nutrition.max(0.75),
-                            decay: 0.0,
-                            temperature: 0.58,
-                            viability: 0.0,
-                            durability: 0.40,
-                        };
-                        self.spawn_object(tx, ty, meat, MatterKind::RawMatter);
-                        let sinew = MatterProps {
-                            mass: 0.14,
-                            hardness: 0.16,
-                            sharpness: 0.0,
-                            flexibility: 0.88,
-                            moisture: 0.25,
-                            nutrition: 0.0,
-                            decay: 0.0,
-                            temperature: 0.55,
-                            viability: 0.0,
-                            durability: 0.75,
-                        };
-                        self.spawn_object(tx, ty, sinew, MatterKind::RawMatter);
-                        self.bodies[primary_actor].harvest_events += 1;
+                    // Large fauna (mass >= 1.4) physically resist weak uncoordinated solo strikes
+                    // and retaliate, creating a real physical advantage to combined force or sharp tools.
+                    let is_large = target_props.mass >= 1.4;
+                    let threshold_met = !is_large
+                        || total_force >= target_props.mass * 0.95
+                        || (max_sharpness >= 0.55 && total_force >= target_props.mass * 0.70);
+                    if !threshold_met {
+                        self.objects[target].fauna_energy =
+                            (self.objects[target].fauna_energy - 0.03).max(0.05);
+                        for f in &forces[start..i] {
+                            let b = &mut self.bodies[f.actor_idx];
+                            if b.alive {
+                                b.integrity = (b.integrity - 0.06).max(0.0);
+                                b.harm_this_tick += 0.06;
+                            }
+                        }
+                    } else {
+                        let dmg = (total_force * (0.35 + max_sharpness * 0.65))
+                            / (0.55 + target_props.mass * 0.55);
+                        self.objects[target].fauna_energy -= dmg;
+                        if self.objects[target].fauna_energy <= 0.0 {
+                            let nutrition = target_props.nutrition;
+                            let mass = target_props.mass;
+                            self.destroy_object(target);
+                            let meat_count = if is_large { 3 } else { 1 };
+                            let sinew_count = if is_large { 2 } else { 1 };
+                            for _ in 0..meat_count {
+                                let meat = MatterProps {
+                                    mass: if is_large {
+                                        0.35
+                                    } else {
+                                        (mass * 0.35).clamp(0.20, 0.75)
+                                    },
+                                    hardness: 0.14,
+                                    sharpness: 0.0,
+                                    flexibility: 0.35,
+                                    moisture: 0.65,
+                                    nutrition: if is_large {
+                                        0.92
+                                    } else {
+                                        nutrition.max(0.75)
+                                    },
+                                    decay: 0.0,
+                                    temperature: 0.58,
+                                    viability: 0.0,
+                                    durability: 0.40,
+                                };
+                                self.spawn_object(tx, ty, meat, MatterKind::RawMatter);
+                            }
+                            for _ in 0..sinew_count {
+                                let sinew = MatterProps {
+                                    mass: 0.14,
+                                    hardness: 0.16,
+                                    sharpness: 0.0,
+                                    flexibility: 0.88,
+                                    moisture: 0.25,
+                                    nutrition: 0.0,
+                                    decay: 0.0,
+                                    temperature: 0.55,
+                                    viability: 0.0,
+                                    durability: 0.75,
+                                };
+                                self.spawn_object(tx, ty, sinew, MatterKind::RawMatter);
+                            }
+                            self.bodies[primary_actor].harvest_events += 1;
+                            if is_large && contributors >= 2 {
+                                self.total_large_fauna_coop_kills += 1;
+                            }
+                            for f in &forces[start..i] {
+                                self.bodies[f.actor_idx].last_visible_effects |= 1 << 19;
+                            }
+                        }
                     }
                 }
                 MatterKind::RawMatter | MatterKind::Composite => {
@@ -471,6 +529,9 @@ impl World {
                             self.burning_objects.push(target);
                             self.bodies[primary_actor].fire_starts += 1;
                             self.total_fire_starts += 1;
+                            for f in &forces[start..i] {
+                                self.bodies[f.actor_idx].last_visible_effects |= 1 << 10;
+                            }
                         }
                     }
 
@@ -482,6 +543,9 @@ impl World {
                         if after - before > 0.04 {
                             self.bodies[primary_actor].shape_events += 1;
                             self.total_shape_events += 1;
+                            for f in &forces[start..i] {
+                                self.bodies[f.actor_idx].last_visible_effects |= 1 << 11;
+                            }
                         }
                     }
 
@@ -492,6 +556,9 @@ impl World {
                             (target_props.hardness - soft_delta).max(0.05);
                         self.bodies[primary_actor].shape_events += 1;
                         self.total_shape_events += 1;
+                        for f in &forces[start..i] {
+                            self.bodies[f.actor_idx].last_visible_effects |= 1 << 20;
+                        }
                     }
 
                     // 4. Heavy displacement: combined force exceeding mass shifts heavy objects slightly.
@@ -506,6 +573,9 @@ impl World {
                             self.objects[target].y = ny;
                             let nti = self.tile_idx(nx, ny);
                             self.tiles[nti].objects.push(target);
+                            if contributors >= 2 {
+                                self.total_heavy_boulder_coop_moves += 1;
+                            }
                         }
                     }
 
@@ -626,6 +696,7 @@ impl World {
         c.part_count = combined_parts;
         c.part_summary = summary;
         self.bodies[agent_idx].last_action_tag = 8;
+        self.bodies[agent_idx].last_visible_effects |= 1 << 12;
         self.bodies[agent_idx].bind_events += 1;
         self.total_bind_events += 1;
     }
@@ -1001,10 +1072,75 @@ impl World {
             }
             self.fauna_objects = alive_fauna;
         }
+
+        // 6. Natural fauna reproduction so large/small fauna ecosystems persist without depletion.
+        let fauna_cap = (self.width * self.height) / 70;
+        if self.tick > 0
+            && self.tick % (DAY_TICKS as u64 * 2) == 0
+            && self.fauna_objects.len() < fauna_cap
+        {
+            let snapshot: Vec<(usize, usize, bool)> = self
+                .fauna_objects
+                .iter()
+                .filter_map(|&fidx| {
+                    let o = self.objects.get(fidx)?;
+                    if o.alive && o.kind == MatterKind::Fauna {
+                        Some((o.x, o.y, o.props.mass >= 1.4))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            for (fx, fy, is_large) in snapshot {
+                if self.fauna_objects.len() >= fauna_cap {
+                    break;
+                }
+                let ti = self.tile_idx(fx, fy);
+                if self.tiles[ti].soil_fertility < 0.45 {
+                    continue;
+                }
+                let min_x = fx.saturating_sub(1);
+                let max_x = (fx + 1).min(self.width - 1);
+                let min_y = fy.saturating_sub(1);
+                let max_y = (fy + 1).min(self.height - 1);
+                let mut has_plant = false;
+                for ny in min_y..=max_y {
+                    for nx in min_x..=max_x {
+                        if self.tiles[self.tile_idx(nx, ny)].plant_count > 0 {
+                            has_plant = true;
+                            break;
+                        }
+                    }
+                    if has_plant {
+                        break;
+                    }
+                }
+                if !has_plant || self.rng.next_f32() >= 0.08 {
+                    continue;
+                }
+                let props = MatterProps {
+                    mass: if is_large {
+                        self.rng.next_range_f32(1.55, 2.40)
+                    } else {
+                        self.rng.next_range_f32(0.35, 0.70)
+                    },
+                    hardness: if is_large { 0.35 } else { 0.18 },
+                    sharpness: 0.15,
+                    flexibility: 0.55,
+                    moisture: 0.60,
+                    nutrition: if is_large { 0.95 } else { 0.65 },
+                    decay: 0.0,
+                    temperature: 0.62,
+                    viability: 0.0,
+                    durability: if is_large { 0.85 } else { 0.45 },
+                };
+                self.spawn_object(fx, fy, props, MatterKind::Fauna);
+            }
+        }
     }
 
     fn step_bodies(&mut self) {
-        // Pre-count living positions cheaply via per-body scan (fast for <= 256 bodies).
+        self.rebuild_body_grid();
         let n_bodies = self.bodies.len();
         let positions: Vec<(u64, usize, usize, bool, bool, f32, f32)> = self
             .bodies
@@ -1044,6 +1180,19 @@ impl World {
                     (w, p.shelter_factor() * 0.15)
                 })
                 .unwrap_or((0.0, 0.0));
+
+            // Nearby body scan via coarse 4x4 spatial grid before mutably borrowing `bodies[i]`.
+            let mut nearby_bodies = 0usize;
+            let mut nearby_young_distressed = false;
+            self.for_each_body_near(bx, by, 3, |j| {
+                if j == i {
+                    return;
+                }
+                nearby_bodies += 1;
+                if positions[j].4 {
+                    nearby_young_distressed = true;
+                }
+            });
 
             let b = &mut self.bodies[i];
             b.age_ticks += 1;
@@ -1166,21 +1315,6 @@ impl World {
                 continue;
             }
 
-            // Nearby body scan for raw closeness & care feelings.
-            let mut nearby_bodies = 0usize;
-            let mut nearby_young_distressed = false;
-            for (j, &(_, ox, oy, oalive, oyoung, _, _)) in positions.iter().enumerate() {
-                if j == i || !oalive {
-                    continue;
-                }
-                if ox.abs_diff(bx) <= 3 && oy.abs_diff(by) <= 3 {
-                    nearby_bodies += 1;
-                    if oyoung {
-                        nearby_young_distressed = true;
-                    }
-                }
-            }
-
             let novelty = ((self.tiles[ti].objects.len() as f32 * 0.25)
                 + (if self.tick < (DAY_TICKS as u64 * 2) { 0.3 } else { 0.0 }))
                 .min(1.0);
@@ -1229,6 +1363,7 @@ impl World {
         if self.enable_reproduction && living_count < MAX_LIVING_BODIES {
             let max_scan = self.bodies.len();
             let mut eligible = Vec::new();
+            let mut eligible_mask = vec![false; max_scan];
             for i in 0..max_scan {
                 let b = &self.bodies[i];
                 let max_repro_age = (b.max_lifespan * 82) / 100;
@@ -1241,29 +1376,31 @@ impl World {
                     && b.integrity >= REPRO_MIN_INTEGRITY
                 {
                     eligible.push(i);
+                    eligible_mask[i] = true;
                 }
             }
 
             let mut used = vec![false; max_scan];
-            for idx_pos in 0..eligible.len() {
+            for &a in &eligible {
                 if living_count >= MAX_LIVING_BODIES {
                     break;
                 }
-                let a = eligible[idx_pos];
                 if used[a] || !self.bodies[a].alive || self.bodies[a].repro_cooldown > 0 {
                     continue;
                 }
                 let (ax, ay) = (self.bodies[a].x, self.bodies[a].y);
                 let mut partner_opt = None;
-                for &b in eligible.iter().skip(idx_pos + 1) {
-                    if used[b] || !self.bodies[b].alive || self.bodies[b].repro_cooldown > 0 {
-                        continue;
+                self.for_each_body_near(ax, ay, 4, |j| {
+                    if partner_opt.is_none()
+                        && j != a
+                        && j < max_scan
+                        && eligible_mask[j]
+                        && !used[j]
+                        && self.bodies[j].repro_cooldown == 0
+                    {
+                        partner_opt = Some(j);
                     }
-                    if self.bodies[b].x.abs_diff(ax) <= 4 && self.bodies[b].y.abs_diff(ay) <= 4 {
-                        partner_opt = Some(b);
-                        break;
-                    }
-                }
+                });
                 if let Some(b) = partner_opt {
                     used[a] = true;
                     used[b] = true;

@@ -141,8 +141,14 @@ pub struct World {
     pub fauna_objects: Vec<usize>,
     pub bodies: Vec<Body>,
     pub free_body_slots: Vec<usize>,
+    /// Coarse 4x4-tile spatial bucket grid for O(1) nearby-body queries.
+    pub cells_w: usize,
+    pub cells_h: usize,
+    pub body_cells: Vec<Vec<usize>>,
     pub births_this_tick: Vec<BirthEvent>,
     pub enable_reproduction: bool,
+    /// Toggle for Layer 3 no_combined_force control (default true).
+    pub enable_combined_force: bool,
     pub total_births: u64,
     pub total_deaths: u64,
     pub max_generation: u32,
@@ -159,6 +165,8 @@ pub struct World {
     pub total_shelter_placements: u64,
     pub total_germinations: u64,
     pub total_combined_force_hits: u64,
+    pub total_large_fauna_coop_kills: u64,
+    pub total_heavy_boulder_coop_moves: u64,
 }
 
 impl World {
@@ -213,6 +221,8 @@ impl World {
             }
         }
 
+        let cells_w = (width + 3) / 4;
+        let cells_h = (height + 3) / 4;
         let mut world = Self {
             width,
             height,
@@ -226,8 +236,12 @@ impl World {
             fauna_objects: Vec::new(),
             bodies: Vec::new(),
             free_body_slots: Vec::new(),
+            cells_w,
+            cells_h,
+            body_cells: vec![Vec::new(); cells_w * cells_h],
             births_this_tick: Vec::new(),
             enable_reproduction: false,
+            enable_combined_force: true,
             total_births: 0,
             total_deaths: 0,
             max_generation: 0,
@@ -241,11 +255,51 @@ impl World {
             total_shelter_placements: 0,
             total_germinations: 0,
             total_combined_force_hits: 0,
+            total_large_fauna_coop_kills: 0,
+            total_heavy_boulder_coop_moves: 0,
         };
 
         world.populate_initial_nature(plant_density, stone_density, fauna_density);
         world.recompute_all_temperatures();
         world
+    }
+
+    /// Rebuilds the coarse 4x4 spatial bucket grid for living bodies.
+    pub fn rebuild_body_grid(&mut self) {
+        for cell in &mut self.body_cells {
+            cell.clear();
+        }
+        let cw = self.cells_w;
+        for (i, b) in self.bodies.iter().enumerate() {
+            if !b.alive {
+                continue;
+            }
+            let cx = (b.x / 4).min(cw - 1);
+            let cy = (b.y / 4).min(self.cells_h - 1);
+            self.body_cells[cy * cw + cx].push(i);
+        }
+    }
+
+    /// Iterates living body indices whose 4x4 cell overlaps `[x-radius..=x+radius, y-radius..=y+radius]`.
+    pub fn for_each_body_near(&self, x: usize, y: usize, radius: usize, mut f: impl FnMut(usize)) {
+        if self.body_cells.is_empty() {
+            return;
+        }
+        let min_cx = (x.saturating_sub(radius)) / 4;
+        let max_cx = ((x + radius).min(self.width - 1) / 4).min(self.cells_w - 1);
+        let min_cy = (y.saturating_sub(radius)) / 4;
+        let max_cy = ((y + radius).min(self.height - 1) / 4).min(self.cells_h - 1);
+        for cy in min_cy..=max_cy {
+            let row = cy * self.cells_w;
+            for cx in min_cx..=max_cx {
+                for &idx in &self.body_cells[row + cx] {
+                    let b = &self.bodies[idx];
+                    if b.alive && b.x.abs_diff(x) <= radius && b.y.abs_diff(y) <= radius {
+                        f(idx);
+                    }
+                }
+            }
+        }
     }
 
     #[inline]

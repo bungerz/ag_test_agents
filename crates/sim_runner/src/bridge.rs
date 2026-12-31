@@ -1,8 +1,8 @@
 //! Adapter bridging `world_core` and `mind_core` strictly through the SensoryMotor contract.
 //! Ensures invisible lineage metadata is never exposed to minds.
 
-use mind_core::{Action, AgentView, FeelingSignals, MatterView, Perception};
-use world_core::scales::{DAY_TICKS, YEAR_TICKS};
+use mind_core::{Action, AgentView, AuditProvenance, AutonomousMind, FeelingSignals, MatterView, Perception};
+use world_core::scales::{CHILDHOOD_TICKS, DAY_TICKS, YEAR_TICKS};
 use world_core::{MatterKind, MatterObject, World, WorldAction};
 
 pub const VIEW_RADIUS: usize = 4;
@@ -28,6 +28,7 @@ fn to_matter_view(obj_idx: usize, obj: &MatterObject, bx: usize, by: usize) -> M
         is_fauna: obj.kind == MatterKind::Fauna,
         is_placed: obj.is_placed,
         part_count: obj.part_count,
+        part_summary: obj.part_summary,
         mark_tokens: obj.marks.tokens,
         mark_len: obj.marks.len,
         mark_clarity: obj.marks.clarity,
@@ -38,7 +39,7 @@ fn to_matter_view(obj_idx: usize, obj: &MatterObject, bx: usize, by: usize) -> M
 pub fn fill_perception(
     world: &World,
     agent_idx: usize,
-    body_snapshot: &[(usize, usize, bool)],
+    _body_snapshot: &[(usize, usize, bool)],
     out: &mut Perception,
 ) {
     let b = &world.bodies[agent_idx];
@@ -57,6 +58,7 @@ pub fn fill_perception(
     out.integrity = b.integrity;
     out.stamina = b.stamina;
     out.strength = b.strength;
+    out.age_ratio = (b.age_ticks as f32 / b.max_lifespan.max(1) as f32).clamp(0.0, 1.0);
     out.tile_temp = tile.temp;
     out.tile_shelter = tile.shelter;
     out.season_phase = ((world.tick % YEAR_TICKS as u64) as f32) / YEAR_TICKS as f32;
@@ -107,22 +109,57 @@ pub fn fill_perception(
     }
 
     out.nearby_agents.clear();
-    for (j, &(ox, oy, alive)) in body_snapshot.iter().enumerate() {
-        if j == agent_idx || !alive {
-            continue;
+    world.for_each_body_near(bx, by, VIEW_RADIUS, |j| {
+        if j == agent_idx || out.nearby_agents.len() >= 8 {
+            return;
         }
-        if ox.abs_diff(bx) <= VIEW_RADIUS && oy.abs_diff(by) <= VIEW_RADIUS {
-            let ob = &world.bodies[j];
-            out.nearby_agents.push(AgentView {
-                handle: j,
-                dx: (ox as i32 - bx as i32).clamp(-127, 127) as i8,
-                dy: (oy as i32 - by as i32).clamp(-127, 127) as i8,
-                action_tag: ob.last_action_tag,
-                signal_tokens: ob.last_signal.0,
-                signal_len: ob.last_signal.1,
-                carrying_any: ob.carrying.is_some(),
-                apparent_comfort: ob.feelings.comfort,
-            });
+        let ob = &world.bodies[j];
+        let (carrying_sharp, carrying_food) = ob
+            .carrying
+            .map(|cidx| {
+                let o = &world.objects[cidx];
+                (o.props.sharpness >= 0.35, o.props.usable_nutrition() >= 0.08)
+            })
+            .unwrap_or((false, false));
+        out.nearby_agents.push(AgentView {
+            handle: j,
+            entity_id: ob.id,
+            dx: (ob.x as i32 - bx as i32).clamp(-127, 127) as i8,
+            dy: (ob.y as i32 - by as i32).clamp(-127, 127) as i8,
+            action_tag: ob.last_action_tag,
+            visible_schema: ob.last_visible_schema,
+            visible_effects: ob.last_visible_effects,
+            signal_tokens: ob.last_signal.0,
+            signal_len: ob.last_signal.1,
+            carrying_any: ob.carrying.is_some(),
+            carrying_sharp,
+            carrying_food,
+            is_young: ob.age_ticks < CHILDHOOD_TICKS,
+            apparent_comfort: ob.feelings.comfort,
+        });
+    });
+}
+
+/// Builds strictly invisible provenance records for scientific cultural-ratchet tracking.
+pub fn build_audit_provenance(
+    perception: &Perception,
+    minds: &[Box<dyn AutonomousMind>],
+    out: &mut Vec<AuditProvenance>,
+) {
+    out.clear();
+    for a in &perception.nearby_agents {
+        if a.visible_schema < 255 && a.handle < minds.len() {
+            if let Some((origin_body_id, origin_gen, cultural_hops)) =
+                minds[a.handle].audit_origin_for_schema(a.visible_schema)
+            {
+                out.push(AuditProvenance {
+                    entity_id: a.entity_id,
+                    schema: a.visible_schema,
+                    origin_body_id,
+                    origin_gen,
+                    cultural_hops,
+                });
+            }
         }
     }
 }

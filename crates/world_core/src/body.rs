@@ -99,6 +99,10 @@ pub struct Body {
     pub death_cause: DeathCause,
     /// Last broad physical posture/action tag visible to nearby observers.
     pub last_action_tag: u8,
+    /// Last observable motor schema executed this tick (255 = none).
+    pub last_visible_schema: u8,
+    /// Bitmask of observable physical effects produced by this body this tick.
+    pub last_visible_effects: u32,
     /// Most recent involuntary/voluntary signal emitted.
     pub last_signal: ([u8; 4], u8),
     /// Whether this body rested during the current tick.
@@ -178,6 +182,8 @@ impl Body {
             alive: true,
             death_cause: DeathCause::Alive,
             last_action_tag: 0,
+            last_visible_schema: 255,
+            last_visible_effects: 0,
             last_signal: ([0; 4], 0),
             resting_this_tick: false,
             harm_this_tick: 0.0,

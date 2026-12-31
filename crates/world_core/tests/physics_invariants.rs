@@ -360,3 +360,124 @@ fn infancy_nursing_transfers_energy_from_adjacent_parent() {
     assert!(w.bodies[inf].energy > inf_before, "adjacent parent must nurse infant energy upward");
     assert!(w.bodies[p].energy < par_before, "nursing must cost parent energy");
 }
+
+#[test]
+fn large_fauna_resists_weak_solo_hit_and_retaliates_but_falls_to_combined_force() {
+    let make_scene = |enable_cf: bool| {
+        let mut w = World::new(16, 16, WorldPreset::ColdSteppe, 131);
+        w.enable_combined_force = enable_cf;
+        let mut dna = Dna::sample_baseline(&mut w.rng);
+        dna.base_frame = 1.0;
+        let a = w.spawn_body(8, 8, dna, true);
+        let b = w.spawn_body(8, 8, dna, true);
+        let fauna_props = MatterProps {
+            mass: 1.80,
+            hardness: 0.35,
+            sharpness: 0.15,
+            flexibility: 0.55,
+            moisture: 0.60,
+            nutrition: 0.95,
+            decay: 0.0,
+            temperature: 0.62,
+            viability: 0.0,
+            durability: 0.85,
+        };
+        let f = w.spawn_object(9, 8, fauna_props, MatterKind::Fauna).unwrap();
+        (w, a, b, f)
+    };
+
+    // 1. Weak solo bare-handed hit grazes and triggers retaliation.
+    let (mut w_solo, a, _b, f) = make_scene(true);
+    let hp_before = w_solo.bodies[a].integrity;
+    let fe_before = w_solo.objects[f].fauna_energy;
+    w_solo.begin_tick();
+    w_solo.apply_agent_action(a, WorldAction::ApplyForceMatter(f));
+    w_solo.finish_tick();
+    assert!(w_solo.bodies[a].integrity < hp_before, "large fauna must retaliate against weak solo strike");
+    assert!(
+        fe_before - w_solo.objects[f].fauna_energy < 0.05,
+        "solo bare-hand strike must only graze large fauna"
+    );
+
+    // 2. With enable_combined_force = false, two simultaneous solo hits still fail to combine.
+    let (mut w_nocf, a, b, f) = make_scene(false);
+    let hp_a = w_nocf.bodies[a].integrity;
+    w_nocf.begin_tick();
+    w_nocf.apply_agent_action(a, WorldAction::ApplyForceMatter(f));
+    w_nocf.apply_agent_action(b, WorldAction::ApplyForceMatter(f));
+    w_nocf.finish_tick();
+    assert_eq!(w_nocf.total_combined_force_hits, 0);
+    assert!(w_nocf.objects[f].alive, "uncombined weak strikes must not defeat large fauna");
+    assert!(w_nocf.bodies[a].integrity < hp_a);
+
+    // 3. With enable_combined_force = true, two adults together overpower large fauna & drop 3 meat + 2 sinews.
+    let (mut w_coop, a, b, f) = make_scene(true);
+    let fauna_id = w_coop.objects[f].id;
+    let mut defeated = false;
+    let mut drop_pos = (9usize, 8usize);
+    for _ in 0..8 {
+        drop_pos = (w_coop.objects[f].x, w_coop.objects[f].y);
+        w_coop.bodies[a].x = drop_pos.0;
+        w_coop.bodies[a].y = drop_pos.1;
+        w_coop.bodies[b].x = drop_pos.0;
+        w_coop.bodies[b].y = drop_pos.1;
+        w_coop.bodies[a].stamina = 1.0;
+        w_coop.bodies[b].stamina = 1.0;
+        w_coop.bodies[a].integrity = 1.0;
+        w_coop.bodies[b].integrity = 1.0;
+        w_coop.begin_tick();
+        w_coop.apply_agent_action(a, WorldAction::ApplyForceMatter(f));
+        w_coop.apply_agent_action(b, WorldAction::ApplyForceMatter(f));
+        w_coop.finish_tick();
+        if !w_coop.objects[f].alive || w_coop.objects[f].id != fauna_id {
+            defeated = true;
+            break;
+        }
+    }
+    assert!(defeated, "combined force from two bodies must defeat large fauna");
+    assert_eq!(w_coop.total_large_fauna_coop_kills, 1);
+    let ti = w_coop.tile_idx(drop_pos.0, drop_pos.1);
+    let meat_drops = w_coop.tiles[ti]
+        .objects
+        .iter()
+        .filter(|&&idx| w_coop.objects[idx].alive && w_coop.objects[idx].props.nutrition >= 0.85)
+        .count();
+    let sinew_drops = w_coop.tiles[ti]
+        .objects
+        .iter()
+        .filter(|&&idx| w_coop.objects[idx].alive && w_coop.objects[idx].props.flexibility >= 0.80)
+        .count();
+    assert_eq!(meat_drops, 3, "large fauna kill must drop 3 meat");
+    assert_eq!(sinew_drops, 2, "large fauna kill must drop 2 sinews");
+}
+
+#[test]
+fn spatial_body_grid_matches_bruteforce_neighbors() {
+    let mut w = World::new(48, 48, WorldPreset::TemperateValley, 2026);
+    for _ in 0..40 {
+        let dna = Dna::sample_baseline(&mut w.rng);
+        let x = w.rng.next_range_usize(48);
+        let y = w.rng.next_range_usize(48);
+        w.spawn_body(x, y, dna, true);
+    }
+    w.rebuild_body_grid();
+
+    for &(qx, qy, radius) in &[(0usize, 0usize, 3usize), (15, 22, 4), (47, 47, 4), (24, 24, 2)] {
+        let mut grid_hits = Vec::new();
+        w.for_each_body_near(qx, qy, radius, |idx| grid_hits.push(idx));
+        grid_hits.sort_unstable();
+
+        let mut brute_hits = Vec::new();
+        for (idx, b) in w.bodies.iter().enumerate() {
+            if b.alive && b.x.abs_diff(qx) <= radius && b.y.abs_diff(qy) <= radius {
+                brute_hits.push(idx);
+            }
+        }
+        assert_eq!(
+            grid_hits, brute_hits,
+            "spatial grid mismatch at ({},{}) r={}",
+            qx, qy, radius
+        );
+    }
+}
+
