@@ -1,6 +1,6 @@
 //! Learning what an action really brings about: how much more often something comes about when
-//! doing it than it usually does whatever one is doing, and in which circumstances it works. What merely
-//! happened at the same time is not a cause.
+//! doing it than it usually does whatever one is doing, and in which circumstances it works.
+//! What merely happened at the same time is not a cause.
 //!
 //! Nothing here knows what any action or any situation bit means. What each action needs before
 //! it can be done at all is handed in, and every action and every bit is treated the same way.
