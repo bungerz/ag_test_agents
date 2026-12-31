@@ -1,7 +1,7 @@
 //! Composable causal Idea structures, coarse physical situation bits, and action templates.
 
 use crate::context::ContextEvidence;
-use crate::interface::Perception;
+use crate::interface::{AgentView, Perception};
 
 /// Hard upper bound on active ideas inside one living mind.
 pub const MAX_IDEAS: usize = 192;
@@ -167,11 +167,25 @@ pub fn encode_situation(p: &Perception) -> (u64, u8, u8) {
         }
     }
 
+    let (around, min_food_dist, min_warm_dist) = encode_place(p, 0, 0);
+    (bits | around, min_food_dist, min_warm_dist)
+}
+
+/// How far a person sees around themselves.
+const SIGHT: u8 = 4;
+
+/// Describes what lies around the place `dx`, `dy` steps away, as far as it is in view: the same
+/// words for one's own place and for someone else's.
+fn encode_place(p: &Perception, dx: i8, dy: i8) -> (u64, u8, u8) {
+    let mut bits = 0u64;
     let mut min_food_dist = 255u8;
     let mut min_warm_dist = 255u8;
 
     for obj in &p.local_objects {
-        let d = obj.chebyshev_dist();
+        let d = obj.dx.abs_diff(dx).max(obj.dy.abs_diff(dy));
+        if d > SIGHT {
+            continue;
+        }
         let nut = obj.usable_nutrition();
         if nut >= 0.06 {
             bits |= sit::NEAR_NUTR;
@@ -245,6 +259,84 @@ pub fn encode_situation(p: &Perception) -> (u64, u8, u8) {
     }
 
     (bits, min_food_dist, min_warm_dist)
+}
+
+/// Everything that can be seen of someone else's situation: what lies around them and what kind of
+/// thing they carry, never what they feel.
+const SEEN_OF_OTHERS: u64 = sit::CARRY_ANY
+    | sit::CARRY_NUTR
+    | sit::CARRY_SHARP
+    | SEEN_NEXT_TO_OTHERS
+    | sit::NEAR_NUTR
+    | sit::NEAR_WARM
+    | sit::NEAR_SHELTER
+    | sit::NEAR_PLANT
+    | sit::NEAR_FULL_PLANT
+    | sit::NEAR_HARD
+    | sit::NEAR_FLEX
+    | sit::NEAR_FUEL
+    | sit::NEAR_FAUNA
+    | sit::NEAR_LARGE_FAUNA
+    | sit::NEAR_MARKED;
+const SEEN_NEXT_TO_OTHERS: u64 = sit::TILE_NUTR
+    | sit::ADJ_NUTR
+    | sit::ADJ_PLANT
+    | sit::ADJ_FULL_PLANT
+    | sit::ADJ_HARD
+    | sit::ADJ_FUEL
+    | sit::ADJ_FLEX
+    | sit::ADJ_FAUNA
+    | sit::ADJ_COMPOSITE
+    | sit::ADJ_MARKABLE;
+
+/// Someone else's situation as a watcher sees it.
+#[derive(Clone, Copy, Debug)]
+pub struct SeenSituation {
+    pub entity_id: u64,
+    tick: u64,
+    watcher: (usize, usize),
+    dist: u8,
+    bits: u64,
+}
+
+impl SeenSituation {
+    pub fn of(a: &AgentView, p: &Perception) -> Self {
+        let mut bits = encode_place(p, a.dx, a.dy).0;
+        for (seen, bit) in [
+            (a.carrying_any, sit::CARRY_ANY),
+            (a.carrying_food, sit::CARRY_NUTR),
+            (a.carrying_sharp, sit::CARRY_SHARP),
+        ] {
+            if seen {
+                bits |= bit;
+            }
+        }
+        Self {
+            entity_id: a.entity_id,
+            tick: p.tick,
+            watcher: (p.x, p.y),
+            dist: a.chebyshev_dist(),
+            bits: bits & SEEN_OF_OTHERS,
+        }
+    }
+
+    /// What was off before and could have been seen coming on by now, and what did come on. What
+    /// comes into view because the watcher itself moved is never counted.
+    pub fn changes(&self, now: &SeenSituation) -> Option<(u64, u64)> {
+        if self.entity_id != now.entity_id || now.tick != self.tick + 1 {
+            return None;
+        }
+        let watched = if self.watcher == now.watcher {
+            SEEN_OF_OTHERS
+        } else if self.dist < SIGHT && now.dist < SIGHT {
+            // Everything next to them was in view both times.
+            SEEN_OF_OTHERS & (SEEN_NEXT_TO_OTHERS | sit::CARRY_ANY | sit::CARRY_NUTR | sit::CARRY_SHARP)
+        } else {
+            sit::CARRY_ANY | sit::CARRY_NUTR | sit::CARRY_SHARP
+        };
+        let off = watched & !self.bits;
+        Some((off, now.bits & off))
+    }
 }
 
 /// Material-grounded physical motor schemas (zero knowledge of which helps survival).

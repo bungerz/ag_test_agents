@@ -4,7 +4,7 @@
 use crate::causes::{Causes, Needs, NEVER};
 use crate::context::{net_value, ContextEvidence};
 use crate::idea::{
-    eff, encode_situation, sit, ActionTemplate, Idea, IdeaBody, IdeaSource, MAX_IDEAS,
+    eff, encode_situation, SeenSituation, sit, ActionTemplate, Idea, IdeaBody, IdeaSource, MAX_IDEAS,
     NUM_TEMPLATES,
 };
 use crate::interface::{
@@ -179,6 +179,8 @@ pub struct GrowingIdeaMind {
     /// Short observational buffer of recently seen `(entity_id, schema, tick)` for 2-step copying.
     last_seen: [(u64, u8, u64); 8],
     last_seen_pos: usize,
+    /// The one person being watched, and their situation when last seen.
+    watching: Option<SeenSituation>,
     /// Bounded associative face memory (raw lived valence per encountered individual).
     faces: [FaceEntry; FACE_CAP],
     /// Bounded, fading memory of the kinds of objects met so far, by looks only.
@@ -255,6 +257,7 @@ impl GrowingIdeaMind {
             recent_sit_pos: 0,
             last_seen: [(0, 255, u64::MAX); 8],
             last_seen_pos: 0,
+            watching: None,
             faces: [FaceEntry::default(); FACE_CAP],
             kinds: Vec::new(),
             touching_new_artifact: false,
@@ -448,6 +451,25 @@ impl GrowingIdeaMind {
             .map(|o| o.chebyshev_dist())
             .min()
             .unwrap_or(255)
+    }
+
+    /// Watching is a weaker form of living: what visibly follows another person's action counts
+    /// like something lived, half as often, whether it works or fails and whoever they are. Only
+    /// an action one knows oneself can be understood this way.
+    fn learn_by_watching(&mut self, p: &Perception, rng_seed: u64) {
+        if let Some(before) = self.watching.take() {
+            let person = p.nearby_agents.iter().find(|a| a.entity_id == before.entity_id);
+            if let Some(a) = person.filter(|a| usize::from(a.visible_schema) < NUM_TEMPLATES) {
+                let action = ActionTemplate::ALL[usize::from(a.visible_schema)];
+                let counts = mix64(rng_seed ^ 0xbf58476d1ce4e5b9) >> 63 == 0;
+                if counts && self.general_idea(action).is_some() {
+                    if let Some((off, came)) = before.changes(&SeenSituation::of(a, p)) {
+                        self.causes.record_seen(action.index(), off, came);
+                    }
+                }
+            }
+        }
+        self.watching = self.attended_person(p, |_| true).map(|a| SeenSituation::of(a, p));
     }
 
     /// The person this mind attends to: whoever it feels most strongly about, liked or disliked
@@ -1676,6 +1698,8 @@ impl AutonomousMind for GrowingIdeaMind {
         if !self.config.enable_social_copying {
             return;
         }
+        self.learn_by_watching(perception, rng_seed);
+
         let mut h = mix64(rng_seed ^ 0x9e3779b97f4a7c15);
         let copy_p = if perception.age_ratio < 0.25 {
             0.06f32
@@ -2757,5 +2781,172 @@ mod tests {
         }
         let ratio = strikes[1] as f32 / strikes[0] as f32;
         assert!(strikes[0] > 200 && (0.8..1.25).contains(&ratio), "any plant, full plant: {strikes:?}");
+    }
+
+    /// What a still watcher sees: a person two steps away with a full plant beside them, and
+    /// perhaps a fruit fallen next to that person.
+    fn watching(tick: u64, did: Option<ActionTemplate>, fruit: bool, comfort: f32) -> Perception {
+        let mut p = beside_a_full_plant(tick, 3);
+        if fruit {
+            p.local_objects.push(MatterView {
+                handle: 2,
+                dx: 3,
+                mass: 0.2,
+                nutrition: 0.6,
+                durability: 0.4,
+                ..Default::default()
+            });
+        }
+        p.nearby_agents.push(AgentView {
+            handle: 9,
+            entity_id: 9,
+            dx: 2,
+            visible_schema: did.map_or(255, |t| t.index() as u8),
+            visible_effects: eff::MOVED,
+            apparent_comfort: comfort,
+            ..Default::default()
+        });
+        p
+    }
+
+    fn beside_a_full_plant(tick: u64, dx: i8) -> Perception {
+        Perception {
+            tick,
+            x: 5,
+            y: 5,
+            world_width: 20,
+            world_height: 20,
+            energy: 0.3,
+            warmth: 0.9,
+            integrity: 1.0,
+            stamina: 1.0,
+            strength: 1.0,
+            local_objects: vec![MatterView {
+                handle: 1,
+                dx,
+                mass: 2.0,
+                hardness: 0.5,
+                durability: 0.9,
+                is_living_plant: true,
+                growth: 0.9,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    /// Watches one person for `ticks`. Fruit falls beside them with `when_striking` percent chance
+    /// as they strike the plant, and with `otherwise` percent as they do anything else.
+    fn watch(mind: &mut GrowingIdeaMind, from: u64, ticks: u64, when_striking: u64, otherwise: u64) {
+        use ActionTemplate::*;
+        for tick in from..from + ticks {
+            let r = mix64(tick * 7919 + 5);
+            let did = [ApplyForceFullPlant, MoveExplore, Rest, EmitSignalA][(r % 4) as usize];
+            let chance = if did == ApplyForceFullPlant { when_striking } else { otherwise };
+            // Every other moment the fruit is gone again, and nothing happens.
+            let fruit = tick % 2 == 1 && (r >> 20) % 100 < chance;
+            let did = (tick % 2 == 1).then_some(did);
+            mind.observe_social(&watching(tick, did, fruit, 0.8), r, &[]);
+            if tick % 40 == 39 {
+                mind.consolidate(tick);
+            }
+        }
+    }
+
+    /// How surely this mind expects food to appear if it strikes the full plant next to it.
+    fn belief_in_striking(mind: &GrowingIdeaMind) -> f32 {
+        let mut only_striking = [NEVER; NUM_TEMPLATES];
+        only_striking[ActionTemplate::ApplyForceFullPlant.index()] = sit::ADJ_FULL_PLANT;
+        mind.causes
+            .routes(sit::ADJ_FULL_PLANT | sit::NEAR_FULL_PLANT, sit::NEAR_NUTR, &only_striking)
+            .chance(sit::NEAR_NUTR)
+    }
+
+    /// A child that knows how to walk to food and eat it, but has never struck a plant, sees
+    /// someone else do it. Hungry beside a full plant, it does the same.
+    #[test]
+    fn a_child_that_watched_someone_get_food_does_the_same_when_hungry() {
+        let strikes = |watches: bool| {
+            let mut struck = 0;
+            for child in 0..200u64 {
+                let mut mind = GrowingIdeaMind::new();
+                let walk = ActionTemplate::MoveTowardNutritious;
+                let eat = ActionTemplate::EatLocalNutritious;
+                mind.ideas = vec![
+                    known(1, walk, [0.0; 5], eff::REACHED_TILE_NUTR),
+                    known(2, eat, [0.3, 0.0, 0.0, 0.0, 0.0], eff::ENERGY_ROSE),
+                ];
+                mind.next_id = 3;
+                for _ in 0..30 {
+                    mind.causes.record(walk.index(), sit::NEAR_NUTR, sit::NEAR_NUTR | sit::TILE_NUTR);
+                }
+                if watches {
+                    watch(&mut mind, child * 10_000, 600, 50, 2);
+                }
+                mind.decide(&beside_a_full_plant(child * 10_000 + 700, 1), child);
+                struck += u32::from(mind.last_template == Some(ActionTemplate::ApplyForceFullPlant));
+            }
+            struck
+        };
+        let (watched, alone) = (strikes(true), strikes(false));
+        // Without having watched, only curiosity leads there.
+        assert!(watched >= 120 && watched >= 2 * alone, "of 200: watched {watched}, alone {alone}");
+    }
+
+    #[test]
+    fn watching_failures_lowers_belief() {
+        let mut mind = GrowingIdeaMind::new();
+        watch(&mut mind, 0, 800, 60, 2);
+        let before = belief_in_striking(&mind);
+        watch(&mut mind, 800, 1600, 2, 2);
+        let after = belief_in_striking(&mind);
+        assert!(before > 0.3 && after < before * 0.6, "{before} -> {after}");
+    }
+
+    #[test]
+    fn watching_a_coincidence_teaches_nothing() {
+        let mut mind = GrowingIdeaMind::new();
+        watch(&mut mind, 0, 3000, 30, 30);
+        let belief = belief_in_striking(&mind);
+        assert!(belief < 0.1, "{belief}");
+    }
+
+    /// How someone looks or feels changes nothing about what their action is seen to bring, and
+    /// what comes into view because the watcher itself moved is never put down to them.
+    #[test]
+    fn nothing_unseen_leaks_into_what_is_learned_by_watching() {
+        let strike = ActionTemplate::ApplyForceFullPlant;
+        let learn = |comfort: f32, watcher_moves: bool, config: MindConfig| {
+            let mut mind = GrowingIdeaMind::new_with_config(1, 0, config);
+            mind.ideas = vec![known(1, strike, [0.0; 5], 0)];
+            mind.next_id = 2;
+            for t in 0..200u64 {
+                mind.observe_social(&watching(2 * t, None, false, comfort), 2 * t, &[]);
+                let mut after = watching(2 * t + 1, Some(strike), false, comfort);
+                if watcher_moves {
+                    after.x += 1;
+                    after.local_objects.iter_mut().for_each(|o| o.dx -= 1);
+                    after.nearby_agents[0].dx -= 1;
+                }
+                // Fruit lying three steps beyond the person.
+                after.local_objects.push(MatterView {
+                    handle: 2,
+                    dx: after.nearby_agents[0].dx - 1,
+                    dy: 3,
+                    mass: 0.2,
+                    nutrition: 0.6,
+                    durability: 0.4,
+                    ..Default::default()
+                });
+                mind.observe_social(&after, 2 * t + 1, &[]);
+            }
+            belief_in_striking(&mind)
+        };
+        let still = learn(0.9, false, MindConfig::default());
+        assert!(still > 0.8, "a still watcher sees it come: {still}");
+        assert_eq!(still, learn(0.1, false, MindConfig::default()), "looks change nothing");
+        assert_eq!(learn(0.9, true, MindConfig::default()), 0.0, "its own step brought it into view");
+        let off = MindConfig { enable_social_copying: false, ..Default::default() };
+        assert_eq!(learn(0.9, false, off), 0.0);
     }
 }

@@ -152,7 +152,18 @@ impl Causes {
     /// to something else, so only the surroundings and what is carried count as outcomes. Any
     /// state can be a circumstance.
     pub fn record(&mut self, action: usize, before: u64, after: u64) {
-        each_bit(!before & sit::ENV_MASK & ALL_BITS, |b| {
+        self.count(action, !before & sit::ENV_MASK & ALL_BITS, after, Some(before));
+    }
+
+    /// Remembers what was seen to follow someone else's action: out of what was `off`, what
+    /// `came`. It says how well the action works, but not in which circumstances: what someone
+    /// else's situation really was cannot be seen in full.
+    pub fn record_seen(&mut self, action: usize, off: u64, came: u64) {
+        self.count(action, off & sit::ENV_MASK & ALL_BITS, came, None);
+    }
+
+    fn count(&mut self, action: usize, off: u64, after: u64, lived: Option<u64>) {
+        each_bit(off, |b| {
             let came = after & (1 << b) != 0;
             let t = &mut self.tallies[action][b];
             if t.tried == FULL {
@@ -165,7 +176,10 @@ impl Causes {
                 at = self.new_link(action, b);
             }
             if at != NONE {
-                self.add_evidence(usize::from(at), before, came);
+                match lived {
+                    Some(before) => self.add_evidence(usize::from(at), before, came),
+                    None => self.weigh(usize::from(at)),
+                }
             }
         });
     }
