@@ -488,3 +488,36 @@ fn surface_mark_can_be_created_and_approached_without_hardcoded_meaning() {
     }
     assert_eq!(no_mark.telemetry().marks_made, 0);
 }
+
+/// Signals and marks are actions like any other: they can be copied, and an own discovery of one
+/// is remembered as firmly as any other discovery.
+#[test]
+fn signals_and_marks_can_be_copied_like_any_other_action() {
+    use mind_core::{ActionTemplate, AgentView};
+    const SIGNAL_EMITTED: u32 = 1 << 23;
+    const SURFACE_MARKED: u32 = 1 << 24;
+
+    for (action, effect) in [
+        (ActionTemplate::EmitSignalA, SIGNAL_EMITTED),
+        (ActionTemplate::MarkNearbySurface, SURFACE_MARKED),
+    ] {
+        let mut mind = GrowingIdeaMind::new_for_body(10, 2, true);
+        for t in 0..2_000u64 {
+            let p = Perception {
+                tick: t,
+                age_ratio: 0.05,
+                nearby_agents: vec![AgentView {
+                    entity_id: 99,
+                    dx: 1,
+                    visible_schema: action.index() as u8,
+                    visible_effects: effect,
+                    apparent_comfort: 0.95,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            mind.observe_social(&p, t.wrapping_mul(1237) + 5, &[]);
+        }
+        assert!(mind.has_retained_template_idx(action.index()), "{action:?} was never copied");
+    }
+}

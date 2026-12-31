@@ -984,16 +984,7 @@ impl GrowingIdeaMind {
         };
         let id = self.next_id;
         self.next_id += 1;
-        let init_fresh = if net < -0.03 && effects == 0 {
-            0.65
-        } else {
-            match t {
-                ActionTemplate::EmitSignalA
-                | ActionTemplate::EmitSignalB
-                | ActionTemplate::MarkNearbySurface => 0.25,
-                _ => 0.90,
-            }
-        };
+        let init_fresh = if net < -0.03 && effects == 0 { 0.65 } else { 0.90 };
         let mut evidence = Box::<ContextEvidence>::default();
         evidence.record(situation, &delta, effects);
         self.ideas.push(Idea {
@@ -1773,9 +1764,8 @@ impl AutonomousMind for GrowingIdeaMind {
             self.last_seen[self.last_seen_pos] = (agent.entity_id, s_u8, perception.tick);
             self.last_seen_pos = (self.last_seen_pos + 1) % self.last_seen.len();
 
-            // Strictly effect-gated: never copy idle/wandering actions or bare signal/mark spam.
-            let copy_effects = agent.visible_effects & !(eff::SIGNAL_EMITTED | eff::SURFACE_MARKED);
-            if copy_effects == 0 {
+            // Only something that visibly did something is worth copying, whatever it was.
+            if agent.visible_effects == 0 {
                 continue;
             }
 
@@ -1807,7 +1797,7 @@ impl AutonomousMind for GrowingIdeaMind {
             }
             let new_id = self.insert_social_primitive(
                 copied_t,
-                copy_effects,
+                agent.visible_effects,
                 0.03,
                 orig_id,
                 orig_gen,
@@ -1830,7 +1820,7 @@ impl AutonomousMind for GrowingIdeaMind {
                         self.insert_social_chunk(
                             prev_id,
                             new_id,
-                            copy_effects,
+                            agent.visible_effects,
                             orig_id,
                             orig_gen,
                             hops,
@@ -2592,5 +2582,17 @@ mod tests {
         assert_eq!(mind.kinds.len(), KIND_CAP);
         mind.decay_stale_kinds(256 + 481);
         assert!(mind.kinds.is_empty(), "kinds unseen for long are forgotten");
+    }
+
+    #[test]
+    fn every_discovery_is_first_remembered_equally_firmly() {
+        let first_memory = |t: ActionTemplate| {
+            let mut mind = GrowingIdeaMind::new();
+            mind.learn_action(t, t.physical_req(), eff::MOVED, [0.0; 5], true);
+            mind.ideas[0].freshness
+        };
+        for t in ActionTemplate::ALL {
+            assert_eq!(first_memory(t), first_memory(ActionTemplate::Rest), "{t:?}");
+        }
     }
 }
