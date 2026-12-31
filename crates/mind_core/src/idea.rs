@@ -88,7 +88,6 @@ pub mod eff {
     pub const ADJ_FAUNA_GAINED: u32 = 1 << 22;
     pub const SIGNAL_EMITTED: u32 = 1 << 23;
     pub const SURFACE_MARKED: u32 = 1 << 24;
-    pub const AGENT_DIST_ROSE: u32 = 1 << 25;
     pub const SIGNAL_CLOSER: u32 = 1 << 26;
     pub const MARK_CLOSER: u32 = 1 << 27;
 }

@@ -89,6 +89,13 @@ pub struct AgentView {
     pub apparent_comfort: f32,
 }
 
+impl AgentView {
+    #[inline]
+    pub fn chebyshev_dist(&self) -> u8 {
+        self.dx.unsigned_abs().max(self.dy.unsigned_abs())
+    }
+}
+
 /// Raw internal feeling intensities fed to the mind (valuation only, never directives).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FeelingSignals {

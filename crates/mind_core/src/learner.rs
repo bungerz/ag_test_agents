@@ -6,7 +6,7 @@ use crate::idea::{
     eff, encode_situation, sit, ActionTemplate, Idea, IdeaBody, IdeaSource, MAX_IDEAS,
     NUM_TEMPLATES,
 };
-use crate::interface::{Action, AuditProvenance, AutonomousMind, MindTelemetry, Perception};
+use crate::interface::{AgentView, Action, AuditProvenance, AutonomousMind, MindTelemetry, Perception};
 
 #[inline]
 fn mix64(mut x: u64) -> u64 {
@@ -17,6 +17,8 @@ fn mix64(mut x: u64) -> u64 {
 
 const EPISODE_CAP: usize = 64;
 const FACE_CAP: usize = 16;
+/// How strong a feeling about a person must be to be part of the situation.
+const FELT: f32 = 0.05;
 
 /// Feature toggles for clean matched-seed scientific controls (default: all enabled).
 #[derive(Clone, Copy, Debug)]
@@ -82,7 +84,6 @@ pub struct GrowingIdeaMind {
     prev_warm_dist: u8,
     prev_min_sig_dist: u8,
     prev_min_mark_dist: u8,
-    prev_min_bad_dist: u8,
     prev_homeostasis: [f32; 4],
     prev_closeness: f32,
     prev_x: usize,
@@ -158,7 +159,6 @@ impl GrowingIdeaMind {
             prev_warm_dist: 255,
             prev_min_sig_dist: 255,
             prev_min_mark_dist: 255,
-            prev_min_bad_dist: 255,
             prev_homeostasis: [0.0; 4],
             prev_closeness: 0.0,
             prev_x: 0,
@@ -284,17 +284,15 @@ impl GrowingIdeaMind {
     }
 
     fn augment_face_bits(&self, p: &Perception, mut sit_bits: u64) -> u64 {
-        if !self.config.enable_face_memory {
-            return sit_bits;
-        }
-        for a in &p.nearby_agents {
-            if let Some((val, enc)) = self.face_valence(a.entity_id) {
-                if val > 0.04 && enc >= 2 {
-                    sit_bits |= sit::NEAR_FAMILIAR_GOOD;
-                }
-                if val < -0.05 {
-                    sit_bits |= sit::NEAR_FAMILIAR_BAD;
-                }
+        // Describes the attended person only, with one bar for good and bad alike.
+        if let Some((val, _)) = self
+            .attended_person(p, |_| true)
+            .and_then(|a| self.face_valence(a.entity_id))
+        {
+            if val > FELT {
+                sit_bits |= sit::NEAR_FAMILIAR_GOOD;
+            } else if val < -FELT {
+                sit_bits |= sit::NEAR_FAMILIAR_BAD;
             }
         }
         sit_bits
@@ -319,17 +317,19 @@ impl GrowingIdeaMind {
             .unwrap_or(255)
     }
 
-    #[inline]
-    fn nearest_bad_agent_dist(&self, p: &Perception) -> u8 {
-        if !self.config.enable_face_memory {
-            return 255;
-        }
-        p.nearby_agents
-            .iter()
-            .filter(|a| self.face_valence(a.entity_id).map(|(v, _)| v < -0.05).unwrap_or(false))
-            .map(|a| a.dx.unsigned_abs().max(a.dy.unsigned_abs()))
-            .min()
-            .unwrap_or(255)
+    /// The person this mind attends to: whoever it feels most strongly about, liked or disliked
+    /// alike, then whoever is nearest. What to do about them is never decided here.
+    fn attended_person<'a>(
+        &self,
+        p: &'a Perception,
+        eligible: impl Fn(&AgentView) -> bool,
+    ) -> Option<&'a AgentView> {
+        let strength = |a: &AgentView| self.face_valence(a.entity_id).map_or(0.0, |(v, _)| v.abs());
+        p.nearby_agents.iter().filter(|a| eligible(a)).min_by(|a, b| {
+            strength(b)
+                .total_cmp(&strength(a))
+                .then_with(|| a.chebyshev_dist().cmp(&b.chebyshev_dist()))
+        })
     }
 
     #[inline]
@@ -574,26 +574,7 @@ impl GrowingIdeaMind {
                     .unwrap_or_else(|| self.explore_move(p, rng_seed))
             }
             ActionTemplate::MoveTowardAgent => {
-                let target = if self.config.enable_face_memory {
-                    p.nearby_agents
-                        .iter()
-                        .filter(|a| a.dx.unsigned_abs().max(a.dy.unsigned_abs()) >= 2)
-                        .max_by(|a, b| {
-                            let da = a.dx.unsigned_abs().max(a.dy.unsigned_abs()) as f32;
-                            let db = b.dx.unsigned_abs().max(b.dy.unsigned_abs()) as f32;
-                            let va = self.face_valence(a.entity_id).map(|(v, _)| v).unwrap_or(0.0);
-                            let vb = self.face_valence(b.entity_id).map(|(v, _)| v).unwrap_or(0.0);
-                            (va * 2.0 - da * 0.15)
-                                .partial_cmp(&(vb * 2.0 - db * 0.15))
-                                .unwrap_or(std::cmp::Ordering::Equal)
-                        })
-                } else {
-                    p.nearby_agents
-                        .iter()
-                        .filter(|a| a.dx.unsigned_abs().max(a.dy.unsigned_abs()) >= 2)
-                        .min_by_key(|a| a.dx.unsigned_abs().max(a.dy.unsigned_abs()))
-                };
-                target
+                self.attended_person(p, |a| a.chebyshev_dist() >= 2)
                     .map(|a| step_toward(a.dx, a.dy))
                     .unwrap_or_else(|| self.explore_move(p, rng_seed))
             }
@@ -666,26 +647,7 @@ impl GrowingIdeaMind {
             .map(|o| step_toward(o.dx, o.dy))
             .unwrap_or_else(|| self.explore_move(p, rng_seed)),
             ActionTemplate::MoveAwayFromAgent => {
-                let target = if self.config.enable_face_memory {
-                    p.nearby_agents
-                        .iter()
-                        .filter(|a| self.face_valence(a.entity_id).map(|(v, _)| v < -0.05).unwrap_or(false))
-                        .min_by(|a, b| {
-                            let va = self.face_valence(a.entity_id).map(|(v, _)| v).unwrap_or(0.0);
-                            let vb = self.face_valence(b.entity_id).map(|(v, _)| v).unwrap_or(0.0);
-                            va.partial_cmp(&vb).unwrap_or(std::cmp::Ordering::Equal)
-                        })
-                        .or_else(|| {
-                            p.nearby_agents
-                                .iter()
-                                .min_by_key(|a| a.dx.unsigned_abs().max(a.dy.unsigned_abs()))
-                        })
-                } else {
-                    p.nearby_agents
-                        .iter()
-                        .min_by_key(|a| a.dx.unsigned_abs().max(a.dy.unsigned_abs()))
-                };
-                target
+                self.attended_person(p, |_| true)
                     .map(|a| {
                         let rx = -a.dx.signum();
                         let ry = -a.dy.signum();
@@ -698,21 +660,7 @@ impl GrowingIdeaMind {
                     .unwrap_or_else(|| self.explore_move(p, rng_seed))
             }
             ActionTemplate::ApplyForceAgent => {
-                let target = if self.config.enable_face_memory {
-                    p.nearby_agents
-                        .iter()
-                        .filter(|a| a.dx.unsigned_abs().max(a.dy.unsigned_abs()) <= 1)
-                        .min_by(|a, b| {
-                            let va = self.face_valence(a.entity_id).map(|(v, _)| v).unwrap_or(0.0);
-                            let vb = self.face_valence(b.entity_id).map(|(v, _)| v).unwrap_or(0.0);
-                            va.partial_cmp(&vb).unwrap_or(std::cmp::Ordering::Equal)
-                        })
-                } else {
-                    p.nearby_agents
-                        .iter()
-                        .find(|a| a.dx.unsigned_abs().max(a.dy.unsigned_abs()) <= 1)
-                };
-                target
+                self.attended_person(p, |a| a.chebyshev_dist() <= 1)
                     .map(|a| Action::ApplyForceAgent(a.handle))
                     .unwrap_or(Action::Idle)
             }
@@ -1455,7 +1403,6 @@ impl AutonomousMind for GrowingIdeaMind {
         self.prev_warm_dist = warm_dist;
         self.prev_min_sig_dist = Self::nearest_signal_dist(perception);
         self.prev_min_mark_dist = Self::nearest_mark_dist(perception);
-        self.prev_min_bad_dist = self.nearest_bad_agent_dist(perception);
         self.prev_homeostasis = [
             perception.energy,
             perception.warmth,
@@ -1712,10 +1659,6 @@ impl AutonomousMind for GrowingIdeaMind {
         let next_mark_dist = Self::nearest_mark_dist(next);
         if next_mark_dist < self.prev_min_mark_dist && self.prev_min_mark_dist < 255 {
             effects |= eff::MARK_CLOSER;
-        }
-        let next_bad_dist = self.nearest_bad_agent_dist(next);
-        if next_bad_dist > self.prev_min_bad_dist && self.prev_min_bad_dist < 255 {
-            effects |= eff::AGENT_DIST_ROSE;
         }
         if matches!(
             self.last_template,
@@ -2528,5 +2471,103 @@ mod tests {
             assert_ne!(mind.last_template, Some(ActionTemplate::EatLocalNutritious));
         }
         assert_eq!(mind.telemetry().backward_chains_used, 0);
+    }
+
+    /// People at the given offsets; entity ids are 1, 2, 3...
+    fn people_at(offsets: &[(i8, i8)]) -> Perception {
+        use crate::interface::AgentView;
+        Perception {
+            x: 10,
+            y: 10,
+            world_width: 30,
+            world_height: 30,
+            energy: 0.9,
+            warmth: 0.9,
+            integrity: 1.0,
+            stamina: 1.0,
+            strength: 1.0,
+            nearby_agents: offsets
+                .iter()
+                .enumerate()
+                .map(|(i, &(dx, dy))| AgentView {
+                    handle: i + 1,
+                    entity_id: i as u64 + 1,
+                    dx,
+                    dy,
+                    visible_schema: 255,
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    /// A blank mind that feels `valences[i]` about person `i + 1`.
+    fn blank_mind_feeling(valences: &[f32]) -> GrowingIdeaMind {
+        let mut mind = GrowingIdeaMind::new();
+        for (i, &valence) in valences.iter().enumerate() {
+            mind.faces[i] = FaceEntry {
+                entity_id: i as u64 + 1,
+                valence,
+                encounters: 1,
+                last_seen_tick: 0,
+            };
+        }
+        mind
+    }
+
+    /// Permanent guard for the First Rule: nothing we wrote may turn liking or disliking someone
+    /// into an action. Flip every feeling and a mind that has learned nothing acts the same.
+    #[test]
+    fn flipping_every_feeling_never_changes_what_a_blank_mind_does() {
+        let feelings = [0.045f32, -0.3, 0.2, -0.06];
+        let flipped = feelings.map(|v| -v);
+        let places = [
+            [(1, 0), (0, -1), (3, 2), (-4, 1)],
+            [(2, 2), (-1, 1), (1, -1), (0, 3)],
+            [(-5, 0), (4, 4), (-2, -3), (1, 1)],
+        ];
+        let (mut a, mut b) = (blank_mind_feeling(&feelings), blank_mind_feeling(&flipped));
+        let mut person_actions = 0;
+        for seed in 0..3000u64 {
+            let p = people_at(&places[seed as usize % places.len()]);
+            assert_eq!(a.decide(&p, seed), b.decide(&p, seed), "seed {seed}");
+            person_actions += u32::from(matches!(
+                a.last_template,
+                Some(
+                    ActionTemplate::MoveTowardAgent
+                        | ActionTemplate::MoveAwayFromAgent
+                        | ActionTemplate::ApplyForceAgent
+                )
+            ));
+        }
+        assert!(person_actions > 100, "the test must exercise actions aimed at people");
+    }
+
+    #[test]
+    fn what_counts_as_something_happening_never_depends_on_feelings() {
+        let effects = [-0.3, 0.0, 0.3].map(|valence| {
+            let mut mind = blank_mind_feeling(&[valence]);
+            mind.decide(&people_at(&[(2, 0)]), 1);
+            mind.last_template = Some(ActionTemplate::Rest);
+            // The person walks a step further away; nothing else changes.
+            mind.observe_outcome(&people_at(&[(3, 0)]));
+            let noticed = mind.ideas.first().map_or(0, |it| it.expected_effects);
+            noticed & !eff::CLOSENESS_ROSE
+        });
+        assert_eq!(effects, [0, 0, 0]);
+    }
+
+    #[test]
+    fn attention_goes_to_the_strongest_feeling_then_to_the_nearest() {
+        let p = people_at(&[(1, 0), (4, 0), (2, 0)]);
+        let attended = |valences: &[f32]| {
+            let mind = blank_mind_feeling(valences);
+            let person = mind.attended_person(&p, |_| true).unwrap();
+            (person.entity_id, mind.augment_face_bits(&p, 0))
+        };
+        assert_eq!(attended(&[0.1, -0.4, 0.2]), (2, sit::NEAR_FAMILIAR_BAD));
+        assert_eq!(attended(&[-0.1, 0.4, -0.2]), (2, sit::NEAR_FAMILIAR_GOOD));
+        assert_eq!(attended(&[0.0, 0.0, 0.0]), (1, 0));
     }
 }
