@@ -119,6 +119,8 @@ struct EpisodeEntry {
 #[derive(Clone, Copy, Debug)]
 struct RunningSequence {
     idea_id: u64,
+    /// Steps still to do before the sequence itself starts. They are judged on their own.
+    lead_in: usize,
     steps: u32,
     delta: [f32; 5],
     net_gain: f32,
@@ -157,7 +159,7 @@ pub struct GrowingIdeaMind {
     last_template: Option<ActionTemplate>,
     /// Multi-step plan queue (from backward chaining or chunk expansion).
     plan_queue: Vec<ActionTemplate>,
-    /// Set while the queued plan is one learned Chunk, so the Chunk is judged by its whole result.
+    /// Set while the queued plan is, or leads to, one learned Chunk, so the Chunk is judged by its whole result.
     running_sequence: Option<RunningSequence>,
     /// Consistent exploratory drift direction so wandering covers ground smoothly.
     explore_dir: (i8, i8),
@@ -1106,6 +1108,20 @@ impl GrowingIdeaMind {
         t
     }
 
+    /// Starts keeping account of a learned Chunk that begins after `lead_in` other steps.
+    fn begin_sequence(&mut self, idx: usize, lead_in: usize) {
+        if matches!(self.ideas[idx].body, IdeaBody::Chunk(_)) {
+            self.running_sequence = Some(RunningSequence {
+                idea_id: self.ideas[idx].id,
+                lead_in,
+                steps: 0,
+                delta: [0.0; 5],
+                net_gain: 0.0,
+                effects: 0,
+            });
+        }
+    }
+
     /// Ends the running sequence, whether finished or interrupted, and learns from all it brought.
     /// Expected change is per step, so it compares fairly with single actions; the track record and
     /// the remembered episode use the total.
@@ -1434,6 +1450,7 @@ impl GrowingIdeaMind {
                     if let Some(way) = routes.steps(missing, sit_bits, &self.action_needs) {
                         let mut steps: Vec<ActionTemplate> =
                             way.into_iter().map(|a| ActionTemplate::ALL[a]).collect();
+                        self.begin_sequence(gi, steps.len());
                         self.expand_idea(self.ideas[gi].id, &mut steps, 0);
                         self.backward_chains_used += 1;
                         let t = self.begin_steps(steps);
@@ -1450,15 +1467,7 @@ impl GrowingIdeaMind {
                     if !steps.is_empty() {
                         self.ideas[bi].uses += 1;
                         self.refresh_idea_tree(chosen_id, 0.16, 0);
-                        if matches!(self.ideas[bi].body, IdeaBody::Chunk(_)) {
-                            self.running_sequence = Some(RunningSequence {
-                                idea_id: chosen_id,
-                                steps: 0,
-                                delta: [0.0; 5],
-                                net_gain: 0.0,
-                                effects: 0,
-                            });
-                        }
+                        self.begin_sequence(bi, 0);
                         let t = self.begin_steps(steps);
                         return self.ground_template(t, perception, rng_seed);
                     }
@@ -1633,7 +1642,10 @@ impl AutonomousMind for GrowingIdeaMind {
             let noticeable = effects != 0 || net_gain > 0.015 || net_gain < -0.03;
             let learned = self.learn_action(t, self.prev_sit, effects, delta, noticeable);
 
-            if let Some(run) = &mut self.running_sequence {
+            if let Some(run) = self.running_sequence.as_mut().filter(|r| r.lead_in > 0) {
+                run.lead_in -= 1;
+                self.record_episode(learned.unwrap_or(0), delta, net_gain);
+            } else if let Some(run) = &mut self.running_sequence {
                 run.steps += 1;
                 run.net_gain += net_gain;
                 run.effects |= effects;
@@ -2211,6 +2223,74 @@ mod tests {
     fn sequence_that_stops_paying_loses_its_value() {
         let (start, end, _) = run_walk_eat_sequence(3, 0.0);
         assert!(end < start * 0.6, "promised {start}, still at {end} after three empty runs");
+    }
+
+    /// Putting something down and eating once worked. Someone who first has to pick up a dry twig
+    /// for it, and never finds food at their feet afterwards, must stop believing in it.
+    #[test]
+    fn a_sequence_reached_through_a_plan_learns_from_how_it_went() {
+        use crate::interface::MatterView;
+        let twig = MatterView {
+            handle: 7,
+            mass: 0.2,
+            hardness: 0.3,
+            flexibility: 0.1,
+            moisture: 0.05,
+            durability: 0.4,
+            ..Default::default()
+        };
+        assert!(twig.is_dry_fuel());
+        let see = |holding: bool| Perception {
+            x: 5,
+            y: 5,
+            world_width: 20,
+            world_height: 20,
+            energy: 0.2,
+            warmth: 0.9,
+            integrity: 1.0,
+            stamina: 1.0,
+            strength: 1.0,
+            carrying: holding.then_some(twig),
+            local_objects: if holding { vec![] } else { vec![twig] },
+            ..Default::default()
+        };
+        let mut mind = GrowingIdeaMind::new();
+        let mut sequence = known(3, ActionTemplate::Rest, [0.15, 0.0, 0.0, 0.0, 0.0], 0);
+        sequence.body = IdeaBody::Chunk([1, 2]);
+        sequence.precondition = sit::CARRY_ANY;
+        sequence.depth = 2;
+        let start = sequence.expected_delta[0];
+        mind.ideas = vec![
+            known(1, ActionTemplate::Drop, [0.0; 5], 0),
+            known(2, ActionTemplate::EatLocalNutritious, [0.0; 5], eff::ENERGY_ROSE),
+            sequence,
+            known(4, ActionTemplate::PickUpDryFuel, [0.0; 5], eff::GAINED_CARRY),
+        ];
+        mind.next_id = 5;
+        for _ in 0..20 {
+            mind.causes.record(ActionTemplate::PickUpDryFuel.index(), 0, sit::CARRY_ANY);
+        }
+        let mut done = 0;
+        for seed in 0..10_000u64 {
+            if done == 3 {
+                break;
+            }
+            mind.plan_queue.clear();
+            mind.running_sequence = None;
+            mind.decide(&see(false), seed);
+            if mind.plan_queue != [ActionTemplate::Drop, ActionTemplate::EatLocalNutritious] {
+                continue; // a curiosity draw, not the plan
+            }
+            mind.observe_outcome(&see(true));
+            mind.decide(&see(true), seed);
+            assert_eq!(mind.last_template, Some(ActionTemplate::Drop));
+            mind.observe_outcome(&see(false));
+            mind.decide(&see(false), seed); // no food at their feet: the rest falls through
+            done += 1;
+        }
+        assert_eq!(done, 3, "the sequence must be tried");
+        let end = mind.ideas[mind.find_idea_idx(3).unwrap()].expected_delta[0];
+        assert!(end < start * 0.6, "promised {start}, still at {end} after three failures");
     }
 
     #[test]
