@@ -8,7 +8,7 @@ use crate::idea::sit;
 /// Two-sided normal threshold for a 5% chance of any false split over one action's whole life,
 /// shared between every situation bit and every look at the evidence.
 /// 0.05 / (44 bits * 8 looks) = 0.00014 -> 3.80 standard errors.
-const Z_SPLIT: f32 = 3.80;
+pub(crate) const Z_SPLIT: f32 = 3.80;
 /// Evidence is examined when it reaches this many outcomes, then each time it doubles.
 /// Eight looks reach 2,048 outcomes, more than one body's lifetime of 1,440 ticks.
 const FIRST_LOOK: u32 = 16;
