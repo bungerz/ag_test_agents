@@ -55,6 +55,16 @@ struct EpisodeEntry {
     credited: bool,
 }
 
+/// A learned sequence being carried out right now, with everything it has brought so far.
+#[derive(Clone, Copy, Debug)]
+struct RunningSequence {
+    idea_id: u64,
+    steps: u32,
+    delta: [f32; 5],
+    net_gain: f32,
+    effects: u32,
+}
+
 /// Completely blank-at-birth general learner.
 /// Contains zero preloaded survival policies or social concepts.
 #[derive(Clone, Debug)]
@@ -86,6 +96,8 @@ pub struct GrowingIdeaMind {
     last_idea_id: Option<u64>,
     /// Multi-step plan queue (from backward chaining or chunk expansion).
     plan_queue: Vec<(u64, ActionTemplate)>,
+    /// Set while the queued plan is one learned Chunk, so the Chunk is judged by its whole result.
+    running_sequence: Option<RunningSequence>,
     /// Consistent exploratory drift direction so wandering covers ground smoothly.
     explore_dir: (i8, i8),
     explore_ttl: u8,
@@ -160,6 +172,7 @@ impl GrowingIdeaMind {
             last_template: None,
             last_idea_id: None,
             plan_queue: Vec::new(),
+            running_sequence: None,
             explore_dir: (1, 0),
             explore_ttl: 0,
             inventions: 0,
@@ -1166,6 +1179,28 @@ impl GrowingIdeaMind {
         }
     }
 
+    /// Starts executing `steps`, queueing everything after the first.
+    fn begin_steps(&mut self, mut steps: Vec<(u64, ActionTemplate)>) -> ActionTemplate {
+        let (idea_id, t) = steps.remove(0);
+        self.plan_queue = steps;
+        self.try_counts[t.index()] = self.try_counts[t.index()].saturating_add(1);
+        self.last_template = Some(t);
+        self.last_idea_id = Some(idea_id);
+        t
+    }
+
+    /// Ends the running sequence, whether finished or interrupted, and learns from all it brought.
+    /// Expected change is per step, so it compares fairly with single actions; the track record and
+    /// the remembered episode use the total.
+    fn settle_running_sequence(&mut self) {
+        let Some(run) = self.running_sequence.take().filter(|r| r.steps > 0) else {
+            return;
+        };
+        let per_step = run.delta.map(|d| d / run.steps as f32);
+        self.learn_from_outcome(run.idea_id, per_step, run.effects, run.net_gain);
+        self.record_episode(run.idea_id, run.delta, run.net_gain);
+    }
+
     fn record_episode(&mut self, idea_id: u64, delta: [f32; 5], net_gain: f32) {
         self.episodes[self.ep_cursor] = EpisodeEntry {
             idea_id,
@@ -1390,6 +1425,7 @@ impl AutonomousMind for GrowingIdeaMind {
                 return self.ground_template(t, perception, rng_seed);
             } else {
                 self.plan_queue.clear();
+                self.settle_running_sequence();
             }
         }
 
@@ -1445,14 +1481,9 @@ impl AutonomousMind for GrowingIdeaMind {
             if let Some((gi, gscore)) = best_goal {
                 let run_score = best_run.map(|(_, s)| s).unwrap_or(-1.0);
                 if gscore > run_score + 0.02 || (max_need > 0.45 && run_score <= 0.02) {
-                    if let Some(mut steps) = self.plan_backward_chain(gi, sit_bits) {
-                        let first = steps.remove(0);
-                        self.plan_queue = steps;
-                        self.try_counts[first.1.index()] =
-                            self.try_counts[first.1.index()].saturating_add(1);
-                        self.last_template = Some(first.1);
-                        self.last_idea_id = Some(first.0);
-                        return self.ground_template(first.1, perception, rng_seed);
+                    if let Some(steps) = self.plan_backward_chain(gi, sit_bits) {
+                        let t = self.begin_steps(steps);
+                        return self.ground_template(t, perception, rng_seed);
                     }
                 }
             }
@@ -1463,15 +1494,19 @@ impl AutonomousMind for GrowingIdeaMind {
                     let mut steps = Vec::new();
                     self.expand_idea(chosen_id, &mut steps, 0);
                     if !steps.is_empty() {
-                        let first = steps.remove(0);
-                        self.plan_queue = steps;
                         self.ideas[bi].uses += 1;
                         self.refresh_idea_tree(chosen_id, 0.16, 0);
-                        self.try_counts[first.1.index()] =
-                            self.try_counts[first.1.index()].saturating_add(1);
-                        self.last_template = Some(first.1);
-                        self.last_idea_id = Some(chosen_id);
-                        return self.ground_template(first.1, perception, rng_seed);
+                        if matches!(self.ideas[bi].body, IdeaBody::Chunk(_)) {
+                            self.running_sequence = Some(RunningSequence {
+                                idea_id: chosen_id,
+                                steps: 0,
+                                delta: [0.0; 5],
+                                net_gain: 0.0,
+                                effects: 0,
+                            });
+                        }
+                        let t = self.begin_steps(steps);
+                        return self.ground_template(t, perception, rng_seed);
                     }
                 }
             }
@@ -1647,7 +1682,19 @@ impl AutonomousMind for GrowingIdeaMind {
                 self.learn_from_outcome(cid, delta, effects, net_gain);
             }
 
-            self.record_episode(recorded_idea_id, delta, net_gain);
+            if let Some(run) = &mut self.running_sequence {
+                run.steps += 1;
+                run.net_gain += net_gain;
+                run.effects |= effects;
+                for k in 0..5 {
+                    run.delta[k] += delta[k];
+                }
+                if self.plan_queue.is_empty() {
+                    self.settle_running_sequence();
+                }
+            } else {
+                self.record_episode(recorded_idea_id, delta, net_gain);
+            }
         }
 
         self.ticks_since_consolidate += 1;
@@ -2241,5 +2288,88 @@ mod tests {
         let one_step = 0.5 * 0.72 + 0.1 * 0.28;
         let got = mind.ideas[0].expected_delta[1];
         assert!((got - one_step).abs() < 1e-4, "expected one learning step {one_step}, got {got}");
+    }
+
+    /// Runs the "walk to food, then eat" sequence `runs` times and returns its expected energy
+    /// change before and after. `food_energy` is what eating gives each time.
+    fn run_walk_eat_sequence(runs: usize, food_energy: f32) -> (f32, f32, GrowingIdeaMind) {
+        use crate::interface::MatterView;
+        let per = |food_dx: i8, energy: f32| Perception {
+            x: (5 - food_dx) as usize,
+            y: 5,
+            world_width: 20,
+            world_height: 20,
+            energy,
+            warmth: 0.9,
+            integrity: 1.0,
+            stamina: 1.0,
+            strength: 1.0,
+            local_objects: vec![MatterView {
+                handle: 7,
+                dx: food_dx,
+                mass: 0.2,
+                nutrition: 0.6,
+                durability: 0.4,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut mind = GrowingIdeaMind::new();
+        let mut sequence = known(3, ActionTemplate::Rest, [0.15, 0.0, 0.0, 0.0, 0.0], 0);
+        sequence.body = IdeaBody::Chunk([1, 2]);
+        sequence.precondition = sit::NEAR_NUTR;
+        sequence.depth = 2;
+        let start = sequence.expected_delta[0];
+        mind.ideas = vec![
+            known(1, ActionTemplate::MoveTowardNutritious, [0.0; 5], eff::FOOD_CLOSER),
+            known(2, ActionTemplate::EatLocalNutritious, [0.0; 5], eff::ENERGY_ROSE),
+            sequence,
+        ];
+        mind.next_id = 4;
+        let mut done = 0;
+        for seed in 0..100_000u64 {
+            if done == runs {
+                break;
+            }
+            // Keep single actions uninteresting so only the sequence is under test.
+            for it in mind.ideas.iter_mut().filter(|it| it.id != 3) {
+                it.expected_delta = [0.0; 5];
+                it.freshness = 0.9;
+            }
+            mind.decide(&per(1, 0.5), seed);
+            if mind.plan_queue.is_empty() {
+                continue; // a curiosity draw, not the sequence
+            }
+            mind.observe_outcome(&per(0, 0.5));
+            mind.decide(&per(0, 0.5), seed);
+            assert_eq!(mind.last_template, Some(ActionTemplate::EatLocalNutritious));
+            mind.observe_outcome(&per(0, 0.5 + food_energy));
+            done += 1;
+        }
+        assert_eq!(done, runs, "the sequence must still be worth choosing");
+        let end = mind.ideas[mind.find_idea_idx(3).unwrap()].expected_delta[0];
+        (start, end, mind)
+    }
+
+    #[test]
+    fn sequence_that_always_pays_keeps_its_value() {
+        // Each run gives 0.30 over two steps: exactly the 0.15 per step it promises.
+        let (start, end, _) = run_walk_eat_sequence(30, 0.30);
+        assert!((end - start).abs() < 0.01, "promised {start}, ended at {end}");
+    }
+
+    #[test]
+    fn sequence_that_stops_paying_loses_its_value() {
+        let (start, end, _) = run_walk_eat_sequence(3, 0.0);
+        assert!(end < start * 0.6, "promised {start}, still at {end} after three empty runs");
+    }
+
+    #[test]
+    fn finished_sequence_is_remembered_as_one_episode_with_its_whole_result() {
+        let (_, _, mind) = run_walk_eat_sequence(1, 0.30);
+        let kept: Vec<_> = mind.episodes.iter().filter(|e| e.valid).collect();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].idea_id, 3);
+        assert!((kept[0].delta[0] - 0.30).abs() < 1e-4);
     }
 }
