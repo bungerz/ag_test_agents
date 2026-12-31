@@ -1112,6 +1112,18 @@ fn print_layer4_summary(reports: &[layer4::Layer4WorldReport], seeds: usize) {
             .map(|r| r.mean_neg_faces)
             .sum::<f64>()
             / fsub.iter().filter(|r| r.final_living > 0).count().max(1) as f64;
+        let adults: usize = fsub.iter().map(|r| r.final_adults).sum();
+        let with_ctx: usize = fsub.iter().map(|r| r.final_adults_with_context).sum();
+        let share = with_ctx as f64 / adults.max(1) as f64;
+        println!("\n=== LEARNED CONTEXT (`full`, living adults at the end) ===");
+        println!(
+            "adults holding at least one learned context: {}/{} ({:.1}%, bar 50%): {}",
+            with_ctx,
+            adults,
+            share * 100.0,
+            if share >= 0.5 { "PASS" } else { "NULL" }
+        );
+
         println!("\n=== FACE ASSOCIATION AUDIT (`full`) ===");
         println!(
             "surviving mean faces: known={:.2} pos={:.2} neg={:.2}",

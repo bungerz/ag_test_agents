@@ -1,6 +1,7 @@
 //! GrowingIdeaMind: blank-at-birth autonomous causal learner with backward chaining,
 //! delayed credit assignment, hierarchical rest chunking, and natural forgetting.
 
+use crate::context::{net_value, ContextEvidence};
 use crate::idea::{
     eff, encode_situation, sit, ActionTemplate, Idea, IdeaBody, IdeaSource, MAX_IDEAS,
     NUM_TEMPLATES,
@@ -93,9 +94,8 @@ pub struct GrowingIdeaMind {
     prev_adj_usable_nutr: f32,
     has_prev: bool,
     last_template: Option<ActionTemplate>,
-    last_idea_id: Option<u64>,
     /// Multi-step plan queue (from backward chaining or chunk expansion).
-    plan_queue: Vec<(u64, ActionTemplate)>,
+    plan_queue: Vec<ActionTemplate>,
     /// Set while the queued plan is one learned Chunk, so the Chunk is judged by its whole result.
     running_sequence: Option<RunningSequence>,
     /// Consistent exploratory drift direction so wandering covers ground smoothly.
@@ -170,7 +170,6 @@ impl GrowingIdeaMind {
             prev_adj_usable_nutr: 0.0,
             has_prev: false,
             last_template: None,
-            last_idea_id: None,
             plan_queue: Vec::new(),
             running_sequence: None,
             explore_dir: (1, 0),
@@ -769,8 +768,14 @@ impl GrowingIdeaMind {
         (sit_bits & idea.precondition) == idea.precondition
     }
 
-    /// Expands an Idea (possibly hierarchical Chunk) into executable `(idea_id, ActionTemplate)` steps.
-    fn expand_idea(&self, id: u64, out: &mut Vec<(u64, ActionTemplate)>, depth_guard: u8) {
+    /// Whether another, more specific idea speaks for this action right now.
+    #[inline]
+    fn is_silent(idx: usize, idea: &Idea, speakers: &[Option<usize>; NUM_TEMPLATES]) -> bool {
+        matches!(idea.body, IdeaBody::Primitive(t) if speakers[t.index()] != Some(idx))
+    }
+
+    /// Expands an Idea (possibly hierarchical Chunk) into executable steps.
+    fn expand_idea(&self, id: u64, out: &mut Vec<ActionTemplate>, depth_guard: u8) {
         if depth_guard > 4 || out.len() >= 8 {
             return;
         }
@@ -778,7 +783,7 @@ impl GrowingIdeaMind {
             return;
         };
         match self.ideas[idx].body {
-            IdeaBody::Primitive(t) => out.push((id, t)),
+            IdeaBody::Primitive(t) => out.push(t),
             IdeaBody::Chunk([a, b]) => {
                 self.expand_idea(a, out, depth_guard + 1);
                 self.expand_idea(b, out, depth_guard + 1);
@@ -819,7 +824,12 @@ impl GrowingIdeaMind {
     }
 
     /// Finds an existing idea whose learned `expected_effects` directly helps satisfy `missing_bits`.
-    fn find_enabler(&self, missing_bits: u64, cur_sit: u64) -> Option<usize> {
+    fn find_enabler(
+        &self,
+        missing_bits: u64,
+        cur_sit: u64,
+        speakers: &[Option<usize>; NUM_TEMPLATES],
+    ) -> Option<usize> {
         let wanted_eff = Self::wanted_effects_for(missing_bits);
         if wanted_eff == 0 {
             return None;
@@ -829,7 +839,7 @@ impl GrowingIdeaMind {
             if (idea.expected_effects & wanted_eff) == 0 {
                 continue;
             }
-            if !self.can_run_idea(idea, cur_sit) {
+            if !self.can_run_idea(idea, cur_sit) || Self::is_silent(idx, idea, speakers) {
                 continue;
             }
             let score = idea.reality_score + idea.freshness * 0.25 + (idea.depth as f32) * 0.05;
@@ -841,7 +851,12 @@ impl GrowingIdeaMind {
     }
 
     /// 1-4 hop backward chaining from a high-need goal idea whose precondition isn't met yet.
-    fn plan_backward_chain(&mut self, goal_idx: usize, cur_sit: u64) -> Option<Vec<(u64, ActionTemplate)>> {
+    fn plan_backward_chain(
+        &mut self,
+        goal_idx: usize,
+        cur_sit: u64,
+        speakers: &[Option<usize>; NUM_TEMPLATES],
+    ) -> Option<Vec<ActionTemplate>> {
         let mut chain_ids = Vec::with_capacity(5);
         let mut cur_goal_idx = goal_idx;
         for _ in 0..4 {
@@ -860,7 +875,7 @@ impl GrowingIdeaMind {
                 }
                 return None;
             }
-            if let Some(enabler_idx) = self.find_enabler(missing, cur_sit) {
+            if let Some(enabler_idx) = self.find_enabler(missing, cur_sit, speakers) {
                 if chain_ids.contains(&self.ideas[enabler_idx].id) {
                     return None;
                 }
@@ -890,28 +905,42 @@ impl GrowingIdeaMind {
         None
     }
 
-    fn context_key_for(t: ActionTemplate, precond: u64) -> (bool, u64) {
-        let base = t.physical_req();
-        match t {
-            ActionTemplate::EmitSignalA
-            | ActionTemplate::EmitSignalB
-            | ActionTemplate::MarkNearbySurface => {
-                let ctx = precond
-                    & (sit::NEAR_LARGE_FAUNA
-                        | sit::NEAR_NUTR
-                        | sit::NEAR_FAMILIAR_BAD
-                        | sit::COLD
-                        | sit::INJURED);
-                let lowest = if ctx != 0 { ctx & ctx.wrapping_neg() } else { 0 };
-                (true, base | lowest)
+    /// For each action, the idea that speaks for it in this situation: the most specific one
+    /// whose learned conditions hold. A general idea stays silent where a more specific one
+    /// knows better. Ties go to the more used idea, then the older one.
+    fn speakers(&self, sit_bits: u64) -> [Option<usize>; NUM_TEMPLATES] {
+        let mut best: [Option<usize>; NUM_TEMPLATES] = [None; NUM_TEMPLATES];
+        for (idx, it) in self.ideas.iter().enumerate() {
+            let IdeaBody::Primitive(t) = it.body else {
+                continue;
+            };
+            if !self.can_run_idea(it, sit_bits) {
+                continue;
             }
-            ActionTemplate::MoveAwayFromAgent => (true, base | (precond & sit::NEAR_FAMILIAR_BAD)),
-            ActionTemplate::MoveTowardAgent => (true, base | (precond & sit::NEAR_FAMILIAR_GOOD)),
-            _ => (false, base),
+            let rank = |i: &Idea| (i.precondition.count_ones(), i.uses, u64::MAX - i.id);
+            let slot = &mut best[t.index()];
+            if slot.map(|s| rank(it) > rank(&self.ideas[s])).unwrap_or(true) {
+                *slot = Some(idx);
+            }
         }
+        best
     }
 
-    fn pick_curious_template(&self, cur_sit: u64, rng_seed: u64) -> ActionTemplate {
+    /// The most general idea this mind holds about action `t`, whatever the situation.
+    fn general_idea(&self, t: ActionTemplate) -> Option<u64> {
+        self.ideas
+            .iter()
+            .filter(|it| matches!(it.body, IdeaBody::Primitive(pt) if pt == t))
+            .min_by_key(|it| (it.precondition.count_ones(), it.id))
+            .map(|it| it.id)
+    }
+
+    fn pick_curious_template(
+        &self,
+        cur_sit: u64,
+        speakers: &[Option<usize>; NUM_TEMPLATES],
+        rng_seed: u64,
+    ) -> ActionTemplate {
         let mut best_score = -1.0f32;
         let mut best_t = ActionTemplate::MoveExplore;
         let mut h = mix64(rng_seed);
@@ -931,16 +960,9 @@ impl GrowingIdeaMind {
                 self.try_counts[t.index()]
             };
             let novelty_w = 1.0 / (1.0 + eff_tries as f32 * 0.45);
-            let known_penalty = self
-                .ideas
-                .iter()
-                .filter(|it| {
-                    matches!(it.body, IdeaBody::Primitive(pt) if pt == t)
-                        && self.can_run_idea(it, cur_sit)
-                })
-                .map(|it| it.reality_score)
-                .fold(0.0f32, f32::min)
-                .min(0.0);
+            let known_penalty = speakers[t.index()]
+                .map(|i| self.ideas[i].reality_score.min(0.0))
+                .unwrap_or(0.0);
             let score = novelty_w * 0.8 + noise * 0.35 + known_penalty * 2.5;
             if score > best_score {
                 best_score = score;
@@ -950,42 +972,42 @@ impl GrowingIdeaMind {
         best_t
     }
 
-    fn mint_primitive_idea(
+    /// Learns from one lived outcome of action `t`. The idea that speaks for this situation is
+    /// updated; if there is none and something noticeable happened, a new idea is born.
+    fn learn_action(
         &mut self,
         t: ActionTemplate,
-        precond: u64,
+        situation: u64,
         effects: u32,
         delta: [f32; 5],
-    ) -> u64 {
-        let (is_ctx_keyed, ctx_key) = Self::context_key_for(t, precond);
-        if let Some(existing) = self.ideas.iter_mut().find(|it| {
-            matches!(it.body, IdeaBody::Primitive(pt) if pt == t)
-                && (!is_ctx_keyed || it.precondition == ctx_key)
-        }) {
-            // Smoothly generalize precondition and update empirical model from lived reality.
-            if !is_ctx_keyed {
-                existing.precondition &= precond | t.physical_req();
-            }
-            existing.expected_effects |= effects;
+        noticeable: bool,
+    ) -> Option<u64> {
+        let net = net_value(&delta);
+        if let Some(idx) = self.speakers(situation)[t.index()] {
+            let it = &mut self.ideas[idx];
+            it.evidence
+                .get_or_insert_default()
+                .record(situation, &delta, effects);
+            it.expected_effects |= effects;
             for k in 0..5 {
-                existing.expected_delta[k] = existing.expected_delta[k] * 0.72 + delta[k] * 0.28;
+                it.expected_delta[k] = it.expected_delta[k] * 0.72 + delta[k] * 0.28;
             }
-            let net = delta[0] * 2.0 + delta[1] * 1.5 + delta[2] * 2.2 + delta[3] * 0.4 + delta[4] * 0.08;
-            existing.reality_score = (existing.reality_score * 0.8 + net.clamp(-1.0, 1.0) * 0.2)
-                .clamp(-1.0, 1.0);
-            existing.uses += 1;
-            if net > 0.005 || (effects != 0 && existing.reality_score > -0.02) {
-                existing.freshness = (existing.freshness + 0.18).min(1.0);
+            it.reality_score =
+                (it.reality_score * 0.8 + net.clamp(-1.0, 1.0) * 0.2).clamp(-1.0, 1.0);
+            it.uses += 1;
+            if net > 0.005 || (effects != 0 && it.reality_score > -0.02) {
+                it.freshness = (it.freshness + 0.18).min(1.0);
             } else if net < -0.005 && effects == 0 {
-                existing.freshness = (existing.freshness - 0.04).max(0.0);
+                it.freshness = (it.freshness - 0.04).max(0.0);
             }
-            return existing.id;
+            return Some(it.id);
+        }
+        if !noticeable {
+            return None;
         }
 
         let id = self.next_id;
         self.next_id += 1;
-        let net = (delta[0] * 2.0 + delta[1] * 1.5 + delta[2] * 2.2 + delta[3] * 0.4 + delta[4] * 0.08)
-            .clamp(-1.0, 1.0);
         let init_fresh = if net < -0.03 && effects == 0 {
             0.65
         } else {
@@ -996,6 +1018,8 @@ impl GrowingIdeaMind {
                 _ => 0.90,
             }
         };
+        let mut evidence = Box::<ContextEvidence>::default();
+        evidence.record(situation, &delta, effects);
         self.ideas.push(Idea {
             id,
             lineage_id: id,
@@ -1004,17 +1028,60 @@ impl GrowingIdeaMind {
             cultural_hops: 0,
             source: IdeaSource::SelfInvented,
             depth: 1,
-            precondition: ctx_key,
+            precondition: t.physical_req(),
             body: IdeaBody::Primitive(t),
             expected_effects: effects,
             expected_delta: delta,
-            reality_score: net,
+            reality_score: net.clamp(-1.0, 1.0),
             uses: 1,
             freshness: init_fresh,
+            evidence: Some(evidence),
         });
         self.inventions += 1;
         self.enforce_memory_cap();
-        id
+        Some(id)
+    }
+
+    /// Splits off a more specific idea wherever lived evidence shows that one situation bit
+    /// really changes how an action turns out. The original idea then stands for "otherwise".
+    fn learn_contexts(&mut self) {
+        let mut learned = Vec::new();
+        for it in &mut self.ideas {
+            let Some(split) = it
+                .evidence
+                .as_mut()
+                .and_then(|ev| ev.look_for_split(it.precondition))
+            else {
+                continue;
+            };
+            // The specific idea is this mind's own discovery, even if the action was copied.
+            let mut specific = Idea {
+                id: self.next_id,
+                origin_body_id: self.self_body_id,
+                origin_gen: self.self_gen,
+                cultural_hops: 0,
+                source: IdeaSource::SelfInvented,
+                precondition: it.precondition | split.bit,
+                expected_effects: split.effects_with,
+                evidence: None,
+                ..it.clone()
+            };
+            self.next_id += 1;
+            // Shifting keeps any credit the idea earned for what it later made possible.
+            let shift = |idea: &mut Idea, by: &[f32; 5]| {
+                for k in 0..5 {
+                    idea.expected_delta[k] += by[k];
+                }
+                idea.reality_score = (idea.reality_score + net_value(by)).clamp(-1.0, 1.0);
+            };
+            shift(&mut specific, &split.shift_with);
+            shift(it, &split.shift_without);
+            it.expected_effects = split.effects_without;
+            it.evidence = None;
+            learned.push(specific);
+        }
+        self.inventions += learned.len() as u64;
+        self.ideas.extend(learned);
     }
 
     /// Inserts a tentatively copied or reverse-engineered primitive idea.
@@ -1030,12 +1097,8 @@ impl GrowingIdeaMind {
         origin_gen: u32,
         cultural_hops: u32,
     ) -> u64 {
-        if let Some(idx) = self
-            .ideas
-            .iter()
-            .position(|it| matches!(it.body, IdeaBody::Primitive(pt) if pt == t))
-        {
-            return self.ideas[idx].id;
+        if let Some(existing) = self.general_idea(t) {
+            return existing;
         }
         let id = self.next_id;
         self.next_id += 1;
@@ -1070,6 +1133,7 @@ impl GrowingIdeaMind {
             reality_score: init_score,
             uses: 0,
             freshness: init_fresh,
+            evidence: None,
         });
         match source {
             IdeaSource::ObservedCopy => self.copied_ideas_total += 1,
@@ -1135,6 +1199,7 @@ impl GrowingIdeaMind {
             reality_score: init_r,
             uses: 0,
             freshness: init_fresh,
+            evidence: None,
         });
         match source {
             IdeaSource::ObservedCopy => self.copied_ideas_total += 1,
@@ -1161,7 +1226,7 @@ impl GrowingIdeaMind {
         }
     }
 
-    /// Moves an existing idea's expectations toward what just happened.
+    /// Moves a sequence's expectations toward what it just brought.
     fn learn_from_outcome(&mut self, id: u64, delta: [f32; 5], effects: u32, net_gain: f32) {
         let Some(idx) = self.find_idea_idx(id) else {
             return;
@@ -1180,12 +1245,11 @@ impl GrowingIdeaMind {
     }
 
     /// Starts executing `steps`, queueing everything after the first.
-    fn begin_steps(&mut self, mut steps: Vec<(u64, ActionTemplate)>) -> ActionTemplate {
-        let (idea_id, t) = steps.remove(0);
+    fn begin_steps(&mut self, mut steps: Vec<ActionTemplate>) -> ActionTemplate {
+        let t = steps.remove(0);
         self.plan_queue = steps;
         self.try_counts[t.index()] = self.try_counts[t.index()].saturating_add(1);
         self.last_template = Some(t);
-        self.last_idea_id = Some(idea_id);
         t
     }
 
@@ -1367,13 +1431,17 @@ impl GrowingIdeaMind {
                         reality_score: avg_gain,
                         uses: 1,
                         freshness: 0.95,
+                        evidence: None,
                     });
                     self.inventions += 1;
                 }
             }
         }
 
-        // 4. Prune deadwood if over cap.
+        // 4. Learn which situations change how an action turns out.
+        self.learn_contexts();
+
+        // 5. Prune deadwood if over cap.
         self.enforce_memory_cap();
     }
 }
@@ -1415,13 +1483,12 @@ impl AutonomousMind for GrowingIdeaMind {
         self.recent_sit_pos = (self.recent_sit_pos + 1) % self.recent_sits.len();
 
         // Continue an active multi-step plan (from a Chunk or backward chain) unless urgent surprise.
-        if let Some((idea_id, t)) = self.plan_queue.first().copied() {
+        if let Some(t) = self.plan_queue.first().copied() {
             let req = t.physical_req();
             if self.is_template_enabled(t) && (sit_bits & req) == req {
                 self.plan_queue.remove(0);
                 self.try_counts[t.index()] = self.try_counts[t.index()].saturating_add(1);
                 self.last_template = Some(t);
-                self.last_idea_id = Some(idea_id);
                 return self.ground_template(t, perception, rng_seed);
             } else {
                 self.plan_queue.clear();
@@ -1450,6 +1517,8 @@ impl AutonomousMind for GrowingIdeaMind {
         let needs = Self::need_weights(perception);
         let max_need = needs[0].max(needs[1]).max(needs[2]).max(needs[3]);
 
+        let speakers = self.speakers(sit_bits);
+
         // Fast path: pick the best currently applicable idea weighted by raw need deficits.
         if r > eps && !self.ideas.is_empty() {
             let mut best_run: Option<(usize, f32)> = None;
@@ -1468,11 +1537,17 @@ impl AutonomousMind for GrowingIdeaMind {
                 } else {
                     val
                 };
+                // A bodily state (hunger, cold...) can be felt but not travelled to, so an idea that
+                // needs one is no goal while the body is not in it.
+                let bodily = idea.precondition & !sit::ENV_MASK;
                 if self.can_run_idea(idea, sit_bits) {
+                    if Self::is_silent(idx, idea, &speakers) {
+                        continue;
+                    }
                     if best_run.map(|(_, s)| score > s).unwrap_or(true) {
                         best_run = Some((idx, score));
                     }
-                } else if val > 0.04 && best_goal.map(|(_, s)| score > s).unwrap_or(true) {
+                } else if val > 0.04 && (sit_bits & bodily) == bodily && best_goal.map(|(_, s)| score > s).unwrap_or(true) {
                     best_goal = Some((idx, score));
                 }
             }
@@ -1481,7 +1556,7 @@ impl AutonomousMind for GrowingIdeaMind {
             if let Some((gi, gscore)) = best_goal {
                 let run_score = best_run.map(|(_, s)| s).unwrap_or(-1.0);
                 if gscore > run_score + 0.02 || (max_need > 0.45 && run_score <= 0.02) {
-                    if let Some(steps) = self.plan_backward_chain(gi, sit_bits) {
+                    if let Some(steps) = self.plan_backward_chain(gi, sit_bits, &speakers) {
                         let t = self.begin_steps(steps);
                         return self.ground_template(t, perception, rng_seed);
                     }
@@ -1513,10 +1588,9 @@ impl AutonomousMind for GrowingIdeaMind {
         }
 
         // Slow path: curiosity-driven exploration of untried/rare physical motor schemas.
-        let t = self.pick_curious_template(sit_bits, rng_seed);
+        let t = self.pick_curious_template(sit_bits, &speakers, rng_seed);
         self.try_counts[t.index()] = self.try_counts[t.index()].saturating_add(1);
         self.last_template = Some(t);
-        self.last_idea_id = None;
         self.ground_template(t, perception, rng_seed)
     }
 
@@ -1666,21 +1740,11 @@ impl AutonomousMind for GrowingIdeaMind {
             }
         }
 
-        let net_gain =
-            delta[0] * 2.2 + delta[1] * 1.6 + delta[2] * 2.5 + delta[3] * 0.35 + delta[4] * 0.08;
+        let net_gain = net_value(&delta);
 
-        let mut recorded_idea_id = self.last_idea_id.unwrap_or(0);
         if let Some(t) = self.last_template {
-            let meaningful = effects != 0 || net_gain > 0.015 || net_gain < -0.03;
-            let minted =
-                meaningful.then(|| self.mint_primitive_idea(t, self.prev_sit, effects, delta));
-            if recorded_idea_id == 0 {
-                recorded_idea_id = minted.unwrap_or(0);
-            }
-            // The chosen idea learns from its outcome once: here only if minting did not update it.
-            if let Some(cid) = self.last_idea_id.filter(|cid| Some(*cid) != minted) {
-                self.learn_from_outcome(cid, delta, effects, net_gain);
-            }
+            let noticeable = effects != 0 || net_gain > 0.015 || net_gain < -0.03;
+            let learned = self.learn_action(t, self.prev_sit, effects, delta, noticeable);
 
             if let Some(run) = &mut self.running_sequence {
                 run.steps += 1;
@@ -1693,7 +1757,7 @@ impl AutonomousMind for GrowingIdeaMind {
                     self.settle_running_sequence();
                 }
             } else {
-                self.record_episode(recorded_idea_id, delta, net_gain);
+                self.record_episode(learned.unwrap_or(0), delta, net_gain);
             }
         }
 
@@ -1995,6 +2059,13 @@ impl AutonomousMind for GrowingIdeaMind {
             negative_faces,
             signals_emitted: self.signals_emitted,
             marks_made: self.marks_made,
+            learned_contexts: self
+                .ideas
+                .iter()
+                .filter(|it| {
+                    matches!(it.body, IdeaBody::Primitive(t) if it.precondition != t.physical_req())
+                })
+                .count(),
         }
     }
 
@@ -2095,6 +2166,7 @@ mod tests {
                 reality_score: 0.1,
                 uses: 1,
                 freshness: if i < 128 { 0.05 } else { 0.95 },
+                evidence: None,
             });
             mind.enforce_memory_cap();
         }
@@ -2124,6 +2196,7 @@ mod tests {
             reality_score: 0.6,
             uses: 10,
             freshness: 0.85,
+            evidence: None,
         });
         mind.ideas.push(Idea {
             id: 2,
@@ -2140,6 +2213,7 @@ mod tests {
             reality_score: 0.4,
             uses: 10,
             freshness: 0.85,
+            evidence: None,
         });
         for _ in 0..85 {
             mind.refresh_idea_tree(1, 0.05, 0);
@@ -2174,6 +2248,7 @@ mod tests {
             reality_score: 0.3,
             uses: 2,
             freshness: 0.90,
+            evidence: None,
         });
         mind.ideas.push(Idea {
             id: 2,
@@ -2190,6 +2265,7 @@ mod tests {
             reality_score: 0.3,
             uses: 2,
             freshness: 0.015,
+            evidence: None,
         });
         mind.ideas.push(Idea {
             id: 3,
@@ -2206,6 +2282,7 @@ mod tests {
             reality_score: 0.4,
             uses: 2,
             freshness: 0.95,
+            evidence: None,
         });
         mind.consolidate(0);
         assert_eq!(mind.ideas.len(), 1, "expired child and orphan chunk must both be pruned");
@@ -2230,6 +2307,7 @@ mod tests {
             reality_score: 0.5,
             uses: 5,
             freshness: 0.9,
+            evidence: None,
         }
     }
 
@@ -2278,10 +2356,9 @@ mod tests {
             stamina: 0.9,
             ..Default::default()
         };
-        // Skip curiosity draws until the known idea is the one chosen.
         let chosen = (0..200u64).any(|seed| {
             mind.decide(&at(0.2), seed);
-            mind.last_idea_id == Some(1)
+            mind.last_template == Some(ActionTemplate::Rest)
         });
         assert!(chosen, "a strongly needed idea must be chosen sometimes");
         mind.observe_outcome(&at(0.3));
@@ -2371,5 +2448,85 @@ mod tests {
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].idea_id, 3);
         assert!((kept[0].delta[0] - 0.30).abs() < 1e-4);
+    }
+
+    /// Lives through `n` outcomes of one action, resting often enough to reflect on them.
+    /// `outcome` returns the situation and the change it brought.
+    fn live_through(
+        mind: &mut GrowingIdeaMind,
+        t: ActionTemplate,
+        n: u64,
+        outcome: impl Fn(u64) -> (u64, [f32; 5]),
+    ) {
+        for k in 0..n {
+            let (situation, delta) = outcome(mix64(k * 7919 + 1));
+            mind.learn_action(t, situation | t.physical_req(), 0, delta, true);
+            if k % 10 == 9 {
+                mind.consolidate(k);
+            }
+        }
+    }
+
+    fn expectation(mind: &GrowingIdeaMind, t: ActionTemplate, situation: u64) -> [f32; 5] {
+        let idx = mind.speakers(situation | t.physical_req())[t.index()].expect("an idea must apply");
+        mind.ideas[idx].expected_delta
+    }
+
+    /// Situation bits that vary at random and have nothing to do with the outcome.
+    fn unrelated(r: u64) -> u64 {
+        r & (sit::HUNGRY | sit::NEAR_PLANT | sit::NEAR_HARD | sit::CARRY_ANY | sit::NEAR_AGENT)
+    }
+
+    #[test]
+    fn learns_that_resting_warms_only_in_shelter() {
+        let mut mind = GrowingIdeaMind::new();
+        live_through(&mut mind, ActionTemplate::Rest, 200, |r| {
+            let sheltered = r >> 60 & 1 == 1;
+            let place = if sheltered { sit::ON_SHELTER } else { 0 };
+            (unrelated(r) | place, [0.0, if sheltered { 0.05 } else { -0.02 }, 0.0, 0.0, 0.0])
+        });
+        let warmth = |s: u64| expectation(&mind, ActionTemplate::Rest, s)[1];
+        assert!(warmth(sit::ON_SHELTER) > 0.04, "in shelter: {}", warmth(sit::ON_SHELTER));
+        assert!(warmth(0) < -0.01, "outside: {}", warmth(0));
+        assert_eq!(mind.telemetry().learned_contexts, 1, "only the condition that matters");
+    }
+
+    #[test]
+    fn learns_that_striking_big_prey_alone_hurts() {
+        let mut mind = GrowingIdeaMind::new();
+        live_through(&mut mind, ActionTemplate::ApplyForceFauna, 400, |r| {
+            let big = r >> 60 & 1 == 1;
+            let company = r >> 61 & 1 == 1;
+            let mut s = unrelated(r) & !sit::NEAR_AGENT;
+            s |= if big { sit::NEAR_LARGE_FAUNA } else { 0 };
+            s |= if company { sit::ADJ_AGENT } else { 0 };
+            let hurt = if big && !company { -0.06 } else { 0.0 };
+            (s, [if hurt < 0.0 { 0.0 } else { 0.10 }, 0.0, hurt, 0.0, 0.0])
+        });
+        let value = |s: u64| net_value(&expectation(&mind, ActionTemplate::ApplyForceFauna, s));
+        assert!(value(sit::NEAR_LARGE_FAUNA) < -0.05, "big prey, alone");
+        assert!(value(sit::NEAR_LARGE_FAUNA | sit::ADJ_AGENT) > 0.05, "big prey, in company");
+        assert!(value(0) > 0.05, "small prey, alone");
+    }
+
+    #[test]
+    fn a_bodily_state_is_never_treated_as_a_place_to_go() {
+        // Eating is only worth it when very hungry; a well-fed body must not plan toward hunger.
+        let mut mind = GrowingIdeaMind::new();
+        let mut eat = known(1, ActionTemplate::EatLocalNutritious, [0.4, 0.0, 0.0, 0.0, 0.0], 0);
+        eat.precondition |= sit::VERY_HUNGRY;
+        mind.ideas.push(eat);
+        let p = Perception {
+            energy: 0.6,
+            warmth: 0.9,
+            integrity: 1.0,
+            stamina: 1.0,
+            ..Default::default()
+        };
+        for seed in 0..200 {
+            mind.decide(&p, seed);
+            assert_ne!(mind.last_template, Some(ActionTemplate::EatLocalNutritious));
+        }
+        assert_eq!(mind.telemetry().backward_chains_used, 0);
     }
 }

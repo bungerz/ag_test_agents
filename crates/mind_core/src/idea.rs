@@ -1,5 +1,6 @@
 //! Composable causal Idea structures, coarse physical situation bits, and action templates.
 
+use crate::context::ContextEvidence;
 use crate::interface::Perception;
 
 /// Hard upper bound on active ideas inside one living mind.
@@ -52,6 +53,9 @@ pub mod sit {
     pub const NEAR_FAMILIAR_GOOD: u64 = 1 << 39;
     pub const NEAR_FAMILIAR_BAD: u64 = 1 << 40;
     pub const ADJ_AGENT: u64 = 1 << 41;
+
+    /// Number of situation bits in use.
+    pub const COUNT: usize = 42;
 
     /// Masks out volatile need bits when checking causal environment preconditions.
     pub const ENV_MASK: u64 = !(HUNGRY | VERY_HUNGRY | CHILLY | COLD | TIRED | INJURED);
@@ -392,7 +396,8 @@ pub struct Idea {
     pub source: IdeaSource,
     /// 1 for primitives, >1 for hierarchical chunks built from earlier ideas.
     pub depth: u8,
-    /// Required environment bits (computed from actual situations where this succeeded).
+    /// Situation this idea is about: the physical minimum for the action, plus every condition
+    /// this mind has learned makes a real difference.
     pub precondition: u64,
     pub body: IdeaBody,
     /// Observed physical transition bits this idea produces.
@@ -404,4 +409,6 @@ pub struct Idea {
     pub uses: u32,
     /// Decays over time when unused; drives natural forgetting.
     pub freshness: f32,
+    /// Lived outcomes by situation, for single actions only (`None` until first lived).
+    pub evidence: Option<Box<ContextEvidence>>,
 }

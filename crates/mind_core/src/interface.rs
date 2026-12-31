@@ -190,6 +190,8 @@ pub struct MindTelemetry {
     pub negative_faces: usize,
     pub signals_emitted: u64,
     pub marks_made: u64,
+    /// Ideas that carry a condition this mind learned from its own outcomes.
+    pub learned_contexts: usize,
 }
 
 /// World-agnostic autonomous mind contract.

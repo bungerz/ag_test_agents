@@ -9,7 +9,7 @@ use mind_core::{
 };
 use std::collections::HashMap;
 use std::time::Instant;
-use world_core::scales::MAX_LIVING_BODIES;
+use world_core::scales::{CHILDHOOD_TICKS, MAX_LIVING_BODIES};
 use world_core::{DeathCause, Dna, MatterKind, World, WorldPreset};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,6 +59,9 @@ pub struct Layer4WorldReport {
     pub total_heavy_boulder_coop_moves: u64,
     pub final_ancestor_chunks_active: usize,
     pub max_cultural_hops: u32,
+    /// Living adults at the end, and how many of them hold at least one learned context.
+    pub final_adults: usize,
+    pub final_adults_with_context: usize,
     // Face metrics
     pub mean_known_faces: f64,
     pub mean_pos_faces: f64,
@@ -478,10 +481,16 @@ pub fn run_layer4_world(
     let mut pos_sum = 0usize;
     let mut neg_sum = 0usize;
     let mut final_ancestor_chunks_active = 0usize;
+    let mut final_adults = 0usize;
+    let mut final_adults_with_context = 0usize;
     for i in 0..world.bodies.len() {
         if world.bodies[i].alive {
             final_living += 1;
             let tel = minds[i].telemetry();
+            if world.bodies[i].age_ticks >= CHILDHOOD_TICKS {
+                final_adults += 1;
+                final_adults_with_context += usize::from(tel.learned_contexts > 0);
+            }
             known_sum += tel.known_faces;
             pos_sum += tel.positive_faces;
             neg_sum += tel.negative_faces;
@@ -568,6 +577,8 @@ pub fn run_layer4_world(
         total_heavy_boulder_coop_moves: world.total_heavy_boulder_coop_moves,
         final_ancestor_chunks_active,
         max_cultural_hops: peak_cultural_hops,
+        final_adults,
+        final_adults_with_context,
         mean_known_faces: known_sum as f64 / denom,
         mean_pos_faces: pos_sum as f64 / denom,
         mean_neg_faces: neg_sum as f64 / denom,
@@ -632,7 +643,7 @@ pub fn layer4_reports_to_json(reports: &[Layer4WorldReport]) -> String {
             0.0
         };
         out.push_str(&format!(
-            "  {{\"preset\":\"{}\",\"seed\":{},\"seed_idx\":{},\"condition\":\"{}\",\"final_living\":{},\"max_living\":{},\"max_generation\":{},\"total_births\":{},\"deaths_starvation\":{},\"deaths_hypothermia\":{},\"deaths_injury\":{},\"deaths_old_age\":{},\"final_body_vec_len\":{},\"early_us\":{:.3},\"late_us\":{:.3},\"coop_fauna\":{},\"coop_boulder\":{},\"anc_chunks\":{},\"max_hops\":{},\"known_faces\":{:.2},\"pos_faces\":{:.2},\"neg_faces\":{:.2},\"strikes\":{},\"post_harm_d5\":{:.3},\"pair_repeat\":{:.4},\"sig_a\":{},\"sig_b\":{},\"sig_heard\":{},\"speaker_mi_bits\":{:.5},\"lis_a_app\":{},\"lis_a_ret\":{},\"lis_a_tot\":{},\"lis_b_app\":{},\"lis_b_ret\":{},\"lis_b_tot\":{},\"marks_made\":{},\"active_marked_end\":{},\"marked_near_useful_end\":{},\"unmarked_total_end\":{},\"unmarked_near_useful_end\":{}}}{}\n",
+            "  {{\"preset\":\"{}\",\"seed\":{},\"seed_idx\":{},\"condition\":\"{}\",\"final_living\":{},\"max_living\":{},\"max_generation\":{},\"total_births\":{},\"deaths_starvation\":{},\"deaths_hypothermia\":{},\"deaths_injury\":{},\"deaths_old_age\":{},\"final_body_vec_len\":{},\"early_us\":{:.3},\"late_us\":{:.3},\"coop_fauna\":{},\"coop_boulder\":{},\"anc_chunks\":{},\"max_hops\":{},\"adults\":{},\"adults_with_context\":{},\"known_faces\":{:.2},\"pos_faces\":{:.2},\"neg_faces\":{:.2},\"strikes\":{},\"post_harm_d5\":{:.3},\"pair_repeat\":{:.4},\"sig_a\":{},\"sig_b\":{},\"sig_heard\":{},\"speaker_mi_bits\":{:.5},\"lis_a_app\":{},\"lis_a_ret\":{},\"lis_a_tot\":{},\"lis_b_app\":{},\"lis_b_ret\":{},\"lis_b_tot\":{},\"marks_made\":{},\"active_marked_end\":{},\"marked_near_useful_end\":{},\"unmarked_total_end\":{},\"unmarked_near_useful_end\":{}}}{}\n",
             r.preset,
             r.seed,
             r.seed_idx,
@@ -652,6 +663,8 @@ pub fn layer4_reports_to_json(reports: &[Layer4WorldReport]) -> String {
             r.total_heavy_boulder_coop_moves,
             r.final_ancestor_chunks_active,
             r.max_cultural_hops,
+            r.final_adults,
+            r.final_adults_with_context,
             r.mean_known_faces,
             r.mean_pos_faces,
             r.mean_neg_faces,
