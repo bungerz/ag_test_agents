@@ -175,7 +175,7 @@ fn observational_copying_acquires_teacher_skill_and_tracks_cultural_hops() {
 
     // Repeatedly observe thriving teacher performing a 2-step sequence with hop=2 provenance.
     let mut got_chunk = false;
-    for t in 0..200u64 {
+    for t in 0..400u64 {
         let schema = if t % 2 == 0 { 2 } else { 0 }; // PickUpNutritious -> EatCarried
         let eff_bits = if t % 2 == 0 { 1 << 4 } else { 1 << 0 };
         let p = make_p(t, schema, eff_bits);
@@ -218,9 +218,14 @@ fn reverse_engineering_leftover_composite_infers_binding_idea() {
             part_summary: [0.5, 0.5, 0.6, 0.8],
             ..Default::default()
         }],
+        feelings: FeelingSignals {
+            curiosity: 0.7,
+            comfort: 0.5,
+            ..Default::default()
+        },
         ..Default::default()
     };
-    for t in 0..240u64 {
+    for t in 0..600u64 {
         mind.observe_social(&p, t.wrapping_mul(4099) + 3, &[]);
         if mind.telemetry().reverse_eng_ideas_total > 0 {
             break;

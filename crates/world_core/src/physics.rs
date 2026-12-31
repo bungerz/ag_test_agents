@@ -353,8 +353,13 @@ impl World {
             match kind {
                 MatterKind::LivingPlant => {
                     // Shaking/striking a mature plant harvests edible fruit, seeds, fiber, or wood.
-                    let growth = self.objects[target].growth;
-                    if growth >= 0.45 && total_force >= 0.55 {
+                    // Simultaneous multi-person shaking conserves biomass fairly (up to 2 shakes/tick).
+                    let shakes = contributors.min(2);
+                    for _ in 0..shakes {
+                        let growth = self.objects[target].growth;
+                        if growth < 0.45 || total_force < 0.55 {
+                            break;
+                        }
                         let ti = self.tile_idx(tx, ty);
                         let edible_on_tile = self.tiles[ti]
                             .objects
@@ -438,6 +443,8 @@ impl World {
                                     }
                                 }
                             }
+                        } else {
+                            break;
                         }
                     }
                 }

@@ -623,7 +623,8 @@ impl GrowingIdeaMind {
         id
     }
 
-    /// Inserts or gently refreshes a tentatively copied or reverse-engineered primitive idea.
+    /// Inserts a tentatively copied or reverse-engineered primitive idea.
+    /// Does NOT bump freshness when the primitive already exists — only lived use keeps a skill alive.
     /// Stamps strictly invisible audit metadata only; `decide()` never inspects provenance.
     fn insert_social_primitive(
         &mut self,
@@ -640,29 +641,26 @@ impl GrowingIdeaMind {
             .iter()
             .position(|it| matches!(it.body, IdeaBody::Primitive(pt) if pt == t))
         {
-            let it = &mut self.ideas[idx];
-            if it.freshness < 0.45 {
-                it.freshness = (it.freshness + 0.12).min(0.60);
-            }
-            it.expected_effects |= effects;
-            return it.id;
+            return self.ideas[idx].id;
         }
         let id = self.next_id;
         self.next_id += 1;
         let mut init_delta = [0.0f32; 5];
         if (effects & eff::ENERGY_ROSE) != 0 {
-            init_delta[0] = 0.045;
+            init_delta[0] = 0.06;
         }
         if (effects & (eff::WARMTH_ROSE | eff::FIRE_STARTED | eff::SHELTER_ROSE)) != 0 {
-            init_delta[1] = 0.035;
+            init_delta[1] = 0.05;
         }
         if (effects & (eff::NEAR_NUTR_GAINED | eff::MATTER_SOFTENED)) != 0 {
-            init_delta[0] = init_delta[0].max(0.025);
+            init_delta[0] = init_delta[0].max(0.04);
         }
-        if (effects & (eff::SHARP_ROSE | eff::BOUND_COMPOSITE)) != 0 {
-            init_delta[0] = init_delta[0].max(0.015);
-            init_delta[2] = 0.015;
-        }
+        // SHARP_ROSE and BOUND_COMPOSITE keep init_delta at 0.0 (enablers for backward chaining only).
+        let init_fresh = if source == IdeaSource::ArtifactReverseEng {
+            0.38
+        } else {
+            0.45
+        };
         self.ideas.push(Idea {
             id,
             lineage_id: id,
@@ -677,7 +675,7 @@ impl GrowingIdeaMind {
             expected_delta: init_delta,
             reality_score: init_score,
             uses: 0,
-            freshness: 0.45,
+            freshness: init_fresh,
         });
         match source {
             IdeaSource::ObservedCopy => self.copied_ideas_total += 1,
@@ -693,6 +691,7 @@ impl GrowingIdeaMind {
         a_id: u64,
         b_id: u64,
         effects: u32,
+        source: IdeaSource,
         origin_body_id: u64,
         origin_gen: u32,
         cultural_hops: u32,
@@ -722,23 +721,32 @@ impl GrowingIdeaMind {
         let id = self.next_id;
         self.next_id += 1;
         let lineage = self.ideas[ia].lineage_id;
+        let (init_r, init_fresh) = if source == IdeaSource::ArtifactReverseEng {
+            (0.0, 0.38)
+        } else {
+            (0.02, 0.50)
+        };
         self.ideas.push(Idea {
             id,
             lineage_id: lineage,
             origin_body_id,
             origin_gen,
             cultural_hops,
-            source: IdeaSource::ObservedCopy,
+            source,
             depth: new_depth,
             precondition: precond,
             body: IdeaBody::Chunk([a_id, b_id]),
             expected_effects: effects | self.ideas[ia].expected_effects | self.ideas[ib].expected_effects,
             expected_delta: delta,
-            reality_score: 0.03,
+            reality_score: init_r,
             uses: 0,
-            freshness: 0.50,
+            freshness: init_fresh,
         });
-        self.copied_ideas_total += 1;
+        match source {
+            IdeaSource::ObservedCopy => self.copied_ideas_total += 1,
+            IdeaSource::ArtifactReverseEng => self.reverse_eng_ideas_total += 1,
+            IdeaSource::SelfInvented => self.inventions += 1,
+        }
         self.enforce_memory_cap();
     }
 
@@ -1200,10 +1208,10 @@ impl AutonomousMind for GrowingIdeaMind {
             return;
         }
         let mut h = mix64(rng_seed ^ 0x9e3779b97f4a7c15);
-        let copy_p = if perception.age_ratio < 0.22 {
-            0.10f32
+        let copy_p = if perception.age_ratio < 0.25 {
+            0.06f32
         } else {
-            0.04f32
+            0.02f32
         };
 
         // 1. Observational copying from thriving nearby bodies (at most 1 copy per tick).
@@ -1212,17 +1220,9 @@ impl AutonomousMind for GrowingIdeaMind {
             if s_u8 as usize >= NUM_TEMPLATES || agent.apparent_comfort < 0.48 {
                 continue;
             }
-            let comfort_advantage = agent.apparent_comfort > perception.feelings.comfort + 0.12
-                && agent.apparent_comfort >= 0.65
-                && self.ideas.len() < (MAX_IDEAS * 3) / 4;
-            if agent.visible_effects == 0 && !comfort_advantage {
-                continue;
-            }
 
-            h = mix64(h.wrapping_add(agent.entity_id).wrapping_add(s_u8 as u64));
-            let roll = ((h >> 40) as f32) * (1.0 / (1u64 << 24) as f32);
-
-            // Track previous visible action for 2-step sequence chunk copying.
+            // Record visible step history BEFORE filtering on visible_effects so 2-step
+            // sequences like (MoveToward/ApplyForce -> Eat/Harvest) are captured cleanly.
             let prev_step_opt = self
                 .last_seen
                 .iter()
@@ -1238,6 +1238,13 @@ impl AutonomousMind for GrowingIdeaMind {
             self.last_seen[self.last_seen_pos] = (agent.entity_id, s_u8, perception.tick);
             self.last_seen_pos = (self.last_seen_pos + 1) % self.last_seen.len();
 
+            // Strictly effect-gated: never copy idle/wandering actions with no visible effect.
+            if agent.visible_effects == 0 {
+                continue;
+            }
+
+            h = mix64(h.wrapping_add(agent.entity_id).wrapping_add(s_u8 as u64));
+            let roll = ((h >> 40) as f32) * (1.0 / (1u64 << 24) as f32);
             if roll > copy_p {
                 continue;
             }
@@ -1269,8 +1276,8 @@ impl AutonomousMind for GrowingIdeaMind {
                 hops,
             );
 
-            // 2-step sequence chunk copying only when step 2 produced a visible physical effect.
-            if err_roll >= 0.10 && agent.visible_effects != 0 {
+            // 2-step sequence chunk copying from the same thriving body across consecutive ticks.
+            if err_roll >= 0.10 && self.ideas.len() < 96 {
                 if let Some(prev_s) = prev_step_opt {
                     let prev_t = ActionTemplate::ALL[prev_s as usize];
                     let prev_id = self.insert_social_primitive(
@@ -1286,6 +1293,7 @@ impl AutonomousMind for GrowingIdeaMind {
                         prev_id,
                         new_id,
                         agent.visible_effects,
+                        IdeaSource::ObservedCopy,
                         orig_id,
                         orig_gen,
                         hops,
@@ -1295,19 +1303,31 @@ impl AutonomousMind for GrowingIdeaMind {
             break;
         }
 
-        // 2. Artifact reverse-engineering from leftover physical objects (at most 1 per tick).
+        // 2. Artifact reverse-engineering: occasional inspiration when curious or uncomfortable,
+        //    and only for skills this mind does NOT already hold (at most 1 per tick).
+        if perception.feelings.curiosity < 0.45 && perception.feelings.comfort >= 0.55 {
+            return;
+        }
+        let has_prim = |ideas: &[Idea], target: ActionTemplate| {
+            ideas
+                .iter()
+                .any(|it| matches!(it.body, IdeaBody::Primitive(pt) if pt == target))
+        };
         for obj in &perception.local_objects {
             if obj.chebyshev_dist() > 1 {
                 continue;
             }
             if obj.part_count >= 2 {
+                if has_prim(&self.ideas, ActionTemplate::BindFlexible) {
+                    continue;
+                }
                 h = mix64(h.wrapping_add(obj.handle as u64 ^ 0x2545f4914f6cdd1d));
                 let roll = ((h >> 40) as f32) * (1.0 / (1u64 << 24) as f32);
-                if roll < 0.04 {
+                if roll < 0.008 {
                     let a_id = self.insert_social_primitive(
                         ActionTemplate::PickUpFlexible,
                         eff::GAINED_CARRY,
-                        0.02,
+                        0.0,
                         IdeaSource::ArtifactReverseEng,
                         0,
                         self.self_gen,
@@ -1316,23 +1336,34 @@ impl AutonomousMind for GrowingIdeaMind {
                     let b_id = self.insert_social_primitive(
                         ActionTemplate::BindFlexible,
                         eff::BOUND_COMPOSITE,
-                        0.03,
+                        0.0,
                         IdeaSource::ArtifactReverseEng,
                         0,
                         self.self_gen,
                         1,
                     );
-                    self.insert_social_chunk(a_id, b_id, eff::BOUND_COMPOSITE, 0, self.self_gen, 1);
+                    self.insert_social_chunk(
+                        a_id,
+                        b_id,
+                        eff::BOUND_COMPOSITE,
+                        IdeaSource::ArtifactReverseEng,
+                        0,
+                        self.self_gen,
+                        1,
+                    );
                     break;
                 }
             } else if obj.is_placed && obj.is_shelter_like() {
+                if has_prim(&self.ideas, ActionTemplate::PlaceCarried) {
+                    continue;
+                }
                 h = mix64(h.wrapping_add(obj.handle as u64 ^ 0x94d049bb133111eb));
                 let roll = ((h >> 40) as f32) * (1.0 / (1u64 << 24) as f32);
-                if roll < 0.04 {
+                if roll < 0.008 {
                     let a_id = self.insert_social_primitive(
                         ActionTemplate::PickUpHard,
                         eff::GAINED_CARRY,
-                        0.02,
+                        0.0,
                         IdeaSource::ArtifactReverseEng,
                         0,
                         self.self_gen,
@@ -1341,23 +1372,38 @@ impl AutonomousMind for GrowingIdeaMind {
                     let b_id = self.insert_social_primitive(
                         ActionTemplate::PlaceCarried,
                         eff::SHELTER_ROSE,
-                        0.03,
+                        0.0,
                         IdeaSource::ArtifactReverseEng,
                         0,
                         self.self_gen,
                         1,
                     );
-                    self.insert_social_chunk(a_id, b_id, eff::SHELTER_ROSE, 0, self.self_gen, 1);
+                    self.insert_social_chunk(
+                        a_id,
+                        b_id,
+                        eff::SHELTER_ROSE,
+                        IdeaSource::ArtifactReverseEng,
+                        0,
+                        self.self_gen,
+                        1,
+                    );
                     break;
                 }
-            } else if obj.hardness >= 0.65 && obj.sharpness >= 0.40 && !obj.is_living_plant && !obj.is_fauna {
+            } else if obj.hardness >= 0.65
+                && obj.sharpness >= 0.40
+                && !obj.is_living_plant
+                && !obj.is_fauna
+            {
+                if has_prim(&self.ideas, ActionTemplate::ApplyForceHard) {
+                    continue;
+                }
                 h = mix64(h.wrapping_add(obj.handle as u64 ^ 0xbf58476d1ce4e5b9));
                 let roll = ((h >> 40) as f32) * (1.0 / (1u64 << 24) as f32);
-                if roll < 0.04 {
+                if roll < 0.008 {
                     self.insert_social_primitive(
                         ActionTemplate::ApplyForceHard,
                         eff::SHARP_ROSE,
-                        0.03,
+                        0.0,
                         IdeaSource::ArtifactReverseEng,
                         0,
                         self.self_gen,
