@@ -235,8 +235,8 @@ mod tests {
     #[test]
     fn mcnemar_matches_known_exact_values() {
         assert_eq!(mcnemar_exact_p(0, 0), 1.0);
-        assert!((mcnemar_exact_p(10, 25) - 0.016_78).abs() < 1e-4);
-        assert!((mcnemar_exact_p(8, 23) - 0.010_67).abs() < 1e-4);
+        assert!((mcnemar_exact_p(10, 25) - 0.016_673_848).abs() < 1e-8);
+        assert!((mcnemar_exact_p(8, 23) - 0.010_673_841).abs() < 1e-8);
         assert!((mcnemar_exact_p(1, 5) - 0.218_75).abs() < 1e-9);
         assert_eq!(mcnemar_exact_p(5, 1), mcnemar_exact_p(1, 5));
         assert!(mcnemar_exact_p(900, 1100).is_finite());
