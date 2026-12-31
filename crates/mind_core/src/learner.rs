@@ -1,6 +1,7 @@
 //! GrowingIdeaMind: blank-at-birth autonomous causal learner with backward chaining,
 //! delayed credit assignment, hierarchical rest chunking, and natural forgetting.
 
+use crate::causes::{Causes, Needs, NEVER};
 use crate::context::{net_value, ContextEvidence};
 use crate::idea::{
     eff, encode_situation, sit, ActionTemplate, Idea, IdeaBody, IdeaSource, MAX_IDEAS,
@@ -130,6 +131,9 @@ pub struct GrowingIdeaMind {
     pub ideas: Vec<Idea>,
     next_id: u64,
     try_counts: [u32; NUM_TEMPLATES],
+    /// What this mind has lived about which action brings what about.
+    causes: Causes,
+    action_needs: Needs,
     /// Short-term episodic ring buffer for rest consolidation & chunk discovery.
     episodes: Vec<EpisodeEntry>,
     ep_cursor: usize,
@@ -208,10 +212,12 @@ impl GrowingIdeaMind {
     }
 
     pub fn new_with_config(body_id: u64, generation: u32, config: MindConfig) -> Self {
-        Self {
+        let mut mind = Self {
             ideas: Vec::new(),
             next_id: 1,
             try_counts: [0; NUM_TEMPLATES],
+            causes: Causes::default(),
+            action_needs: [NEVER; NUM_TEMPLATES],
             episodes: vec![EpisodeEntry::default(); EPISODE_CAP],
             ep_cursor: 0,
             prev_sit: 0,
@@ -252,7 +258,13 @@ impl GrowingIdeaMind {
             self_body_id: body_id,
             self_gen: generation,
             config,
+        };
+        for t in ActionTemplate::ALL {
+            if mind.is_template_enabled(t) {
+                mind.action_needs[t.index()] = t.physical_req();
+            }
         }
+        mind
     }
 
     #[inline]
@@ -752,120 +764,6 @@ impl GrowingIdeaMind {
                 self.expand_idea(b, out, depth_guard + 1);
             }
         }
-    }
-
-    fn wanted_effects_for(missing_bits: u64) -> u32 {
-        let mut wanted_eff = 0u32;
-        if (missing_bits & sit::TILE_NUTR) != 0 {
-            wanted_eff |= eff::REACHED_TILE_NUTR | eff::FOOD_CLOSER;
-        }
-        if (missing_bits & (sit::NEAR_NUTR | sit::ADJ_NUTR)) != 0 {
-            wanted_eff |= eff::NEAR_NUTR_GAINED;
-        }
-        if (missing_bits & sit::CARRY_ANY) != 0 {
-            wanted_eff |= eff::GAINED_CARRY | eff::GAINED_CARRY_NUTR;
-        }
-        if (missing_bits & sit::ADJ_PLANT) != 0 {
-            wanted_eff |= eff::ADJ_PLANT_GAINED;
-        }
-        if (missing_bits & sit::ADJ_FUEL) != 0 {
-            wanted_eff |= eff::ADJ_FUEL_GAINED;
-        }
-        if (missing_bits & sit::ADJ_HARD) != 0 {
-            wanted_eff |= eff::ADJ_HARD_GAINED;
-        }
-        if (missing_bits & sit::ADJ_FAUNA) != 0 {
-            wanted_eff |= eff::ADJ_FAUNA_GAINED;
-        }
-        if (missing_bits & sit::TILE_WARM) != 0 {
-            wanted_eff |= eff::REACHED_TILE_WARM | eff::WARM_CLOSER | eff::FIRE_STARTED;
-        }
-        if (missing_bits & sit::ON_SHELTER) != 0 {
-            wanted_eff |= eff::REACHED_SHELTER | eff::SHELTER_ROSE;
-        }
-        wanted_eff
-    }
-
-    /// Finds an existing idea whose learned `expected_effects` directly helps satisfy `missing_bits`.
-    fn find_enabler(
-        &self,
-        missing_bits: u64,
-        cur_sit: u64,
-        speakers: &[Option<usize>; NUM_TEMPLATES],
-    ) -> Option<usize> {
-        let wanted_eff = Self::wanted_effects_for(missing_bits);
-        if wanted_eff == 0 {
-            return None;
-        }
-        let mut best: Option<(usize, f32)> = None;
-        for (idx, idea) in self.ideas.iter().enumerate() {
-            if (idea.expected_effects & wanted_eff) == 0 {
-                continue;
-            }
-            if !self.can_run_idea(idea, cur_sit) || Self::is_silent(idx, idea, speakers) {
-                continue;
-            }
-            let score = idea.reality_score + idea.freshness * 0.25 + (idea.depth as f32) * 0.05;
-            if best.map(|(_, s)| score > s).unwrap_or(true) {
-                best = Some((idx, score));
-            }
-        }
-        best.map(|(i, _)| i)
-    }
-
-    /// 1-4 hop backward chaining from a high-need goal idea whose precondition isn't met yet.
-    fn plan_backward_chain(
-        &mut self,
-        goal_idx: usize,
-        cur_sit: u64,
-        speakers: &[Option<usize>; NUM_TEMPLATES],
-    ) -> Option<Vec<ActionTemplate>> {
-        let mut chain_ids = Vec::with_capacity(5);
-        let mut cur_goal_idx = goal_idx;
-        for _ in 0..4 {
-            chain_ids.push(self.ideas[cur_goal_idx].id);
-            let req = self.ideas[cur_goal_idx].precondition & sit::ENV_MASK;
-            let missing = req & !cur_sit;
-            if missing == 0 {
-                chain_ids.reverse();
-                let mut steps = Vec::new();
-                for id in chain_ids {
-                    self.expand_idea(id, &mut steps, 0);
-                }
-                if !steps.is_empty() {
-                    self.backward_chains_used += 1;
-                    return Some(steps);
-                }
-                return None;
-            }
-            if let Some(enabler_idx) = self.find_enabler(missing, cur_sit, speakers) {
-                if chain_ids.contains(&self.ideas[enabler_idx].id) {
-                    return None;
-                }
-                cur_goal_idx = enabler_idx;
-            } else {
-                // One more hop: look for an enabler even if its precondition also needs chaining.
-                let wanted = Self::wanted_effects_for(missing);
-                if wanted == 0 {
-                    return None;
-                }
-                let next_opt = self
-                    .ideas
-                    .iter()
-                    .enumerate()
-                    .find(|(_, it)| {
-                        !chain_ids.contains(&it.id)
-                            && (it.expected_effects & wanted) != 0
-                            && it.reality_score > -0.2
-                    })
-                    .map(|(i, _)| i);
-                match next_opt {
-                    Some(ni) => cur_goal_idx = ni,
-                    None => return None,
-                }
-            }
-        }
-        None
     }
 
     /// For each action, the idea that speaks for it in this situation: the most specific one
@@ -1386,8 +1284,15 @@ impl GrowingIdeaMind {
             }
         }
 
-        // 4. Learn which situations change how an action turns out.
+        // 4. Learn which situations change how an action turns out, and what really follows from what.
         self.learn_contexts();
+        let mut knows = [false; NUM_TEMPLATES];
+        for it in &self.ideas {
+            if let IdeaBody::Primitive(t) = it.body {
+                knows[t.index()] = true;
+            }
+        }
+        self.causes.reflect(|a| knows[a]);
 
         // 5. Prune deadwood if over cap.
         self.enforce_memory_cap();
@@ -1472,7 +1377,8 @@ impl GrowingIdeaMind {
         // Fast path: pick the best currently applicable idea weighted by raw need deficits.
         if r > eps && !self.ideas.is_empty() {
             let mut best_run: Option<(usize, f32)> = None;
-            let mut best_goal: Option<(usize, f32)> = None;
+            let mut goals: Vec<(usize, u64, f32)> = Vec::new();
+            let mut wanted = 0u64;
 
             for (idx, idea) in self.ideas.iter().enumerate() {
                 let mut val = 0.0f32;
@@ -1497,16 +1403,31 @@ impl GrowingIdeaMind {
                     if best_run.map(|(_, s)| score > s).unwrap_or(true) {
                         best_run = Some((idx, score));
                     }
-                } else if val > 0.04 && (sit_bits & bodily) == bodily && best_goal.map(|(_, s)| score > s).unwrap_or(true) {
-                    best_goal = Some((idx, score));
+                } else if val > 0.04 && (sit_bits & bodily) == bodily {
+                    let missing = idea.precondition & !sit_bits;
+                    wanted |= missing;
+                    goals.push((idx, missing, score));
                 }
             }
 
-            // If there is a strong unmet goal whose precondition isn't met yet, try backward chaining!
-            if let Some((gi, gscore)) = best_goal {
+            // A goal out of reach is worth what it promises times the chance of getting there.
+            let routes = self.causes.routes(sit_bits, wanted, &self.action_needs);
+            let best_goal = goals
+                .into_iter()
+                .map(|(idx, missing, score)| (idx, missing, score * routes.chance(missing)))
+                .filter(|&(_, _, score)| score > 0.0)
+                .fold(None, |best: Option<(usize, u64, f32)>, g| match best {
+                    Some(b) if b.2 >= g.2 => best,
+                    _ => Some(g),
+                });
+            if let Some((gi, missing, gscore)) = best_goal {
                 let run_score = best_run.map(|(_, s)| s).unwrap_or(-1.0);
                 if gscore > run_score + 0.02 || (max_need > 0.45 && run_score <= 0.02) {
-                    if let Some(steps) = self.plan_backward_chain(gi, sit_bits, &speakers) {
+                    if let Some(way) = routes.steps(missing, sit_bits, &self.action_needs) {
+                        let mut steps: Vec<ActionTemplate> =
+                            way.into_iter().map(|a| ActionTemplate::ALL[a]).collect();
+                        self.expand_idea(self.ideas[gi].id, &mut steps, 0);
+                        self.backward_chains_used += 1;
                         let t = self.begin_steps(steps);
                         return self.ground_template(t, perception, rng_seed);
                     }
@@ -1700,6 +1621,7 @@ impl AutonomousMind for GrowingIdeaMind {
         let net_gain = net_value(&delta);
 
         if let Some(t) = self.last_template {
+            self.causes.record(t.index(), self.prev_sit, next_sit);
             let noticeable = effects != 0 || net_gain > 0.015 || net_gain < -0.03;
             let learned = self.learn_action(t, self.prev_sit, effects, delta, noticeable);
 
@@ -2628,5 +2550,85 @@ mod tests {
         assert_eq!(needs_when(|f| f.anger = 1.0), calm, "anger");
         assert_eq!(needs_when(|f| f.pride = 1.0), calm, "pride");
         assert_eq!(needs_when(|f| f.care = 1.0), calm, "care");
+    }
+
+    /// A hungry life beside a plant. Striking the plant often drops fruit; fruit also falls by
+    /// itself now and then, whatever the person is doing. Returns what the person did whenever no
+    /// food was in sight, after `learning` ticks of such a life.
+    fn live_beside_a_plant(learning: u64, watched: u64) -> [u32; NUM_TEMPLATES] {
+        let at = |food: Option<i8>, energy: f32, tick: u64| {
+            let mut p = Perception {
+                tick,
+                x: 5,
+                y: 5,
+                world_width: 20,
+                world_height: 20,
+                energy,
+                warmth: 0.9,
+                integrity: 1.0,
+                stamina: 1.0,
+                strength: 1.0,
+                ..Default::default()
+            };
+            p.local_objects.push(MatterView {
+                handle: 1,
+                dx: 1,
+                mass: 2.0,
+                hardness: 0.5,
+                durability: 0.9,
+                is_living_plant: true,
+                ..Default::default()
+            });
+            if let Some(dx) = food {
+                p.local_objects.push(MatterView {
+                    handle: 2,
+                    dx,
+                    mass: 0.2,
+                    nutrition: 0.6,
+                    durability: 0.4,
+                    ..Default::default()
+                });
+            }
+            p
+        };
+        let mut mind = GrowingIdeaMind::new();
+        let mut did = [0u32; NUM_TEMPLATES];
+        let mut food: Option<i8> = None;
+        for tick in 0..learning + watched {
+            let luck = mix64(tick * 7919 + 3) % 100;
+            let action = mind.decide(&at(food, 0.3, tick), tick * 31 + 7);
+            if tick >= learning && food.is_none() {
+                did[mind.last_template.unwrap().index()] += 1;
+            }
+            let mut energy = 0.3;
+            match (action, food) {
+                (Action::Eat(_), Some(0)) => {
+                    energy = 0.6;
+                    food = None;
+                }
+                (Action::Move(dx, _), Some(d)) => {
+                    let d = d - dx;
+                    food = (d.unsigned_abs() <= 4).then_some(d);
+                }
+                (Action::ApplyForceMatter(1), None) if luck < 50 => food = Some(2),
+                (_, None) if luck < 4 => food = Some(2),
+                _ => {}
+            }
+            mind.observe_outcome(&at(food, energy, tick + 1));
+        }
+        did
+    }
+
+    #[test]
+    fn what_merely_happened_at_the_same_time_is_never_used_to_get_food() {
+        let did = live_beside_a_plant(1500, 1500);
+        let total: u32 = did.iter().sum();
+        let share = |ts: &[ActionTemplate]| {
+            ts.iter().map(|t| did[t.index()]).sum::<u32>() as f32 / total as f32
+        };
+        let strikes = share(&[ActionTemplate::ApplyForcePlant]);
+        let voices = share(&[ActionTemplate::EmitSignalA, ActionTemplate::EmitSignalB]);
+        assert!(strikes > 0.6, "striking the plant is what brings fruit: {strikes}");
+        assert!(voices < 0.08, "sounds never brought any: {voices}");
     }
 }

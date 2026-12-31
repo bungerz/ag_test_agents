@@ -2,6 +2,7 @@
 //! Connects to any environment solely through the `AutonomousMind` interface.
 
 pub mod baselines;
+pub mod causes;
 pub mod context;
 pub mod idea;
 pub mod interface;
