@@ -3,6 +3,7 @@
 //! and Mill Principle forgetting/rediscovery (`with_ruins` vs `no_ruins`).
 
 use crate::bridge::{build_audit_provenance, fill_perception, to_world_action};
+use crate::parallel::{run_parallel, SuiteOpts};
 use mind_core::{ActionTemplate, AuditProvenance, AutonomousMind, GrowingIdeaMind, Perception};
 use std::collections::HashMap;
 use std::time::Instant;
@@ -390,44 +391,22 @@ pub fn run_layer3_world(
     }
 }
 
-pub fn run_layer3_suite(worlds: usize, seeds: usize) -> Vec<Layer3WorldReport> {
-    let n = worlds.min(WorldPreset::ALL.len());
-    let n_seeds = seeds.max(1);
-    let mut tasks = Vec::with_capacity(n * n_seeds * Layer3Condition::ALL.len());
-    for s in 0..n_seeds {
+pub fn run_layer3_suite(opts: &SuiteOpts) -> Vec<Layer3WorldReport> {
+    let n = opts.worlds.min(WorldPreset::ALL.len());
+    let mut jobs = Vec::new();
+    for s in opts.seed_indices() {
         for i in 0..n {
-            let preset = WorldPreset::ALL[i];
             let seed = 0x3300_2026_0001u64
                 .wrapping_add((i as u64).wrapping_mul(0x9e37_79b9))
                 .wrapping_add((s as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9));
-            for (ci, &cond) in Layer3Condition::ALL.iter().enumerate() {
-                tasks.push((s, i, ci, preset, seed, cond));
+            for cond in Layer3Condition::ALL.into_iter().filter(|c| opts.wants(c.name())) {
+                jobs.push((WorldPreset::ALL[i], seed, s, cond));
             }
         }
     }
-
-    let threads = 4.min(tasks.len().max(1));
-    let chunk_size = (tasks.len() + threads - 1) / threads;
-    let mut keyed: Vec<(usize, usize, usize, Layer3WorldReport)> = Vec::with_capacity(tasks.len());
-    std::thread::scope(|scope| {
-        let handles: Vec<_> = tasks
-            .chunks(chunk_size)
-            .map(|slice| {
-                scope.spawn(move || {
-                    let mut local = Vec::with_capacity(slice.len());
-                    for &(s, i, ci, preset, seed, cond) in slice {
-                        local.push((s, i, ci, run_layer3_world(preset, seed, s, cond, 24, 12_000)));
-                    }
-                    local
-                })
-            })
-            .collect();
-        for h in handles {
-            keyed.extend(h.join().expect("layer3 worker panicked"));
-        }
-    });
-    keyed.sort_unstable_by_key(|k| (k.0, k.1, k.2));
-    keyed.into_iter().map(|(_, _, _, r)| r).collect()
+    run_parallel(&jobs, |&(preset, seed, s, cond)| {
+        run_layer3_world(preset, seed, s, cond, 24, 12_000)
+    })
 }
 
 pub fn layer3_reports_to_json(reports: &[Layer3WorldReport]) -> String {
@@ -813,7 +792,7 @@ fn run_mill_layer3_single(
     rep
 }
 
-pub fn run_mill_layer3_suite(seeds: usize) -> Vec<MillLayer3Report> {
+pub fn run_mill_layer3_suite(opts: &SuiteOpts) -> Vec<MillLayer3Report> {
     let presets = [
         WorldPreset::TemperateValley,
         WorldPreset::LushRiver,
@@ -821,44 +800,19 @@ pub fn run_mill_layer3_suite(seeds: usize) -> Vec<MillLayer3Report> {
         WorldPreset::WindyCoast,
         WorldPreset::MixedFrontier,
     ];
-    let n_seeds = seeds.max(1);
-    let mut tasks = Vec::with_capacity(presets.len() * n_seeds * 2);
-    for s in 0..n_seeds {
+    let mut jobs = Vec::new();
+    for s in opts.seed_indices() {
         for (pi, &preset) in presets.iter().enumerate() {
             let seed = 0x7700_3030_0001u64
                 .wrapping_add((pi as u64).wrapping_mul(0x9e37_79b9))
                 .wrapping_add((s as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9));
-            tasks.push((s, pi, true, preset, seed));
-            tasks.push((s, pi, false, preset, seed));
+            jobs.push((preset, seed, s, true));
+            jobs.push((preset, seed, s, false));
         }
     }
-    let threads = 4.min(tasks.len().max(1));
-    let chunk_size = (tasks.len() + threads - 1) / threads;
-    let mut keyed = Vec::with_capacity(tasks.len());
-    std::thread::scope(|scope| {
-        let handles: Vec<_> = tasks
-            .chunks(chunk_size)
-            .map(|slice| {
-                scope.spawn(move || {
-                    let mut local = Vec::with_capacity(slice.len());
-                    for &(s, pi, with_ruins, preset, seed) in slice {
-                        local.push((
-                            s,
-                            pi,
-                            !with_ruins,
-                            run_mill_layer3_single(preset, seed, s, with_ruins),
-                        ));
-                    }
-                    local
-                })
-            })
-            .collect();
-        for h in handles {
-            keyed.extend(h.join().expect("mill3 worker panicked"));
-        }
-    });
-    keyed.sort_unstable_by_key(|k| (k.0, k.1, k.2));
-    keyed.into_iter().map(|(_, _, _, r)| r).collect()
+    run_parallel(&jobs, |&(preset, seed, s, with_ruins)| {
+        run_mill_layer3_single(preset, seed, s, with_ruins)
+    })
 }
 
 pub fn mill3_reports_to_json(reports: &[MillLayer3Report]) -> String {

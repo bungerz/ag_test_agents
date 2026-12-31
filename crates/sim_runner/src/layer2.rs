@@ -1,6 +1,7 @@
 //! Layer 2 multi-generation experiment runner and 3-phase Mill Principle resource-shift test.
 
 use crate::bridge::{fill_perception, to_world_action};
+use crate::parallel::{run_parallel, SuiteOpts};
 use crate::runner::MindKind;
 use mind_core::{ActionTemplate, AutonomousMind, Perception};
 use std::time::Instant;
@@ -318,48 +319,31 @@ pub fn run_layer2_world(
     }
 }
 
-pub fn run_layer2_suite(num_worlds: usize) -> Vec<Layer2WorldReport> {
+pub fn run_layer2_suite(opts: &SuiteOpts) -> Vec<Layer2WorldReport> {
     let total_ticks = 12_000u32; // 25 simulated years
     let n_founders = 24usize;
     let kinds = [MindKind::GrowingIdea, MindKind::SimpleReflex, MindKind::Random];
 
-    let mut tasks = Vec::with_capacity(num_worlds * kinds.len());
-    for w in 0..num_worlds {
-        let preset = WorldPreset::ALL[w % WorldPreset::ALL.len()];
-        let seed = 0x2027_0002_0000_u64 + (w as u64) * 131 + 29;
-        for &kind in &kinds {
-            tasks.push((preset, seed, kind));
+    let mut jobs = Vec::new();
+    for s in opts.seed_indices() {
+        for w in 0..opts.worlds {
+            let preset = WorldPreset::ALL[w % WorldPreset::ALL.len()];
+            let seed = 0x2027_0002_0000_u64 + (w as u64) * 131 + 29 + (s as u64) * 100_003;
+            for kind in kinds.into_iter().filter(|k| opts.wants(k.name())) {
+                jobs.push((preset, seed, kind));
+            }
         }
     }
-
-    let threads = 4.min(tasks.len().max(1));
-    let chunk_size = (tasks.len() + threads - 1) / threads;
-    let mut results = Vec::with_capacity(tasks.len());
-    std::thread::scope(|s| {
-        let handles: Vec<_> = tasks
-            .chunks(chunk_size)
-            .map(|slice| {
-                s.spawn(move || {
-                    let mut local = Vec::with_capacity(slice.len());
-                    for &(preset, seed, kind) in slice {
-                        local.push(run_layer2_world(preset, seed, kind, n_founders, total_ticks));
-                    }
-                    local
-                })
-            })
-            .collect();
-        for h in handles {
-            results.extend(h.join().expect("layer2 worker panicked"));
-        }
-    });
-    results
+    run_parallel(&jobs, |&(preset, seed, kind)| {
+        run_layer2_world(preset, seed, kind, n_founders, total_ticks)
+    })
 }
 
 /// 3-Phase Mill Principle experiment:
 /// Phase 1 (0..3200): hard nuts + winter cold.
 /// Phase 2 (3200..7200): mild climate + soft food only (habits no longer needed).
 /// Phase 3 (7200..11200): hard nuts + winter cold return.
-pub fn run_mill_principle_suite() -> Vec<MillPhaseReport> {
+pub fn run_mill_principle_suite(opts: &SuiteOpts) -> Vec<MillPhaseReport> {
     let presets = [
         WorldPreset::TemperateValley,
         WorldPreset::HarshWinter,
@@ -367,22 +351,13 @@ pub fn run_mill_principle_suite() -> Vec<MillPhaseReport> {
         WorldPreset::ColdSteppe,
         WorldPreset::MixedFrontier,
     ];
-    let mut reports = Vec::with_capacity(presets.len());
-
-    std::thread::scope(|s| {
-        let handles: Vec<_> = presets
-            .iter()
-            .enumerate()
-            .map(|(idx, &preset)| {
-                let seed = 0x9999_0001_u64 + (idx as u64) * 409;
-                s.spawn(move || run_mill_single(preset, seed))
-            })
-            .collect();
-        for h in handles {
-            reports.push(h.join().expect("mill worker panicked"));
+    let mut jobs = Vec::new();
+    for s in opts.seed_indices() {
+        for (idx, &preset) in presets.iter().enumerate() {
+            jobs.push((preset, 0x9999_0001_u64 + (idx as u64) * 409 + (s as u64) * 100_003));
         }
-    });
-    reports
+    }
+    run_parallel(&jobs, |&(preset, seed)| run_mill_single(preset, seed))
 }
 
 fn run_mill_single(preset: WorldPreset, seed: u64) -> MillPhaseReport {

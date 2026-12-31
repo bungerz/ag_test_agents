@@ -43,6 +43,30 @@
 
 ---
 
+## 1b. Repair Step Before Layer 5 (in progress)
+
+**Why:** several NULLs came from bugs in the learner and in the measuring, not from missing nature, and three behaviours were written by us (First Rule). Repairs are made one at a time, each with a test. A repair stays because it is correct, not because survival went up. No constant is tuned to improve results.
+
+1. **People can hear:** signals were erased before anyone decided, so the Layer 4 listener gate could not pass.
+2. **Each outcome counts once:** one gain was paid out again at every rest.
+3. **Sequences are judged by their payoff,** not only by their first step.
+4. **Context is learned:** ideas never stored the situation they worked in.
+5. **Feelings never pick the action:** who to approach, flee or strike was chosen by our rule.
+6. **Leftover things spark curiosity, not recipes:** seeing a bound object directly taught binding.
+7. **Signals and marks are treated like any action:** copying them was forbidden.
+
+**Pre-committed verdicts** (written before any repair; seeds `0-19` are for development, the verdict uses fresh seeds `100-119`, run once):
+
+1. **Correctness:** all tests pass with zero warnings, replay stays bit-identical. Required.
+2. **Limits:** speed gate `< 180 s` and memory bounds hold. Required.
+3. **Learning is real:** at least 50% of living adults hold one or more learned-context ideas in Layer 4 `full`. PASS or NULL.
+4. **Repaired vs before, Layer 4 `full`:** better, no clear change, or worse, by paired tests over 200 matched worlds.
+5. **All Layer 1-4 gates (thresholds unchanged) plus the survival gate:** reported as they fall.
+
+**Survival gate (new, permanent):** `full` FAILS if it is significantly worse than any of its controls: exact McNemar `p < 0.05` on persisting worlds, or a 95% births interval fully below zero.
+
+---
+
 ## 2. Honest Diagnosis: Why Society Hasn't Ignited Yet
 
 Layer 4 gave us a super clear scientific answer instead of fake emergence:

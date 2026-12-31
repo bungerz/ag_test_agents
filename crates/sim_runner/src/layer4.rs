@@ -3,6 +3,7 @@
 //! listener directional reactions, and surface mark clustering across 4 matched-seed conditions.
 
 use crate::bridge::{build_audit_provenance, fill_perception, to_world_action};
+use crate::parallel::{run_parallel, SuiteOpts};
 use mind_core::{
     Action, AuditProvenance, AutonomousMind, GrowingIdeaMind, MindConfig, Perception,
 };
@@ -598,42 +599,22 @@ pub fn run_layer4_world(
     }
 }
 
-pub fn run_layer4_suite(n_worlds: usize, n_seeds: usize) -> Vec<Layer4WorldReport> {
-    let presets = &WorldPreset::ALL[..n_worlds.min(WorldPreset::ALL.len())];
-    let mut jobs: Vec<(usize, WorldPreset, usize, u64, Layer4Condition)> = Vec::new();
-    let mut job_idx = 0usize;
-    for s_idx in 0..n_seeds {
+pub fn run_layer4_suite(opts: &SuiteOpts) -> Vec<Layer4WorldReport> {
+    let presets = &WorldPreset::ALL[..opts.worlds.min(WorldPreset::ALL.len())];
+    let mut jobs = Vec::new();
+    for s_idx in opts.seed_indices() {
         for (wi, &preset) in presets.iter().enumerate() {
             let base_seed = 0x41a4_2026_0000_0000u64
                 .wrapping_add((s_idx as u64).wrapping_mul(100_003))
                 .wrapping_add((wi as u64).wrapping_mul(1_009));
-            for cond in Layer4Condition::ALL {
-                jobs.push((job_idx, preset, s_idx, base_seed, cond));
-                job_idx += 1;
+            for cond in Layer4Condition::ALL.into_iter().filter(|c| opts.wants(c.name())) {
+                jobs.push((preset, base_seed, s_idx, cond));
             }
         }
     }
-
-    let n_threads = 4usize.min(jobs.len().max(1));
-    let chunk_size = (jobs.len() + n_threads - 1) / n_threads;
-    let mut collected: Vec<(usize, Layer4WorldReport)> = Vec::with_capacity(jobs.len());
-    std::thread::scope(|scope| {
-        let mut handles = Vec::new();
-        for chunk in jobs.chunks(chunk_size) {
-            handles.push(scope.spawn(move || {
-                let mut local = Vec::with_capacity(chunk.len());
-                for &(ji, preset, s_idx, base_seed, cond) in chunk {
-                    local.push((ji, run_layer4_world(preset, base_seed, s_idx, cond, 24, 12_000)));
-                }
-                local
-            }));
-        }
-        for h in handles {
-            collected.extend(h.join().expect("layer4 worker panicked"));
-        }
-    });
-    collected.sort_by_key(|(ji, _)| *ji);
-    collected.into_iter().map(|(_, r)| r).collect()
+    run_parallel(&jobs, |&(preset, seed, s_idx, cond)| {
+        run_layer4_world(preset, seed, s_idx, cond, 24, 12_000)
+    })
 }
 
 pub fn layer4_reports_to_json(reports: &[Layer4WorldReport]) -> String {

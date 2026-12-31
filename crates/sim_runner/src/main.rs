@@ -5,7 +5,9 @@ mod bridge;
 mod layer2;
 mod layer3;
 mod layer4;
+mod parallel;
 mod runner;
+mod stats;
 
 use bench::run_speed_bench;
 use layer2::{layer2_reports_to_json, run_layer2_suite, run_mill_principle_suite};
@@ -16,7 +18,9 @@ use layer3::{
 use layer4::{
     compute_mutual_info_bits, layer4_reports_to_json, run_layer4_suite, Layer4Condition,
 };
+use parallel::SuiteOpts;
 use runner::{reports_to_json, run_layer1_suite, MindKind};
+use stats::{print_before_after, print_survival_gate, WorldOutcome};
 use std::collections::HashMap;
 use std::env;
 use std::fs;
@@ -25,41 +29,48 @@ fn main() {
     let args: Vec<String> = env::args().collect();
     let mut bench_speed = false;
     let mut suite: Option<String> = None;
-    let mut worlds: usize = 10;
-    let mut seeds: usize = 1;
+    let mut opts = SuiteOpts {
+        worlds: 10,
+        seeds: 1,
+        seed_offset: 0,
+        only: None,
+    };
     let mut json_out: Option<String> = None;
+    let mut compare: Option<(String, String)> = None;
 
-    let mut i = 1;
-    while i < args.len() {
-        match args[i].as_str() {
+    let mut it = args.iter().skip(1).cloned();
+    while let Some(flag) = it.next() {
+        let mut value = || {
+            it.next().unwrap_or_else(|| {
+                eprintln!("{} needs a value", flag);
+                std::process::exit(2);
+            })
+        };
+        let number = |v: String| -> usize {
+            v.parse().unwrap_or_else(|_| {
+                eprintln!("expected a whole number, got '{}'", v);
+                std::process::exit(2);
+            })
+        };
+        match flag.as_str() {
             "--bench-speed" => bench_speed = true,
-            "--suite" => {
-                if i + 1 < args.len() {
-                    suite = Some(args[i + 1].clone());
-                    i += 1;
-                }
+            "--suite" => suite = Some(value()),
+            "--worlds" => opts.worlds = number(value()),
+            "--seeds" => opts.seeds = number(value()).max(1),
+            "--seed-offset" => opts.seed_offset = number(value()),
+            "--only" => opts.only = Some(value()),
+            "--json-out" => json_out = Some(value()),
+            "--compare" => compare = Some((value(), value())),
+            other => {
+                eprintln!("unknown option '{}'", other);
+                std::process::exit(2);
             }
-            "--worlds" => {
-                if i + 1 < args.len() {
-                    worlds = args[i + 1].parse().unwrap_or(10);
-                    i += 1;
-                }
-            }
-            "--seeds" => {
-                if i + 1 < args.len() {
-                    seeds = args[i + 1].parse().unwrap_or(1).max(1);
-                    i += 1;
-                }
-            }
-            "--json-out" => {
-                if i + 1 < args.len() {
-                    json_out = Some(args[i + 1].clone());
-                    i += 1;
-                }
-            }
-            _ => {}
         }
-        i += 1;
+    }
+
+    if let Some((before, after)) = &compare {
+        let read = |p: &String| fs::read_to_string(p).expect("failed reading json report");
+        print_before_after(&read(before), &read(after));
     }
 
     if bench_speed {
@@ -80,7 +91,7 @@ fn main() {
 
     match suite.as_deref() {
         Some("layer1") => {
-            let reports = run_layer1_suite(worlds);
+            let reports = run_layer1_suite(&opts);
             if let Some(ref path) = json_out {
                 fs::write(path, reports_to_json(&reports)).expect("failed writing json output");
                 println!("Wrote JSON report to {}", path);
@@ -88,8 +99,8 @@ fn main() {
             print_layer1_summary(&reports);
         }
         Some("layer2") => {
-            let reports = run_layer2_suite(worlds);
-            let mill = run_mill_principle_suite();
+            let reports = run_layer2_suite(&opts);
+            let mill = run_mill_principle_suite(&opts);
             if let Some(ref path) = json_out {
                 fs::write(path, layer2_reports_to_json(&reports, &mill))
                     .expect("failed writing json output");
@@ -98,43 +109,47 @@ fn main() {
             print_layer2_summary(&reports, &mill);
         }
         Some("layer3") => {
-            let reports = run_layer3_suite(worlds, seeds);
+            let reports = run_layer3_suite(&opts);
             if let Some(ref path) = json_out {
                 fs::write(path, layer3_reports_to_json(&reports))
                     .expect("failed writing json output");
                 println!("Wrote JSON report to {}", path);
             }
-            print_layer3_summary(&reports, seeds);
+            print_layer3_summary(&reports, opts.seeds);
         }
         Some("layer4") => {
-            let reports = run_layer4_suite(worlds, seeds);
+            let reports = run_layer4_suite(&opts);
             if let Some(ref path) = json_out {
                 fs::write(path, layer4_reports_to_json(&reports))
                     .expect("failed writing json output");
                 println!("Wrote JSON report to {}", path);
             }
-            print_layer4_summary(&reports, seeds);
+            print_layer4_summary(&reports, opts.seeds);
         }
         Some("mill") => {
-            let mill = run_mill_principle_suite();
+            let mill = run_mill_principle_suite(&opts);
             print_mill_summary(&mill);
         }
         Some("mill3") => {
-            let mill_seeds = if seeds > 1 { seeds } else { 2 };
-            let reports = run_mill_layer3_suite(mill_seeds);
+            opts.seeds = opts.seeds.max(2);
+            let reports = run_mill_layer3_suite(&opts);
             if let Some(ref path) = json_out {
                 fs::write(path, mill3_reports_to_json(&reports))
                     .expect("failed writing json output");
                 println!("Wrote JSON report to {}", path);
             }
-            print_mill3_summary(&reports, mill_seeds);
+            print_mill3_summary(&reports, opts.seeds);
         }
-        _ => {}
+        Some(other) => {
+            eprintln!("unknown suite '{}'", other);
+            std::process::exit(2);
+        }
+        None => {}
     }
 
-    if !bench_speed && suite.is_none() {
+    if !bench_speed && suite.is_none() && compare.is_none() {
         eprintln!(
-            "Usage: sim_runner [--bench-speed] [--suite layer1|layer2|layer3|layer4|mill|mill3 --worlds 10 --seeds 1] [--json-out path]"
+            "Usage: sim_runner [--bench-speed] [--suite layer1|layer2|layer3|layer4|mill|mill3] [--worlds 10] [--seeds 1] [--seed-offset 0] [--only full] [--json-out path] [--compare before.json after.json]"
         );
     }
 }
@@ -449,10 +464,11 @@ fn print_layer2_summary(reports: &[layer2::Layer2WorldReport], mill: &[layer2::M
         let (m_drop, m_rec) = mill_metrics(mill);
         println!("\n=== PRE-COMMITTED LAYER 2 GATES ===");
         println!(
-            "1. Persistence >= 7/10 worlds & max_gen >= 15 ({}/10, best_gen={}): {}",
+            "1. Persistence >= 70% of worlds & max_gen >= 15 ({}/{}, best_gen={}): {}",
             persisted,
+            gi.len(),
             best_gen,
-            if persisted >= 7 && best_gen >= 15 {
+            if persisted * 10 >= gi.len() * 7 && best_gen >= 15 {
                 "PASS"
             } else {
                 "FAIL"
@@ -811,6 +827,25 @@ fn print_layer3_summary(reports: &[layer3::Layer3WorldReport], seeds: usize) {
             if g3 { "PASS" } else { "FAIL" }
         );
     }
+
+    let rows: Vec<_> = reports
+        .iter()
+        .map(|r| survival_row(&r.preset, r.seed, &r.condition, r.final_living, r.total_births))
+        .collect();
+    print_survival_gate(&rows, &control_names(&Layer3Condition::ALL.map(|c| c.name())));
+}
+
+fn control_names<'a>(all: &[&'a str]) -> Vec<&'a str> {
+    all.iter().copied().filter(|n| *n != "full").collect()
+}
+
+/// Rows for the survival gate: `(world key, condition, outcome)`.
+fn survival_row(preset: &str, seed: u64, cond: &str, living: usize, births: u64) -> (String, String, WorldOutcome) {
+    let outcome = WorldOutcome {
+        persisted: living > 0,
+        births: births as f64,
+    };
+    (format!("{}/{}", preset, seed), cond.to_string(), outcome)
 }
 
 fn print_mill3_summary(reports: &[layer3::MillLayer3Report], seeds: usize) {
@@ -1163,6 +1198,21 @@ fn print_layer4_summary(reports: &[layer4::Layer4WorldReport], seeds: usize) {
             um_tot,
             full_unmarked_pct * 100.0
         );
+    }
+
+    let rows: Vec<_> = reports
+        .iter()
+        .map(|r| survival_row(&r.preset, r.seed, &r.condition, r.final_living, r.total_births))
+        .collect();
+    print_survival_gate(&rows, &control_names(&Layer4Condition::ALL.map(|c| c.name())));
+
+    // The gates below compare `full` with its controls, so they need every condition present.
+    if !Layer4Condition::ALL
+        .iter()
+        .all(|c| reports.iter().any(|r| r.condition == c.name()))
+    {
+        println!("\nLayer 4 gates not evaluated: run without --only to include every control.");
+        return;
     }
 
     let g1 = full_slots <= 256

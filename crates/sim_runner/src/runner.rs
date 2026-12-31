@@ -1,6 +1,7 @@
 //! Single-world and parallel 10-world experiment runner with honest diagnostics.
 
 use crate::bridge::{fill_perception, to_world_action};
+use crate::parallel::{run_parallel, SuiteOpts};
 use mind_core::{AutonomousMind, GrowingIdeaMind, Perception, RandomMind, SimpleReflexMind};
 use world_core::scales::{COLD_DAMAGE_THRESHOLD, LIFESPAN_TICKS, YEAR_TICKS};
 use world_core::{DeathCause, Dna, World, WorldPreset};
@@ -285,42 +286,24 @@ pub fn run_world_experiment(
     }
 }
 
-pub fn run_layer1_suite(num_worlds: usize) -> Vec<WorldRunReport> {
+pub fn run_layer1_suite(opts: &SuiteOpts) -> Vec<WorldRunReport> {
     let total_ticks = LIFESPAN_TICKS; // 1,440 ticks = 3 full years
     let n_agents = 20;
     let kinds = [MindKind::GrowingIdea, MindKind::SimpleReflex, MindKind::Random];
 
-    let mut tasks = Vec::with_capacity(num_worlds * kinds.len());
-    for w in 0..num_worlds {
-        let preset = WorldPreset::ALL[w % WorldPreset::ALL.len()];
-        let seed = 0x2026_1231_0000_u64 + (w as u64) * 97 + 13;
-        for &kind in &kinds {
-            tasks.push((preset, seed, kind));
+    let mut jobs = Vec::new();
+    for s in opts.seed_indices() {
+        for w in 0..opts.worlds {
+            let preset = WorldPreset::ALL[w % WorldPreset::ALL.len()];
+            let seed = 0x2026_1231_0000_u64 + (w as u64) * 97 + 13 + (s as u64) * 100_003;
+            for kind in kinds.into_iter().filter(|k| opts.wants(k.name())) {
+                jobs.push((preset, seed, kind));
+            }
         }
     }
-
-    // Run deterministically in parallel across up to 4 worker chunks.
-    let threads = 4.min(tasks.len().max(1));
-    let chunk_size = (tasks.len() + threads - 1) / threads;
-    let mut results = Vec::with_capacity(tasks.len());
-    std::thread::scope(|s| {
-        let handles: Vec<_> = tasks
-            .chunks(chunk_size)
-            .map(|slice| {
-                s.spawn(move || {
-                    let mut local = Vec::with_capacity(slice.len());
-                    for &(preset, seed, kind) in slice {
-                        local.push(run_world_experiment(preset, seed, kind, n_agents, total_ticks));
-                    }
-                    local
-                })
-            })
-            .collect();
-        for h in handles {
-            results.extend(h.join().expect("worker panicked"));
-        }
-    });
-    results
+    run_parallel(&jobs, |&(preset, seed, kind)| {
+        run_world_experiment(preset, seed, kind, n_agents, total_ticks)
+    })
 }
 
 pub fn reports_to_json(reports: &[WorldRunReport]) -> String {
