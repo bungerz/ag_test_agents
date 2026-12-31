@@ -202,4 +202,15 @@ pub trait AutonomousMind: Send {
     fn audit_origin_for_schema(&self, _schema: u8) -> Option<(u64, u32, u32)> {
         None
     }
+    /// Read-only scientific audit of active culturally-transmitted ideas (`cultural_hops > 0`).
+    /// Returns `(label, is_chunk, origin_gen, cultural_hops, reality_score, uses)`.
+    /// Never called by agents themselves.
+    fn audit_cultural_ideas(&self) -> Vec<(String, bool, u32, u32, f32, u32)> {
+        Vec::new()
+    }
+    /// Read-only scientific audit: whether any active idea (`freshness > 0.15`) references
+    /// `template_idx` (includes setup/craft actions whose single-tick delta is exertion cost).
+    fn has_retained_template_idx(&self, _template_idx: usize) -> bool {
+        false
+    }
 }

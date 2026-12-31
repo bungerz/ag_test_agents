@@ -84,24 +84,53 @@ pub fn fill_perception(
     });
 
     out.local_objects.clear();
-    let min_x = bx.saturating_sub(VIEW_RADIUS);
-    let max_x = (bx + VIEW_RADIUS).min(world.width - 1);
-    let min_y = by.saturating_sub(VIEW_RADIUS);
-    let max_y = (by + VIEW_RADIUS).min(world.height - 1);
-    for ty in min_y..=max_y {
+    // Pass 1: inner 3x3 (dist <= 1) — full interaction fidelity up to 32 objects.
+    let in_min_x = bx.saturating_sub(1);
+    let in_max_x = (bx + 1).min(world.width - 1);
+    let in_min_y = by.saturating_sub(1);
+    let in_max_y = (by + 1).min(world.height - 1);
+    'inner: for ty in in_min_y..=in_max_y {
         let row = ty * world.width;
-        let dy = ty.abs_diff(by);
-        for tx in min_x..=max_x {
-            let distant = tx.abs_diff(bx).max(dy) >= 2;
+        for tx in in_min_x..=in_max_x {
             let t = &world.tiles[row + tx];
-            let mut pushed = 0usize;
             for &oidx in &t.objects {
                 let obj = &world.objects[oidx];
                 if obj.alive {
                     out.local_objects.push(to_matter_view(oidx, obj, bx, by));
-                    pushed += 1;
-                    if distant && pushed >= 3 {
-                        break;
+                    if out.local_objects.len() >= 32 {
+                        break 'inner;
+                    }
+                }
+            }
+        }
+    }
+
+    // Pass 2: outer ring (dist 2..=VIEW_RADIUS) — capped at 2/tile and 48 total objects.
+    if out.local_objects.len() < 48 {
+        let min_x = bx.saturating_sub(VIEW_RADIUS);
+        let max_x = (bx + VIEW_RADIUS).min(world.width - 1);
+        let min_y = by.saturating_sub(VIEW_RADIUS);
+        let max_y = (by + VIEW_RADIUS).min(world.height - 1);
+        'outer: for ty in min_y..=max_y {
+            let row = ty * world.width;
+            let dy = ty.abs_diff(by);
+            for tx in min_x..=max_x {
+                if tx.abs_diff(bx).max(dy) <= 1 {
+                    continue;
+                }
+                let t = &world.tiles[row + tx];
+                let mut pushed = 0usize;
+                for &oidx in &t.objects {
+                    let obj = &world.objects[oidx];
+                    if obj.alive {
+                        out.local_objects.push(to_matter_view(oidx, obj, bx, by));
+                        pushed += 1;
+                        if out.local_objects.len() >= 48 {
+                            break 'outer;
+                        }
+                        if pushed >= 2 {
+                            break;
+                        }
                     }
                 }
             }

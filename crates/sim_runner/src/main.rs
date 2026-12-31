@@ -8,8 +8,12 @@ mod runner;
 
 use bench::run_speed_bench;
 use layer2::{layer2_reports_to_json, run_layer2_suite, run_mill_principle_suite};
-use layer3::{layer3_reports_to_json, run_layer3_suite, Layer3Condition};
+use layer3::{
+    is_craft_label, layer3_reports_to_json, mill3_reports_to_json, run_layer3_suite,
+    run_mill_layer3_suite, Layer3Condition,
+};
 use runner::{reports_to_json, run_layer1_suite, MindKind};
+use std::collections::HashMap;
 use std::env;
 use std::fs;
 
@@ -18,6 +22,7 @@ fn main() {
     let mut bench_speed = false;
     let mut suite: Option<String> = None;
     let mut worlds: usize = 10;
+    let mut seeds: usize = 1;
     let mut json_out: Option<String> = None;
 
     let mut i = 1;
@@ -33,6 +38,12 @@ fn main() {
             "--worlds" => {
                 if i + 1 < args.len() {
                     worlds = args[i + 1].parse().unwrap_or(10);
+                    i += 1;
+                }
+            }
+            "--seeds" => {
+                if i + 1 < args.len() {
+                    seeds = args[i + 1].parse().unwrap_or(1).max(1);
                     i += 1;
                 }
             }
@@ -83,24 +94,34 @@ fn main() {
             print_layer2_summary(&reports, &mill);
         }
         Some("layer3") => {
-            let reports = run_layer3_suite(worlds);
+            let reports = run_layer3_suite(worlds, seeds);
             if let Some(ref path) = json_out {
                 fs::write(path, layer3_reports_to_json(&reports))
                     .expect("failed writing json output");
                 println!("Wrote JSON report to {}", path);
             }
-            print_layer3_summary(&reports);
+            print_layer3_summary(&reports, seeds);
         }
         Some("mill") => {
             let mill = run_mill_principle_suite();
             print_mill_summary(&mill);
+        }
+        Some("mill3") => {
+            let mill_seeds = if seeds > 1 { seeds } else { 2 };
+            let reports = run_mill_layer3_suite(mill_seeds);
+            if let Some(ref path) = json_out {
+                fs::write(path, mill3_reports_to_json(&reports))
+                    .expect("failed writing json output");
+                println!("Wrote JSON report to {}", path);
+            }
+            print_mill3_summary(&reports, mill_seeds);
         }
         _ => {}
     }
 
     if !bench_speed && suite.is_none() {
         eprintln!(
-            "Usage: sim_runner [--bench-speed] [--suite layer1|layer2|layer3|mill --worlds 10] [--json-out path]"
+            "Usage: sim_runner [--bench-speed] [--suite layer1|layer2|layer3|mill|mill3 --worlds 10 --seeds 1] [--json-out path]"
         );
     }
 }
@@ -507,19 +528,21 @@ fn print_mill_summary(mill: &[layer2::MillPhaseReport]) {
     }
 }
 
-fn print_layer3_summary(reports: &[layer3::Layer3WorldReport]) {
+fn print_layer3_summary(reports: &[layer3::Layer3WorldReport], seeds: usize) {
     println!(
-        "=== LAYER 3 MULTI-WORLD RESULTS ({} runs, 12,000 ticks = 25 years) ===",
-        reports.len()
+        "=== LAYER 3 MULTI-WORLD RESULTS ({} runs = {} seeds, 12,000 ticks = 25 years) ===",
+        reports.len(),
+        seeds
     );
     println!(
-        "{:<17} {:<17} {:>4} {:>4} {:>4} {:>5} {:>4} {:>5} {:>5} {:>4} {:>4} {:>5} {:>5} {:>5} {:>4} {:>4} {:>4} {:>4}",
-        "preset", "condition", "end", "max", "mgen", "birth", "slot", "e_us", "l_us", "f_kl", "b_mv", "copy", "rev", "a_id", "a_ck", "hops", "ogen", "forg"
+        "{:<17} {:>2} {:<17} {:>4} {:>4} {:>4} {:>5} {:>4} {:>5} {:>5} {:>4} {:>4} {:>5} {:>5} {:>5} {:>4} {:>4} {:>4} {:>4}",
+        "preset", "sd", "condition", "end", "max", "mgen", "birth", "slot", "e_us", "l_us", "f_kl", "b_mv", "copy", "rev", "a_id", "a_ck", "hops", "ogen", "forg"
     );
     for r in reports {
         println!(
-            "{:<17} {:<17} {:>4} {:>4} {:>4} {:>5} {:>4} {:>5.2} {:>5.2} {:>4} {:>4} {:>5} {:>5} {:>5} {:>4} {:>4} {:>4} {:>4}",
+            "{:<17} {:>2} {:<17} {:>4} {:>4} {:>4} {:>5} {:>4} {:>5.2} {:>5.2} {:>4} {:>4} {:>5} {:>5} {:>5} {:>4} {:>4} {:>4} {:>4}",
             r.preset,
+            r.seed_idx,
             r.condition,
             r.final_living,
             r.max_living,
@@ -540,6 +563,39 @@ fn print_layer3_summary(reports: &[layer3::Layer3WorldReport]) {
         );
     }
 
+    if seeds > 1 {
+        println!("\n=== PER-PRESET SUMMARY (PERSISTED / MEAN END / MEAN BIRTHS ACROSS {} SEEDS) ===", seeds);
+        println!(
+            "{:<17} {:<18} {:<18} {:<18}",
+            "preset", "full (p/end/brth)", "no_copy (p/e/b)", "no_cf (p/end/brth)"
+        );
+        for preset in world_core::WorldPreset::ALL {
+            let pname = preset.name();
+            let fmt_cond = |cname: &str| {
+                let s: Vec<_> = reports
+                    .iter()
+                    .filter(|r| r.preset == pname && r.condition == cname)
+                    .collect();
+                if s.is_empty() {
+                    return "-".to_string();
+                }
+                let pers = s.iter().filter(|r| r.final_living > 0).count();
+                let end = s.iter().map(|r| r.final_living as f32).sum::<f32>() / s.len() as f32;
+                let br = s.iter().map(|r| r.total_births as f32).sum::<f32>() / s.len() as f32;
+                format!("{}/{}/{:.0}/{:.0}", pers, s.len(), end, br)
+            };
+            if reports.iter().any(|r| r.preset == pname) {
+                println!(
+                    "{:<17} {:<18} {:<18} {:<18}",
+                    pname,
+                    fmt_cond("full"),
+                    fmt_cond("no_copying"),
+                    fmt_cond("no_combined_force")
+                );
+            }
+        }
+    }
+
     println!("\n=== AGGREGATE BY CONDITION ===");
     for cond in Layer3Condition::ALL {
         let sub: Vec<_> = reports.iter().filter(|r| r.condition == cond.name()).collect();
@@ -558,6 +614,8 @@ fn print_layer3_summary(reports: &[layer3::Layer3WorldReport]) {
         let revs: u64 = sub.iter().map(|r| r.total_reverse_eng_ideas).sum();
         let a_id: usize = sub.iter().map(|r| r.final_ancestor_ideas_active).sum();
         let a_ck: usize = sub.iter().map(|r| r.final_ancestor_chunks_active).sum();
+        let cr_id: usize = sub.iter().map(|r| r.final_craft_anc_ideas).sum();
+        let cr_ck: usize = sub.iter().map(|r| r.final_craft_anc_chunks).sum();
         let max_hops = sub.iter().map(|r| r.max_cultural_hops).max().unwrap_or(0);
         let ds: u64 = sub.iter().map(|r| r.deaths_starvation).sum();
         let dh: u64 = sub.iter().map(|r| r.deaths_hypothermia).sum();
@@ -569,8 +627,9 @@ fn print_layer3_summary(reports: &[layer3::Layer3WorldReport]) {
             / e_us_cnt.max(1) as f64;
         let l_us = sub.iter().map(|r| r.late_us_per_agent_tick).sum::<f64>()
             / l_us_cnt.max(1) as f64;
+        let cr_pct = if a_id > 0 { cr_id as f32 * 100.0 / a_id as f32 } else { 0.0 };
         println!(
-            "{:<17}: persisted={}/{} end={:.1} births={} best_gen={} | cf_hits={} fauna_coop={} bldr_coop={} | copy={} rev={} anc_ideas={} anc_chunks={} max_hops={} | deaths[S={} H={} I={} O={}] | speed {:.2}->{:.2} us/at",
+            "{:<17}: persisted={}/{} end={:.1} births={} best_gen={} | cf_hits={} fauna_coop={} bldr_coop={} | copy={} rev={} anc_id={}({:.0}%cr) anc_ck={}({}cr) max_hops={} | deaths[S={} H={} I={} O={}] | speed {:.2}->{:.2} us/at",
             cond.name(),
             persisted,
             sub.len(),
@@ -583,7 +642,9 @@ fn print_layer3_summary(reports: &[layer3::Layer3WorldReport]) {
             copies,
             revs,
             a_id,
+            cr_pct,
             a_ck,
+            cr_ck,
             max_hops,
             ds,
             dh,
@@ -597,7 +658,96 @@ fn print_layer3_summary(reports: &[layer3::Layer3WorldReport]) {
     let full: Vec<_> = reports.iter().filter(|r| r.condition == "full").collect();
     let nocp: Vec<_> = reports.iter().filter(|r| r.condition == "no_copying").collect();
     let nocf: Vec<_> = reports.iter().filter(|r| r.condition == "no_combined_force").collect();
+
     if !full.is_empty() && !nocp.is_empty() && !nocf.is_empty() {
+        // Paired (preset, seed) win rates.
+        let mut fc_end_w = 0usize;
+        let mut fc_end_l = 0usize;
+        let mut fc_br_w = 0usize;
+        let mut fc_br_l = 0usize;
+        let mut ff_end_w = 0usize;
+        let mut ff_end_l = 0usize;
+        let mut ff_br_w = 0usize;
+        let mut ff_br_l = 0usize;
+        for f in &full {
+            if let Some(c) = nocp
+                .iter()
+                .find(|r| r.preset == f.preset && r.seed_idx == f.seed_idx)
+            {
+                if f.final_living > c.final_living {
+                    fc_end_w += 1;
+                } else if f.final_living < c.final_living {
+                    fc_end_l += 1;
+                }
+                if f.total_births > c.total_births {
+                    fc_br_w += 1;
+                } else if f.total_births < c.total_births {
+                    fc_br_l += 1;
+                }
+            }
+            if let Some(c) = nocf
+                .iter()
+                .find(|r| r.preset == f.preset && r.seed_idx == f.seed_idx)
+            {
+                if f.final_living > c.final_living {
+                    ff_end_w += 1;
+                } else if f.final_living < c.final_living {
+                    ff_end_l += 1;
+                }
+                if f.total_births > c.total_births {
+                    ff_br_w += 1;
+                } else if f.total_births < c.total_births {
+                    ff_br_l += 1;
+                }
+            }
+        }
+        println!("\n=== PAIRED MATCHED-SEED WIN RATES ({} pairs) ===", full.len());
+        println!(
+            "full vs no_copying       : end_pop {}W/{}L | births {}W/{}L",
+            fc_end_w, fc_end_l, fc_br_w, fc_br_l
+        );
+        println!(
+            "full vs no_combined_force: end_pop {}W/{}L | births {}W/{}L",
+            ff_end_w, ff_end_l, ff_br_w, ff_br_l
+        );
+
+        // Top 12 surviving ancestor skills & chunks across all `full` worlds.
+        let mut agg: HashMap<String, (usize, bool, u32, u32, f32)> = HashMap::new();
+        for f in &full {
+            for l in &f.top_cultural_labels {
+                let e = agg
+                    .entry(l.label.clone())
+                    .or_insert((0, l.is_chunk, l.oldest_origin_gen, l.max_hops, 0.0));
+                e.0 += l.holders;
+                e.1 |= l.is_chunk;
+                e.2 = e.2.min(l.oldest_origin_gen);
+                e.3 = e.3.max(l.max_hops);
+                e.4 += l.mean_reality * l.holders as f32;
+            }
+        }
+        let mut ranked: Vec<_> = agg.into_iter().collect();
+        ranked.sort_unstable_by(|a, b| b.1 .0.cmp(&a.1 .0).then(a.0.cmp(&b.0)));
+        ranked.truncate(12);
+        println!("\n=== TOP 12 SURVIVING ANCESTOR SKILLS & CHUNKS (`full`, at tick 12,000) ===");
+        println!(
+            "{:<5} {:<5} {:>6} {:>4} {:>4} {:>6}  {}",
+            "type", "kind", "hold", "hop", "ogen", "meanR", "skill"
+        );
+        for (label, (holders, is_chunk, ogen, hops, sum_r)) in ranked {
+            let kind = if is_craft_label(&label) { "craft" } else { "basic" };
+            let ty = if is_chunk { "chunk" } else { "prim" };
+            println!(
+                "{:<5} {:<5} {:>6} {:>4} {:>4} {:>6.3}  {}",
+                ty,
+                kind,
+                holders,
+                hops,
+                ogen,
+                sum_r / holders.max(1) as f32,
+                label
+            );
+        }
+
         let full_coop: u64 = full
             .iter()
             .map(|r| r.total_large_fauna_coop_kills + r.total_heavy_boulder_coop_moves)
@@ -647,6 +797,88 @@ fn print_layer3_summary(reports: &[layer3::Layer3WorldReport]) {
             mean_l,
             if g3 { "PASS" } else { "FAIL" }
         );
+    }
+}
+
+fn print_mill3_summary(reports: &[layer3::MillLayer3Report], seeds: usize) {
+    println!(
+        "=== MILL PRINCIPLE WITH LAYER 3 COPYING ({} runs = {} seeds, P1 hard+cold -> P2 mild+soft -> P3 hard+cold) ===",
+        reports.len(),
+        seeds
+    );
+    println!(
+        "{:<17} {:>2} {:<10} {:>3}/{:>3}/{:>3}/{:>3} {:>4} {:>5} {:>6} {:>6} {:>6} {:>6}  {:>5}->{:>5}->{:>5}->{:>5}",
+        "preset", "sd", "arm", "p1n", "p2n", "p3e", "p3n", "clr", "p3rev", "fr_p1", "fr_p2", "fr_p3e", "fr_p3", "sh_p1", "sh_p2", "sh_3e", "sh_p3"
+    );
+    for r in reports {
+        let arm = if r.with_ruins { "with_ruins" } else { "no_ruins" };
+        println!(
+            "{:<17} {:>2} {:<10} {:>3}/{:>3}/{:>3}/{:>3} {:>4} {:>5} {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}%  {:>5.2}->{:>5.2}->{:>5.2}->{:>5.2}",
+            r.preset,
+            r.seed_idx,
+            arm,
+            r.p1_living,
+            r.p2_living,
+            r.p3e_living,
+            r.p3_living,
+            r.ruins_cleared,
+            r.p3_reverse_eng_ideas,
+            r.ret_fire[0] * 100.0,
+            r.ret_fire[1] * 100.0,
+            r.ret_fire[2] * 100.0,
+            r.ret_fire[3] * 100.0,
+            r.rate_shape[0],
+            r.rate_shape[1],
+            r.rate_shape[2],
+            r.rate_shape[3],
+        );
+    }
+
+    println!("\n=== MILL3 AGGREGATE COMPARISON (`with_ruins` vs `no_ruins`, surviving P2->P3 runs) ===");
+    for with_ruins in [true, false] {
+        let arm = if with_ruins { "with_ruins" } else { "no_ruins" };
+        let sub: Vec<_> = reports.iter().filter(|r| r.with_ruins == with_ruins).collect();
+        let alive: Vec<_> = sub.iter().filter(|r| r.p2_living > 0 && r.p3_living > 0).collect();
+        let d = alive.len().max(1) as f32;
+        let mean4 = |f: fn(&&layer3::MillLayer3Report) -> [f32; 4]| {
+            let mut acc = [0.0f32; 4];
+            for r in &alive {
+                let v = f(r);
+                for k in 0..4 {
+                    acc[k] += v[k];
+                }
+            }
+            [acc[0] / d, acc[1] / d, acc[2] / d, acc[3] / d]
+        };
+        let rc = mean4(|r| r.ret_crush);
+        let rf = mean4(|r| r.ret_fire);
+        let rb = mean4(|r| r.ret_bind);
+        let rs = mean4(|r| r.ret_shelter);
+        let bs = mean4(|r| r.rate_shape);
+        let bf = mean4(|r| r.rate_fire);
+        let bb = mean4(|r| r.rate_bind);
+        let bsh = mean4(|r| r.rate_shelter);
+        let p3_rev: u64 = alive.iter().map(|r| r.p3_reverse_eng_ideas).sum();
+        let forg: u64 = sub.iter().map(|r| r.total_forgotten).sum();
+        let cleared: usize = sub.iter().map(|r| r.ruins_cleared).sum();
+        println!(
+            "\n[{}] survived_all_phases={}/{} | ruins_cleared={} | p3_reverse_eng={} | total_forgotten={}",
+            arm, alive.len(), sub.len(), cleared, p3_rev, forg
+        );
+        println!(
+            "  retained ideas [P1 -> P2 -> P3e(8400) -> P3(11200)]:"
+        );
+        println!("    crush  : {:>5.1}% -> {:>5.1}% -> {:>5.1}% -> {:>5.1}%", rc[0]*100.0, rc[1]*100.0, rc[2]*100.0, rc[3]*100.0);
+        println!("    fire   : {:>5.1}% -> {:>5.1}% -> {:>5.1}% -> {:>5.1}%", rf[0]*100.0, rf[1]*100.0, rf[2]*100.0, rf[3]*100.0);
+        println!("    bind   : {:>5.1}% -> {:>5.1}% -> {:>5.1}% -> {:>5.1}%", rb[0]*100.0, rb[1]*100.0, rb[2]*100.0, rb[3]*100.0);
+        println!("    shelter: {:>5.1}% -> {:>5.1}% -> {:>5.1}% -> {:>5.1}%", rs[0]*100.0, rs[1]*100.0, rs[2]*100.0, rs[3]*100.0);
+        println!(
+            "  physical behavior (/1k agent-ticks) [P1 -> P2 -> P3e -> P3]:"
+        );
+        println!("    shape  : {:>5.2} -> {:>5.2} -> {:>5.2} -> {:>5.2}", bs[0], bs[1], bs[2], bs[3]);
+        println!("    fire   : {:>5.2} -> {:>5.2} -> {:>5.2} -> {:>5.2}", bf[0], bf[1], bf[2], bf[3]);
+        println!("    bind   : {:>5.2} -> {:>5.2} -> {:>5.2} -> {:>5.2}", bb[0], bb[1], bb[2], bb[3]);
+        println!("    shelter: {:>5.2} -> {:>5.2} -> {:>5.2} -> {:>5.2}", bsh[0], bsh[1], bsh[2], bsh[3]);
     }
 }
 

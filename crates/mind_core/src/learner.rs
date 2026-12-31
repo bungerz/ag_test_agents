@@ -1444,6 +1444,52 @@ impl AutonomousMind for GrowingIdeaMind {
             .max_by_key(|it| it.cultural_hops)
             .map(|it| (it.origin_body_id, it.origin_gen, it.cultural_hops))
     }
+
+    fn audit_cultural_ideas(&self) -> Vec<(String, bool, u32, u32, f32, u32)> {
+        self.ideas
+            .iter()
+            .filter(|it| it.freshness > 0.15 && it.cultural_hops > 0)
+            .map(|it| {
+                let label = format_idea_label(&self.ideas, it.id, 0);
+                let is_chunk = matches!(it.body, IdeaBody::Chunk(_));
+                (
+                    label,
+                    is_chunk,
+                    it.origin_gen,
+                    it.cultural_hops,
+                    it.reality_score,
+                    it.uses,
+                )
+            })
+            .collect()
+    }
+
+    fn has_retained_template_idx(&self, template_idx: usize) -> bool {
+        if template_idx >= NUM_TEMPLATES {
+            return false;
+        }
+        let target = ActionTemplate::ALL[template_idx];
+        self.ideas
+            .iter()
+            .any(|it| it.freshness > 0.15 && self.idea_contains_template(it.id, target, 0))
+    }
+}
+
+fn format_idea_label(ideas: &[Idea], id: u64, depth_guard: u8) -> String {
+    if depth_guard > 4 {
+        return "...".to_string();
+    }
+    let Some(it) = ideas.iter().find(|x| x.id == id) else {
+        return "?".to_string();
+    };
+    match it.body {
+        IdeaBody::Primitive(t) => format!("{:?}", t),
+        IdeaBody::Chunk([a, b]) => format!(
+            "{} -> {}",
+            format_idea_label(ideas, a, depth_guard + 1),
+            format_idea_label(ideas, b, depth_guard + 1)
+        ),
+    }
 }
 
 #[cfg(test)]
