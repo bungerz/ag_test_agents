@@ -7,6 +7,7 @@ mod layer3;
 mod layer4;
 mod parallel;
 mod runner;
+mod starving;
 mod stats;
 
 use bench::run_speed_bench;
@@ -1094,6 +1095,15 @@ fn print_layer4_summary(reports: &[layer4::Layer4WorldReport], seeds: usize) {
             adults,
             share * 100.0,
             if share >= 0.5 { "PASS" } else { "NULL" }
+        );
+
+        let mut starving = starving::StarvingTotals::default();
+        fsub.iter().for_each(|r| starving.add(&r.starving));
+        println!("\n=== STARVING (`full`) ===");
+        println!("{}", starving.describe());
+        println!(
+            "at least 40% of starving days survived: {}",
+            if starving.survived_share() >= 0.40 { "PASS" } else { "NULL" }
         );
 
         println!("\n=== FACE ASSOCIATION AUDIT (`full`) ===");

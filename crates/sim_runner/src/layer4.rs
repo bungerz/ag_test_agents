@@ -4,6 +4,7 @@
 
 use crate::bridge::{build_audit_provenance, fill_perception, to_world_action};
 use crate::parallel::{run_parallel, SuiteOpts};
+use crate::starving::{StarvingTotals, StarvingTracker};
 use mind_core::{
     Action, AuditProvenance, AutonomousMind, GrowingIdeaMind, MindConfig, Perception,
 };
@@ -62,6 +63,7 @@ pub struct Layer4WorldReport {
     /// Living adults at the end, and how many of them hold at least one learned context.
     pub final_adults: usize,
     pub final_adults_with_context: usize,
+    pub starving: StarvingTotals,
     // Face metrics
     pub mean_known_faces: f64,
     pub mean_pos_faces: f64,
@@ -225,6 +227,7 @@ pub fn run_layer4_world(
     let mut late_agent_ticks = 0u64;
 
     // Layer 4 measurement trackers
+    let mut starving = StarvingTracker::new(MAX_LIVING_BODIES);
     let mut agent_strikes_total = 0u64;
     let mut dist_pos_face_sum = 0.0f64;
     let mut dist_pos_face_cnt = 0u64;
@@ -286,6 +289,7 @@ pub fn run_layer4_world(
                 }
                 _ => {}
             }
+            starving.observe(i, &perceptions[i], act);
             world.bodies[i].last_visible_schema = minds[i].last_executed_template_u8();
             world.apply_agent_action(i, to_world_action(act));
         }
@@ -302,6 +306,7 @@ pub fn run_layer4_world(
             let alive = world.bodies[i].alive;
             is_newborn[i] = false;
             if slot_was_alive[i] && !alive {
+                starving.died(i, world.bodies[i].death_cause == DeathCause::Starvation);
                 match world.bodies[i].death_cause {
                     DeathCause::Starvation => deaths_starvation += 1,
                     DeathCause::Hypothermia => deaths_hypothermia += 1,
@@ -321,6 +326,7 @@ pub fn run_layer4_world(
                 let tel = minds[ev.slot_idx].telemetry();
                 peak_cultural_hops = peak_cultural_hops.max(tel.max_cultural_hops);
             }
+            starving.born(ev.slot_idx);
             minds[ev.slot_idx] = Box::new(GrowingIdeaMind::new_with_config(
                 ev.body_id,
                 ev.generation,
@@ -580,6 +586,7 @@ pub fn run_layer4_world(
         max_cultural_hops: peak_cultural_hops,
         final_adults,
         final_adults_with_context,
+        starving: starving.totals,
         mean_known_faces: known_sum as f64 / denom,
         mean_pos_faces: pos_sum as f64 / denom,
         mean_neg_faces: neg_sum as f64 / denom,
@@ -644,7 +651,7 @@ pub fn layer4_reports_to_json(reports: &[Layer4WorldReport]) -> String {
             0.0
         };
         out.push_str(&format!(
-            "  {{\"preset\":\"{}\",\"seed\":{},\"seed_idx\":{},\"condition\":\"{}\",\"final_living\":{},\"max_living\":{},\"max_generation\":{},\"total_births\":{},\"deaths_starvation\":{},\"deaths_hypothermia\":{},\"deaths_injury\":{},\"deaths_old_age\":{},\"final_body_vec_len\":{},\"early_us\":{:.3},\"late_us\":{:.3},\"coop_fauna\":{},\"coop_boulder\":{},\"anc_chunks\":{},\"max_hops\":{},\"adults\":{},\"adults_with_context\":{},\"known_faces\":{:.2},\"pos_faces\":{:.2},\"neg_faces\":{:.2},\"strikes\":{},\"post_harm_d5\":{:.3},\"pair_repeat\":{:.4},\"sig_a\":{},\"sig_b\":{},\"sig_heard\":{},\"speaker_mi_bits\":{:.5},\"lis_a_app\":{},\"lis_a_ret\":{},\"lis_a_tot\":{},\"lis_b_app\":{},\"lis_b_ret\":{},\"lis_b_tot\":{},\"marks_made\":{},\"active_marked_end\":{},\"marked_near_useful_end\":{},\"unmarked_total_end\":{},\"unmarked_near_useful_end\":{}}}{}\n",
+            "  {{\"preset\":\"{}\",\"seed\":{},\"seed_idx\":{},\"condition\":\"{}\",\"final_living\":{},\"max_living\":{},\"max_generation\":{},\"total_births\":{},\"deaths_starvation\":{},\"deaths_hypothermia\":{},\"deaths_injury\":{},\"deaths_old_age\":{},\"final_body_vec_len\":{},\"early_us\":{:.3},\"late_us\":{:.3},\"coop_fauna\":{},\"coop_boulder\":{},\"anc_chunks\":{},\"max_hops\":{},\"adults\":{},\"adults_with_context\":{},\"starving_survived\":{},\"starving_died\":{},\"starving_died_saw_food\":{},\"dying_ticks\":{},\"dying_ticks_food_in_sight\":{},\"dying_doing\":{:?},\"known_faces\":{:.2},\"pos_faces\":{:.2},\"neg_faces\":{:.2},\"strikes\":{},\"post_harm_d5\":{:.3},\"pair_repeat\":{:.4},\"sig_a\":{},\"sig_b\":{},\"sig_heard\":{},\"speaker_mi_bits\":{:.5},\"lis_a_app\":{},\"lis_a_ret\":{},\"lis_a_tot\":{},\"lis_b_app\":{},\"lis_b_ret\":{},\"lis_b_tot\":{},\"marks_made\":{},\"active_marked_end\":{},\"marked_near_useful_end\":{},\"unmarked_total_end\":{},\"unmarked_near_useful_end\":{}}}{}\n",
             r.preset,
             r.seed,
             r.seed_idx,
@@ -666,6 +673,12 @@ pub fn layer4_reports_to_json(reports: &[Layer4WorldReport]) -> String {
             r.max_cultural_hops,
             r.final_adults,
             r.final_adults_with_context,
+            r.starving.survived,
+            r.starving.died,
+            r.starving.died_saw_food,
+            r.starving.dying_ticks,
+            r.starving.dying_ticks_food_in_sight,
+            r.starving.dying_doing,
             r.mean_known_faces,
             r.mean_pos_faces,
             r.mean_neg_faces,
