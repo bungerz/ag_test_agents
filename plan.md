@@ -122,29 +122,55 @@ Rewritten from the final run above.
 
 > Every future layer obeys [BIBLE.md](BIBLE.md): zero social rules, pre-committed gates, matched-seed ablations, honest reporting.
 
-### Layer 5 — Mutual Dependency, Physical Transfer & Longer Social Credit (Next)
-- **Status:** needs its own plan and pre-committed gates before any code. Candidates (pure nature & general learning only):
-  1. **Physical transfer (`GiveCarried`):** one body can physically hand/transfer the object it carries to an adjacent body (no rules for "sharing", "payment", or "debt" — just hand-to-hand physics, like a mother dropping food to a child).
-  2. **Stronger natural interdependence:** harder physical events/crises where a lone body genuinely struggles (e.g., rich perishable large-prey windfalls requiring help before rot, thermal/injury recovery assisted by proximity/warmth/food transfer, or harsher solo-risk worlds with high cooperative upside).
-  3. **Longer social credit horizon:** extend episodic/delayed credit window (or event-anchored memory) so an action like calling or giving can actually receive credit 5–15 ticks later when a partner arrives or returns a gain.
-  4. **Passing on *when*, not only *what*:** copying should be able to carry the situation an action was seen in, as one general ability for every action.
-  5. **Caring and pride as felt values:** like hunger or closeness, never as instructions.
-  6. **No special rule against babbling or marking.** The earlier idea of "exploration hygiene" would be tinkering. If signals and marks are useless, minds must find that out through learning that works the same for every action.
-- **Pre-committed ablation controls:** `full`, `no_give`, `no_signals`, `no_face_memory`, `no_combined_force`.
-- **What we watch for (zero rules):** does `full` finally beat solo/no-give controls on survival? Do signals acquire non-zero mutual information (`I >> 0.01 bits`)? Do reciprocal pairs/bands persist above chance?
+### Layer 5 — Clear Minds & Knowledge That Outlives People (Next)
+- **Status:** approved plan, pass marks fixed below **before any code**. Development seeds `0-19`; the verdict uses fresh seeds `200-219`, once.
+- **Why this comes before giving (measured on development worlds):** people starve beside food, and they know better. 81% of starving people saw food during their last day, and in about 90% of dying moments they already knew how to find, reach and eat it. They spent 25% of that time on sounds and marks and 2% eating.
+- **Cause: superstition.** An action is credited with everything that ever happened at the same moment and never loses that credit. 74% of plans start with a step that has no real link to the goal.
+- **Best possible case for each idea** (perfect versions in scratch copies, never part of the project; births per matched world, 95%):
 
-### Layer 6 — Modeling Other Minds, Expectations & Collective Choice
+| If people had... | Minds as today (200 worlds) | Clear minds (100 worlds) |
+|---|---|---|
+| Clear minds (rough prototype, 100 worlds) | **+154** (+109 to +202) | – |
+| Everything their parent knew, from birth | **+253** (+202 to +306) | **+78** (+31 to +125) |
+| Perfect handing over of food | +1 (−29 to +31) | −6 (−55 to +42) |
+| Perfect sharing of energy | −36 (−65 to −9) | −70 (−112 to −30) |
+| Only knowing *when* an action works | +13 (−6 to +32) | −6 (−24 to +12) |
+
+- **What we add (general learning only, never naming an action, an object or a goal):**
+  1. **Learning what really causes what:** an action causes something only as far as it happens more often with the action than without it. A plan is worth its goal times the chance that its steps work. This removes `wanted_effects_for`, a list we had written by hand.
+  2. **Tracing what still makes people starve beside food.** In the prototype, picking up and putting down rose from 10% to 35% of dying time. Fixed only if a failing test shows a general flaw in learning.
+  3. **Watching as a weaker form of living:** what visibly happens around a watched person goes into the same tallies as one's own life, at half weight. Failures count too. Inner states such as hunger are never visible.
+- **Pre-committed verdicts (seeds `200-219`, 200 worlds per condition):**
+  1. **Correctness:** all tests pass, zero warnings, replay bit-identical. Required.
+  2. **Limits:** speed gate under `180 s`, memory bounds hold. Required.
+  3. **Clear minds:** Layer 4 `full` is BETTER than before on the paired test, **and** at least 40% of starving days are survived (33% today, 43% in the prototype). PASS or NULL.
+  4. **Knowledge outlives people:** Layer 3 `full` is BETTER than `no_copying` (no clear difference today). PASS or NULL.
+  5. **All Layer 1-4 gates and the survival gate:** reported as they fall, thresholds unchanged.
+- **What may look worse, said in advance:** adults holding a learned *when* fell from 10% to 2% in the prototype; more people alive may keep the flat-speed gates failing; the harshest lands may stay empty.
+
+### Layer 6 — Needing Each Other: Nature, Giving, Caring & Pride
+- **Status:** needs its own plan and pre-committed gates. It comes after Layer 5 because even perfect giving changes nothing in a nature where one person alone is enough.
+- **Candidates (pure nature & general learning only):**
+  1. **Stronger natural interdependence:** things worth doing that one body cannot do alone (e.g. large prey that rots before one person can use it, or recovery helped by warmth and food from others).
+  2. **Physical transfer:** one body can hand the object it carries to an adjacent body. No rules for sharing, payment or debt.
+  3. **Caring and pride as felt values:** like hunger or closeness, never as instructions.
+  4. **Longer credit:** an action like calling or giving can receive credit 5-15 ticks later.
+- **No special rule against babbling or marking.** If signals and marks are useless, minds must find that out through learning that works the same for every action.
+- **Ablation controls:** `full`, `no_give`, `no_signals`, `no_face_memory`, `no_combined_force`.
+- **What we watch for (zero rules):** does `full` beat `no_give` on survival? Do signals acquire non-zero mutual information (`I >> 0.01 bits`)? Do pairs or bands persist above chance?
+
+### Layer 7 — Modeling Other Minds, Expectations & Collective Choice
 - **What we add (general cognition only):**
   1. **Predicting specific others:** compact expectation memory of what a familiar face tends to do next (e.g. give, strike, leave, move toward food).
   2. **Expectation-violation feelings:** wire `anger`, `unfairness`, and `pride` cleanly to *broken expectations* (e.g. helping someone who strikes you, or losing food you carried) — strictly raw feeling intensity, never directives.
   3. **Weighing multiple voices:** allow a mind to integrate several heard signals/postures in the same window before committing to move or act.
 - **What finally becomes possible to observe:** pushback against bullies (multiple victims turning on one aggressor), voluntary following of skilled/reliable individuals, early **leaders vs consensus vs voting** — or completely unfamiliar governance forms.
 
-### Layer 7 — Live Visual Viewer (Sim / Game Foundation)
+### Layer 8 — Live Visual Viewer (Sim / Game Foundation)
 - **What we build:** a fast, lightweight local/web viewer reading deterministic replay snapshots (zero simulation logic duplicated in the UI).
 - **Features:** live world map (terrain, seasons, fires, shelters, ruins, surface marks, bodies), click-a-person inspector (DNA, feelings, active ideas, face memory, lineage), emergent **signal decoder** (context histograms per sound token), and cultural family trees.
 
-### Layer 8+ — Open-Ended Invention & Civilization Horizon
+### Layer 9+ — Open-Ended Invention & Civilization Horizon
 - Richer composable materials and physical tools (beyond current shaping/binding).
 - Multi-token durable surface marks (true external memory / proto-libraries that outlast generations and survive dark ages).
 - Long 100+ generation runs across diverse continents/biomes, testing whether agriculture, specialization, settlements, trade, law, or novel social systems emerge organically.
@@ -158,5 +184,5 @@ When picking this project back up in a new session:
 2. Run `cargo test --workspace` (expect **57/57 PASS**, zero warnings, First Rule audit clean).
 3. Run the speed gate check if touching hot loops (`cargo run --release -p sim_runner -- --bench-speed`).
    Compare builds with `--seeds 20 --only full --json-out x.json` and `--compare before.json after.json`. Three seeds are too few to read survival. Seeds `100-119` are used up; take new ones for the next verdict.
-4. Pick up at **Layer 5** above — design and pre-commit its exact success gates **before** editing code.
+4. Pick up at **Layer 5** above. Its pass marks are fixed; do not change them.
 5. Remember to stay honest: if a layer stays `NULL`, report it plainly and ask what's missing in nature or learning rather than tweaking knobs.
