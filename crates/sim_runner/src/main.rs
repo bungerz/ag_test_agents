@@ -8,6 +8,7 @@ mod layer4;
 mod layer5;
 mod replay_export;
 mod runner;
+mod v2_culture;
 mod v2_suite;
 
 use bench::run_speed_bench;
@@ -25,8 +26,10 @@ use runner::{reports_to_json, run_layer1_suite, MindKind};
 use std::collections::HashMap;
 use std::env;
 use std::fs;
+use v2_culture::{print_v2_culture_summary, run_v2_culture_suite};
 use v2_suite::{
-    print_v2_multigen_summary, print_v2_summary, run_v2_multigen_only, run_v2_suite,
+    print_v2_comm_summary, print_v2_multigen_summary, print_v2_summary, run_v2_comm_only,
+    run_v2_multigen_only, run_v2_suite,
 };
 
 fn main() {
@@ -153,6 +156,16 @@ fn main() {
             let (am, wm) = run_v2_multigen_only(v2_seeds);
             print_v2_multigen_summary(&am, &wm, v2_seeds);
         }
+        Some("v2-comm") => {
+            let v2_seeds = if seeds > 1 { seeds } else { 5 };
+            let comm = run_v2_comm_only(v2_seeds);
+            print_v2_comm_summary(&comm, v2_seeds);
+        }
+        Some("v2-culture") => {
+            let v2_seeds = if seeds > 1 { seeds } else { 5 };
+            let rep = run_v2_culture_suite(v2_seeds);
+            print_v2_culture_summary(&rep);
+        }
         Some("mill") => {
             let mill = run_mill_principle_suite();
             print_mill_summary(&mill);
@@ -172,7 +185,7 @@ fn main() {
 
     if !bench_speed && suite.is_none() && export_replay.is_none() {
         eprintln!(
-            "Usage: sim_runner [--bench-speed] [--suite layer1|layer2|layer3|layer4|layer5|v2|v2-multigen|mill|mill3 --worlds 10 --seeds 1] [--json-out path] [--export-replay path]"
+            "Usage: sim_runner [--bench-speed] [--suite layer1|layer2|layer3|layer4|layer5|v2|v2-multigen|v2-comm|v2-culture|mill|mill3 --worlds 10 --seeds 1] [--json-out path] [--export-replay path]"
         );
     }
 }

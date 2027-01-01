@@ -2707,5 +2707,359 @@ fn v2_delayed_cue_conditioning_learns_two_step_cue_move_reward() {
     );
 }
 
+#[test]
+fn v2_scene_shift_distinguishes_locomotion_from_dead_self_loop_and_persists_heading() {
+    let mut full = MacroHumanMind::new();
+    let mut no_mom = MacroHumanMind::new_with_config(MacroMindConfig {
+        enable_search_momentum: false,
+        ..MacroMindConfig::default()
+    });
+
+    let dirs: [(f32, f32); 4] = [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)];
+    let landmarks: [(usize, f32, f32); 3] = [(101, 12.0, 4.0), (102, -9.0, 11.0), (103, 5.0, -14.0)];
+    let make_entities = |px: f32, py: f32| -> Vec<PerceivedEntity> {
+        landmarks
+            .iter()
+            .map(|&(h, lx, ly)| {
+                let dx = lx - px;
+                let dy = ly - py;
+                let d = (dx * dx + dy * dy).sqrt().max(0.1);
+                PerceivedEntity {
+                    handle: h,
+                    dist_norm: (d / 20.0).clamp(0.05, 1.5),
+                    dir: [dx / d, dy / d],
+                    features: [0.2; ENTITY_FEAT_DIM],
+                    ..Default::default()
+                }
+            })
+            .collect()
+    };
+    let move_opts: Vec<ActionOption> = (0..4)
+        .map(|p| ActionOption {
+            verb: 9,
+            target_slot: None,
+            param: p,
+        })
+        .collect();
+
+    let mut tick = 1u64;
+    // Equalize model uses across all 4 headings on both minds (moving in an open field).
+    let (mut fx, mut fy) = (0.0f32, 0.0f32);
+    for round in 0..4 {
+        for p in 0..4usize {
+            let obs = UniversalObservation {
+                tick,
+                age_ratio: 0.10,
+                homeostasis: [0.40, 0.85, 0.90, 0.85],
+                feelings: FeelingSignals {
+                    comfort: 0.65,
+                    curiosity: 0.15,
+                    ..Default::default()
+                },
+                entities: make_entities(fx, fy),
+                options: vec![move_opts[p]],
+                ..Default::default()
+            };
+            let _ = full.decide(&obs, tick * 17 + round as u64);
+            let _ = no_mom.decide(&obs, tick * 17 + round as u64);
+            fx += dirs[p].0;
+            fy += dirs[p].1;
+            tick += 1;
+            let next = UniversalObservation {
+                tick,
+                age_ratio: 0.10,
+                homeostasis: [0.40, 0.85, 0.90, 0.85],
+                feelings: FeelingSignals {
+                    comfort: 0.65,
+                    curiosity: 0.15,
+                    ..Default::default()
+                },
+                entities: make_entities(fx, fy),
+                ..Default::default()
+            };
+            full.observe_outcome(&next);
+            no_mom.observe_outcome(&next);
+        }
+    }
+
+    // Free choice across 28 ticks: `full` must sustain straight-line streaks via inertial persistence,
+    // while `no_mom` wanders randomly.
+    let (mut px_f, mut py_f) = (0.0f32, 0.0f32);
+    let (mut px_n, mut py_n) = (0.0f32, 0.0f32);
+    let mut prev_f: Option<usize> = None;
+    let mut prev_n: Option<usize> = None;
+    let mut repeats_f = 0usize;
+    let mut repeats_n = 0usize;
+    let mut streak_f = 0usize;
+    let mut max_streak_f = 0usize;
+
+    for step in 0..28u64 {
+        let obs_f = UniversalObservation {
+            tick,
+            age_ratio: 0.12,
+            homeostasis: [0.38, 0.85, 0.90, 0.85],
+            feelings: FeelingSignals {
+                comfort: 0.60,
+                curiosity: 0.15,
+                ..Default::default()
+            },
+            entities: make_entities(px_f, py_f),
+            options: move_opts.clone(),
+            ..Default::default()
+        };
+        let obs_n = UniversalObservation {
+            entities: make_entities(px_n, py_n),
+            ..obs_f.clone()
+        };
+        let cf = full.decide(&obs_f, 7777 + step * 97);
+        let cn = no_mom.decide(&obs_n, 7777 + step * 97);
+
+        if prev_f == Some(cf) {
+            repeats_f += 1;
+            streak_f += 1;
+            max_streak_f = max_streak_f.max(streak_f);
+        } else {
+            streak_f = 1;
+        }
+        if prev_n == Some(cn) {
+            repeats_n += 1;
+        }
+        prev_f = Some(cf);
+        prev_n = Some(cn);
+
+        px_f += dirs[cf].0;
+        py_f += dirs[cf].1;
+        px_n += dirs[cn].0;
+        py_n += dirs[cn].1;
+        tick += 1;
+
+        let next_f = UniversalObservation {
+            tick,
+            age_ratio: 0.12,
+            homeostasis: [0.38, 0.85, 0.90, 0.85],
+            feelings: FeelingSignals {
+                comfort: 0.60,
+                curiosity: 0.15,
+                ..Default::default()
+            },
+            entities: make_entities(px_f, py_f),
+            ..Default::default()
+        };
+        let next_n = UniversalObservation {
+            entities: make_entities(px_n, py_n),
+            ..next_f.clone()
+        };
+        full.observe_outcome(&next_f);
+        no_mom.observe_outcome(&next_n);
+    }
+
+    assert!(
+        max_streak_f >= 4 && repeats_f >= 16,
+        "full mind must sustain straight-line search persistence (max_streak={max_streak_f}, repeats={repeats_f}/27)"
+    );
+    assert!(
+        repeats_f > repeats_n + 5,
+        "search persistence must cleanly beat no_search_mom ablation (full={repeats_f}, no_mom={repeats_n})"
+    );
+
+    // Reward override: teach a positive food interaction (`verb 0` on a distinct entity),
+    // then verify it immediately overrides active search momentum.
+    let mut food_feat = [0.05f32; ENTITY_FEAT_DIM];
+    food_feat[4] = 0.95;
+    for k in 0..4u64 {
+        let mut ents = make_entities(px_f, py_f);
+        ents.push(PerceivedEntity {
+            handle: 555,
+            dist_norm: 0.05,
+            dir: [0.0, 0.0],
+            features: food_feat,
+            ..Default::default()
+        });
+        let fslot = (ents.len() - 1) as u16;
+        let obs = UniversalObservation {
+            tick,
+            age_ratio: 0.12,
+            homeostasis: [0.38, 0.85, 0.90, 0.85],
+            feelings: FeelingSignals {
+                comfort: 0.60,
+                ..Default::default()
+            },
+            entities: ents.clone(),
+            options: vec![ActionOption {
+                verb: 0,
+                target_slot: Some(fslot),
+                param: 0,
+            }],
+            ..Default::default()
+        };
+        let _ = full.decide(&obs, 9000 + k);
+        tick += 1;
+        full.observe_outcome(&UniversalObservation {
+            tick,
+            age_ratio: 0.12,
+            homeostasis: [0.75, 0.85, 0.90, 0.85],
+            feelings: FeelingSignals {
+                comfort: 0.85,
+                ..Default::default()
+            },
+            entities: ents,
+            ..Default::default()
+        });
+    }
+
+    // Re-arm search momentum with 1 scene-shifting step, then offer food alongside move options.
+    let step_obs = UniversalObservation {
+        tick,
+        age_ratio: 0.12,
+        homeostasis: [0.38, 0.85, 0.90, 0.85],
+        feelings: FeelingSignals {
+            comfort: 0.60,
+            ..Default::default()
+        },
+        entities: make_entities(px_f, py_f),
+        options: vec![move_opts[0]],
+        ..Default::default()
+    };
+    let _ = full.decide(&step_obs, 9101);
+    px_f += 1.0;
+    tick += 1;
+    full.observe_outcome(&UniversalObservation {
+        entities: make_entities(px_f, py_f),
+        tick,
+        ..step_obs
+    });
+
+    let mut ents = make_entities(px_f, py_f);
+    ents.push(PerceivedEntity {
+        handle: 556,
+        dist_norm: 0.05,
+        dir: [0.0, 0.0],
+        features: food_feat,
+        ..Default::default()
+    });
+    let fslot = (ents.len() - 1) as u16;
+    let mut mixed_opts = move_opts.clone();
+    mixed_opts.push(ActionOption {
+        verb: 0,
+        target_slot: Some(fslot),
+        param: 0,
+    });
+    let choice = full.decide(
+        &UniversalObservation {
+            tick,
+            age_ratio: 0.12,
+            homeostasis: [0.38, 0.85, 0.90, 0.85],
+            feelings: FeelingSignals {
+                comfort: 0.60,
+                ..Default::default()
+            },
+            entities: ents,
+            options: mixed_opts.clone(),
+            ..Default::default()
+        },
+        9202,
+    );
+    assert_eq!(
+        mixed_opts[choice].verb, 0,
+        "positive food reward must immediately override inertial search momentum"
+    );
+}
+
+#[test]
+fn v2_dead_self_loop_without_scene_shift_still_attenuates_under_deficit() {
+    let mut mind = MacroHumanMind::new();
+    let static_scene = |t: u64| -> Vec<PerceivedEntity> {
+        vec![
+            PerceivedEntity {
+                handle: 201,
+                dist_norm: 0.40,
+                dir: [1.0, 0.0],
+                features: [0.2; ENTITY_FEAT_DIM],
+                ..Default::default()
+            },
+            PerceivedEntity {
+                handle: 202,
+                dist_norm: 0.60,
+                dir: [0.0, 1.0],
+                features: [0.3; ENTITY_FEAT_DIM],
+                ..Default::default()
+            },
+            PerceivedEntity {
+                handle: 203,
+                dist_norm: 0.50,
+                dir: [-1.0, 0.0],
+                features: [0.4; ENTITY_FEAT_DIM],
+                ..Default::default()
+            },
+            // One wandering background entity must NOT fool optic-flow into thinking the agent moved.
+            PerceivedEntity {
+                handle: 204,
+                dist_norm: 0.30 + ((t % 3) as f32) * 0.15,
+                dir: [0.0, -1.0],
+                features: [0.5; ENTITY_FEAT_DIM],
+                ..Default::default()
+            },
+        ]
+    };
+
+    let dead_opt = ActionOption {
+        verb: 6,
+        target_slot: None,
+        param: 0,
+    };
+    let fresh_opt = ActionOption {
+        verb: 9,
+        target_slot: None,
+        param: 1,
+    };
+
+    for t in 0..8u64 {
+        let obs = UniversalObservation {
+            tick: t * 2,
+            age_ratio: 0.10,
+            homeostasis: [0.35, 0.85, 0.90, 0.85],
+            feelings: FeelingSignals {
+                comfort: 0.55,
+                curiosity: 0.20,
+                ..Default::default()
+            },
+            entities: static_scene(t * 2),
+            options: vec![dead_opt],
+            ..Default::default()
+        };
+        let _ = mind.decide(&obs, 4000 + t);
+        mind.observe_outcome(&UniversalObservation {
+            tick: t * 2 + 1,
+            entities: static_scene(t * 2 + 1),
+            ..obs
+        });
+    }
+
+    let mut chose_fresh = 0usize;
+    for k in 0..10u64 {
+        let obs = UniversalObservation {
+            tick: 30 + k,
+            age_ratio: 0.10,
+            homeostasis: [0.35, 0.85, 0.90, 0.85],
+            feelings: FeelingSignals {
+                comfort: 0.55,
+                curiosity: 0.20,
+                ..Default::default()
+            },
+            entities: static_scene(30 + k),
+            options: vec![dead_opt, fresh_opt],
+            ..Default::default()
+        };
+        if mind.decide(&obs, 5000 + k * 31) == 1 {
+            chose_fresh += 1;
+        }
+    }
+    assert_eq!(
+        chose_fresh, 10,
+        "dead zero-effect self-loop with stationary background must attenuate under deficit (chose_fresh={chose_fresh}/10)"
+    );
+}
+
+
 
 

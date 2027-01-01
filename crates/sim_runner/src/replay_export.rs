@@ -71,7 +71,7 @@ fn export_wilderness_replay(out: &mut String) {
     out.push_str("{\"w\":48,\"h\":48,\"frames\":[");
     let mut first_frame = true;
 
-    for t in 0..480u64 {
+    for t in 0..2400u64 {
         world.begin_tick();
         let blen = world.bodies.len();
         let mut living = 0usize;
@@ -105,7 +105,7 @@ fn export_wilderness_replay(out: &mut String) {
             minds[i].observe_outcome(&obs[i]);
         }
 
-        if t % 4 == 0 {
+        if t % 16 == 0 {
             if !first_frame {
                 out.push(',');
             }
@@ -429,16 +429,38 @@ fn export_migration_series(out: &mut String) {
     out.push(']');
 }
 
-/// Runs deterministic Wilderness, MacroArena, and Migration A->B simulations and writes compact JSON.
+/// Runs deterministic Wilderness (2400t), MacroArena, Migration A->B, and Cultural Divergence
+/// simulations and writes compact JSON for `v2_replay_viewer.html`.
 pub fn export_v2_replay(path: &str) {
-    let mut buf = String::with_capacity(262_144);
+    let mut buf = String::with_capacity(327_680);
     buf.push_str("{\"wilderness\":");
     export_wilderness_replay(&mut buf);
     buf.push_str(",\"arena\":");
     export_arena_replay(&mut buf);
     buf.push_str(",\"migration\":");
     export_migration_series(&mut buf);
+    let cul = crate::v2_culture::run_v2_culture_suite(1);
+    let _ = write!(
+        buf,
+        ",\"culture\":{{\"biome_a\":\"{}\",\"biome_b\":\"{}\",\"between_jsd\":{:.5},\"within_jsd\":{:.5},\"between_sal_dist\":{:.5},\"within_sal_dist\":{:.5},\"migrant_pre_surp\":{:.3},\"migrant_peak_surp\":{:.3},\"native_peak_surp\":{:.3},\"contact_early_jsd\":{:.5},\"contact_late_jsd\":{:.5}}}",
+        cul.biome_a,
+        cul.biome_b,
+        cul.between_verb_jsd,
+        cul.within_control_verb_jsd,
+        cul.between_salience_cos_dist,
+        cul.within_control_salience_cos_dist,
+        cul.pre_mig_migrant_surprise,
+        cul.post_contact_migrant_peak_surprise,
+        cul.post_contact_native_peak_surprise,
+        cul.contact_early_jsd,
+        cul.contact_late_jsd,
+    );
     buf.push('}');
+    if let Some(parent) = std::path::Path::new(path).parent() {
+        if !parent.as_os_str().is_empty() {
+            let _ = fs::create_dir_all(parent);
+        }
+    }
     fs::write(path, &buf).expect("failed to write replay JSON");
     println!("Exported v2 replay JSON ({} bytes) to {}", buf.len(), path);
 }

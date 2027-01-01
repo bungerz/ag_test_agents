@@ -29,6 +29,7 @@ const VAL_CACHE_CAP: usize = 128;
 const VAL_CACHE_MASK: usize = VAL_CACHE_CAP - 1;
 const SELF_VAL_CACHE_CAP: usize = 64;
 const SELF_VAL_CACHE_MASK: usize = SELF_VAL_CACHE_CAP - 1;
+const SCENE_TRACK_CAP: usize = 8;
 
 /// Feature toggles for matched-seed scientific ablations.
 #[derive(Clone, Copy, Debug)]
@@ -40,6 +41,7 @@ pub struct MacroMindConfig {
     pub enable_face_models: bool,
     pub enable_salience: bool,
     pub enable_spawn_causality: bool,
+    pub enable_search_momentum: bool,
 }
 
 impl Default for MacroMindConfig {
@@ -52,6 +54,7 @@ impl Default for MacroMindConfig {
             enable_face_models: true,
             enable_salience: true,
             enable_spawn_causality: true,
+            enable_search_momentum: true,
         }
     }
 }
@@ -250,6 +253,12 @@ pub struct MacroHumanMind {
     /// Pre-action nearby inanimate entity handles (`dist_band <= 1`) for object-transformation detection.
     prev_near_handles: [usize; 12],
     prev_near_len: u8,
+    /// Pre-action inanimate scene snapshot `(handle, packed_rel)` for optic-flow shift detection.
+    prev_scene: [(usize, u32); SCENE_TRACK_CAP],
+    prev_scene_len: u8,
+    /// Active targetless scene-shifting action `(verb, param_bucket)` and remaining persistence ticks.
+    search_action: (u8, u8),
+    search_ttl: u8,
     // Cognitive state & telemetry
     surprise_ema: f32,
     habit_fires: u64,
@@ -330,6 +339,10 @@ impl MacroHumanMind {
             prev_target_dist: 1.0,
             prev_near_handles: [0; 12],
             prev_near_len: 0,
+            prev_scene: [(0, 0); SCENE_TRACK_CAP],
+            prev_scene_len: 0,
+            search_action: (0, 0),
+            search_ttl: 0,
             surprise_ema: 0.12,
             habit_fires: 0,
             routine_fires: 0,
@@ -1259,6 +1272,47 @@ impl MacroHumanMind {
     #[inline]
     fn self_loop_count(&self, verb: u8, pb: u8) -> u16 {
         self.self_loop_counts[(verb & 15) as usize][(pb & 15) as usize] as u16
+    }
+
+    #[inline]
+    fn pack_scene_rel(e: &PerceivedEntity) -> u32 {
+        let dq = (e.dist_norm.clamp(0.0, 2.0) * 16.0) as u32;
+        let dxq = ((e.dir[0].clamp(-1.0, 1.0) + 1.0) * 16.0) as u32;
+        let dyq = ((e.dir[1].clamp(-1.0, 1.0) + 1.0) * 16.0) as u32;
+        (dq & 0xFF) | ((dxq & 0xFF) << 8) | ((dyq & 0xFF) << 16)
+    }
+
+    /// Checks whether the majority of tracked inanimate entities shifted relative coordinates
+    /// between pre-action and post-action observations (domain-agnostic optic-flow proprioception).
+    #[inline]
+    fn scene_shifted_from_prev(&self, entities: &[PerceivedEntity]) -> (bool, u64) {
+        let n = self.prev_scene_len as usize;
+        if n == 0 {
+            return (false, 0);
+        }
+        let mut same = 0usize;
+        let mut moved = 0usize;
+        let mut mix = 0xcbf29ce484222325u64;
+        for &(h, prev_rel) in &self.prev_scene[..n] {
+            let mut matched_same = false;
+            for e in entities {
+                if !e.is_agent && e.handle == h {
+                    let next_rel = Self::pack_scene_rel(e);
+                    mix ^= (h as u64) ^ ((next_rel as u64) << 24);
+                    mix = mix.wrapping_mul(0x100000001b3);
+                    if next_rel == prev_rel {
+                        matched_same = true;
+                    }
+                    break;
+                }
+            }
+            if matched_same {
+                same += 1;
+            } else {
+                moved += 1;
+            }
+        }
+        (moved > same, mix)
     }
 
     #[inline]
@@ -2405,10 +2459,27 @@ impl UniversalMind for MacroHumanMind {
                     0.0
                 };
 
+                // Gentle inertial search persistence for targetless scene-shifting exploration.
+                let momentum_adj = if self.config.enable_search_momentum
+                    && self.search_ttl > 0
+                    && t_cid == 0
+                    && (opt.verb, pb) == self.search_action
+                    && imm_val >= -0.02
+                {
+                    0.09
+                } else {
+                    0.0
+                };
+
                 h = mix64(h.wrapping_add(oi as u64 + 19));
                 let noise = ((h >> 40) as f32) * (1.0 / (1u64 << 24) as f32) * 0.06;
-                let total_score =
-                    imm_val + rollout_val + face_adj + cue_adj + curios_w * uncertainty + noise;
+                let total_score = imm_val
+                    + rollout_val
+                    + face_adj
+                    + cue_adj
+                    + momentum_adj
+                    + curios_w * uncertainty
+                    + noise;
                 if total_score > best_score {
                     best_score = total_score;
                     best_oi = oi;
@@ -2452,6 +2523,17 @@ impl UniversalMind for MacroHumanMind {
                 }
             }
             self.prev_near_len = n as u8;
+        }
+        self.prev_scene_len = 0;
+        if t_cid == 0 {
+            let mut n = 0usize;
+            for e in &obs.entities {
+                if !e.is_agent && n < SCENE_TRACK_CAP {
+                    self.prev_scene[n] = (e.handle, Self::pack_scene_rel(e));
+                    n += 1;
+                }
+            }
+            self.prev_scene_len = n as u8;
         }
         self.has_prev = true;
 
@@ -2654,13 +2736,33 @@ impl UniversalMind for MacroHumanMind {
             }
         }
 
-        // Update targetless self-loop tracker.
+        // Update targetless self-loop & optic-flow search-persistence tracker.
         if self.prev_key.target_concept == 0 {
-            if next_self_proto == self.prev_self_proto && realized_val <= 0.01 {
+            let (scene_shifted, scene_mix) = self.scene_shifted_from_prev(&next.entities);
+            if next_self_proto == self.prev_self_proto && !scene_shifted && realized_val <= 0.01 {
                 self.record_self_loop(self.prev_key.verb, self.prev_key.param_bucket);
+                if (self.prev_key.verb, self.prev_key.param_bucket) == self.search_action {
+                    self.search_ttl = 0;
+                }
             } else {
                 self.reset_self_loop(self.prev_key.verb, self.prev_key.param_bucket);
+                if scene_shifted
+                    && next_self_proto == self.prev_self_proto
+                    && realized_val.abs() <= 0.04
+                {
+                    let act = (self.prev_key.verb, self.prev_key.param_bucket);
+                    if act != self.search_action || self.search_ttl == 0 {
+                        self.search_action = act;
+                        self.search_ttl = 5 + ((next.tick ^ scene_mix) % 6) as u8;
+                    } else {
+                        self.search_ttl = self.search_ttl.saturating_sub(1);
+                    }
+                } else {
+                    self.search_ttl = 0;
+                }
             }
+        } else {
+            self.search_ttl = 0;
         }
 
         // Update decoupled ambient cue statistics and decay/latch working-memory echo.

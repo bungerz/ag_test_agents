@@ -1,7 +1,7 @@
 # plan.md — Living Master Roadmap & Honest Ledger
 
 > See [BIBLE.md](BIBLE.md) for the non-negotiable First Rule, Mill Principle, architecture boundaries, and scientific honesty contract.
-> **Repository:** `https://github.com/bungerz/ag_test_agents.git` (`origin/main`) — Phase 1 (Layers 0–5, `2e92c7d`), Phase 2 (Macro-Human v2: 2.0–2.4, `ba1e66b`), Phase 3.1 (`04d0b20`), Phase 3.2 (`26510ed`), Phase 3.3 (`a0cc22c`), and Phase 3.4 (Two-Ear Directional Acoustics, 2-Step Delayed Cue Conditioning, Survival-Deficit Hygiene & Mortality Diagnostics) complete.
+> **Repository:** `https://github.com/bungerz/ag_test_agents.git` (`origin/main`) — Phase 1 (Layers 0–5, `2e92c7d`), Phase 2 (Macro-Human v2: 2.0–2.4, `ba1e66b`), Phase 3.1 (`04d0b20`), Phase 3.2 (`26510ed`), Phase 3.3 (`a0cc22c`), Phase 3.4 (`f0ba705`), and Phase 4 (4A Optic-Flow Search Persistence, 4B World 5 `CoopFrontierEnv` Gate 9A, 4C Isolated-Biome Cultural Divergence Gate 9B & 2,400t Replay) complete.
 
 ---
 
@@ -233,30 +233,44 @@
   - **Gate 7 — World 1 Multi-Gen Wilderness (`10` presets, `3,600t`): FAIL** — `full` `0/10` persisted, **`births=93`** *(now beats ALL ablations: `no_spawn_caus` `87`, `no_routines` `90`, `no_social_obs` `85`, `random` `45`!)*, **`deaths=274/0/9/10` (`S/H/I/O` — 93.5% Starvation, 0% Hypothermia, 3% Injury, 10 Old Age!)**, `rout=4,266`, `speed=15.05 µs/at`.
   - **Gate 8 — World 4 Asymmetric Crisis Frontier (`1,200t`, `10` seeds): PASS (`1.51× >= 1.50×`, `MI` `NULL`)** — `full` `69.7t` (`4` births, `877` windfalls, **`cues=229`** up 3.8×, `MI=0.00119` `NULL`; trails `no_cue_stream` `74.3t`, `no_marks` `94.1t`, `no_signals` `115.7t`).
 
+### Phase 4 (4A + 4B + 4C) — Optic-Flow Search Persistence, Cooperative Frontier (World 5) & Isolated-Biome Cultural Divergence (COMPLETE)
+- **Built (zero domain hacks, zero social rules, zero post-benchmark behavioral knob tinkering):**
+  - **4A — Optic-Flow Scene-Shift Detection & Inertial Search Persistence (`crates/mind_core/src/v2/macro_mind.rs`, `v2_invariants.rs`, `v2_suite.rs`):** added domain-agnostic inanimate scene tracking (`prev_scene: [(usize, u32); 8]`, `pack_scene_rel`, `scene_shifted_from_prev` checking strict majority `moved > same`, immune to a single wandering creature while distinguishing real locomotion from wall bumps or dead signals); fixed targetless `self_loop_counts` misclassification; added `MacroMindConfig::enable_search_momentum` (`+0.09` gentle inertial bonus for `5..=10` ticks when `scene_shifted && next_self_proto == prev_self_proto && |realized_val| <= 0.04`), `no_search_mom` ablation in Wilderness Multi-Gen, and 2 unit invariants (`62/62`).
+  - **4B — World 5 Cooperative Partial-Observability Frontier (`crates/env_v2/src/coop_frontier.rs`, `env_v2_invariants.rs`, `v2_suite.rs`, `--suite v2-comm`):** built `CoopFrontierEnv` combining rotating heavy cooperative-only quarry physics (`>= 2` distinct bodies extracting within 2 ticks -> `+0.42` energy + `1` food each; solo yields `0`), roaming hazards, scant Base Camp emergency forage (`+0.014` vs `-0.020` burn), symmetric next-tick two-ear directional acoustics (`ambient_cues[0..6]`), optional reproduction (`MAX_COOP_POP = 32`), deterministic `state_hash()`, and **Gate 9A**.
+  - **4C — Isolated-Biome Cultural Divergence & Long-Horizon Replay (`crates/sim_runner/src/v2_culture.rs`, `replay_export.rs`, `main.rs`, `--suite v2-culture`):** built **Gate 9B** comparing isolated cohorts with identical DNA and blank-at-birth `MacroHumanMind` across `ColdSteppe` vs `LushRiver` plus an independent `LushRiver #2` matched-biome control (measuring strictly isolated 14-verb Jensen-Shannon Divergence, learned salience cosine distance, and 360-tick cross-biome adult contact shock & drift), added 2 unit invariants (`65/65` total), and extended `--export-replay` to 2,400 ticks (5 seasonal years) + cultural divergence JSON (`1.25 MB`, `91` Wilderness frames, `150` Arena frames, `85` Migration points).
+- **Verified Phase 4 Scorecard (`--bench-speed --suite v2 --seeds 10` & `--suite v2-culture --seeds 5`, zero knob tinkering):**
+  - **Gate 1 — Architecture, Tests, Audits & Phase 1 Speed: PASS** — **`65/65 PASS`**, **0 compiler warnings**, both static audits clean; Phase 1 Speed Gate **`9.71 µs/at` (`116.5 s < 180.0 s`) — PASS**.
+  - **Gate 2 — World 2 Alien Chemistry: PASS** — **`10.70×`** *(up from `9.29×`!)* (`247.1t` vs `78.7t` `no_salience` vs `23.1t` Random; salience `f[4]=2.91, f[11]=1.15, f[9]=1.09, f[14]=2.94` vs `0.66`).
+  - **Gate 3 — Test 4 Cross-World "Second Nature" Migration (`A -> B`): PASS (5/5)** — late-A habit **`59.9% → 8.3%`** early-B, peak surprise `5.31×` (`0.112 → 0.592`), Adults `-9.30 → +4.22`, Newborns `+17.52 → +49.82`.
+  - **Gate 4 — World 1 Wilderness Zero-Domain Transfer: PASS** — **`563.9t`** (**`5,037` eats** — all-time high!, `14.4%` habits, **`1.76× >= 1.50×`**), speed **`13.19 µs/at < 15.0`**.
+  - **Gate 5 — World 3 Macro Social Arena (Exploratory): PASS** — `full` **`779.8t`** (`12.1×` Random), **`coop=4,228`**, `give=5,413`, **`recip=702`**, `strikes=6,071`, `MI=0.00010 bits`.
+  - **Gate 6 — World 3 Multi-Gen Culture & Turnover (`2,400t`, `10` seeds): PASS** — `10/10` persisted, `16.5` pop, `641` births, `max_gen=6`, `coop=15,274 (gen1+=12,913)`, **`gen1_surv=585.2t`** *(beats `no_social_obs` `532.6t` by +52.6t)*.
+  - **Gate 7 — World 1 Multi-Gen Wilderness (`10` presets, `3,600t`): FAIL** — `full` `0/10` persisted, `92` births (`max_gen=3`, beats `no_search_mom` `85` / `max_gen=2`, trails `no_routines` `103` & `no_social_obs` `99`), `deaths=272/0/7/13`, `rout=5,820`, `speed=15.76 µs/at`.
+  - **Gate 8 — World 4 Asymmetric Crisis Frontier (`1,200t`, `10` seeds): FAIL (`1.43× < 1.50×`, `MI` `NULL`)** — `full` `65.8t` (`3` births, `774` windfalls, `cues=215`, `MI=0.00145` `NULL`; trails `no_cue_stream` `75.4t`, `no_marks` `94.1t`, `no_signals` `115.7t`).
+  - **Gate 9A — World 5 Cooperative Frontier Communication (`1,200t`, `10` seeds): Survival `FAIL` (`1.44× < 1.50×`), Emergent Signaling `NULL` (`MI = 0.00181 bits`)** — `full` `60.1t` (`215` coop vs Random `41.6t` / `74` coop, `1,499` sigs, `203` cues) trails `no_signals` (`76.9t`, `1` birth, `291` coop) and `no_cue_stream` (`63.1t`, `220` coop).
+  - **Gate 9B — Isolated-Biome Cultural Divergence & Contact (`--suite v2-culture --seeds 5`): PASS** — `ColdSteppe` (`87` births) vs `LushRiver` (`99` births), identical DNA & blank mind:
+    - **Between-biome Verb JSD:** **`0.01865 bits`** vs within-biome control **`0.00973 bits`** (**`1.92×`**).
+    - **Between-biome Learned Salience Cosine Distance:** **`0.01301`** vs within-biome control **`0.00494`** (**`2.63×`**).
+    - **Contact Surprise Shock:** migrant pre-migration `0.051` → peak `0.140` (**`2.74× >= 1.50×`**; *honest caveat: native adults entering fresh contact terrain also peaked at `0.140`, and migrant-vs-native JSD widened `0.07284 → 0.12755` while natives outlived migrants `315.9t` vs `303.7t`*).
+
 ---
 
-## 2. Honest Diagnosis: What Phase 2 & Phase 3.1–3.4 Proved
+## 2. Honest Diagnosis: What Phases 2–4 Proved
 
-1. **Wilderness Multi-Gen mortality bottleneck is now 100% diagnosed (`deaths = 274 / 0 / 9 / 10`):** Zero hypothermia deaths (`0`) and negligible violence (`9`) — **93.5% of all Wilderness deaths are pure Starvation (`274`)**, while `10` agents already reach Old Age (`5×` Random). Once agents eat the local clearing bare, `VIEW_RADIUS = 4` shows no food and independent-noise `ExploreMove(0..3)` traps agents in a 2D random walk (`sqrt(N)` displacement) instead of migrating persistently to fresh vegetation — explaining the exact `558t (0/10)` vs Phase 1 `600t (4/10, gen 50)` threshold.
-2. **Honest `NULL` proof on Emergent Signaling (`CrisisFrontier` `MI = 0.00119 bits`, `cues = 229`):** Even with two-ear directional acoustics AND 2-step delayed cue conditioning (which successfully opened `229` cue gates), speakers in `CrisisFrontierEnv` have **no physical dependency on listeners responding** (windfalls are solo-harvestable and hazards can be escaped solo to Shelter Cave in 1 tick). Speakers therefore babble randomly (`MI ≈ 0.001`), confirming `BIBLE.md` §4: *"There must be things worth doing that one person cannot do alone."*
-3. **One blank-at-birth, zero-domain mind reliably passes 7/8 pre-committed multi-world gates across 60/60 unit & invariant tests** with zero social rules and zero domain imports in `mind_core/src/v2/`.
+1. **Emergent Cultural Divergence Is Verified (`Gate 9B PASS`):** Identical blank-slate `MacroHumanMind` cohorts with identical DNA, raised in isolation in contrasting `world_core` ecologies (`ColdSteppe` vs `LushRiver`), spontaneously diverge **`1.92×`** in behavior (`JSD`) and **`2.63×`** in learned perceptual salience, and retain persistent adult habits on cross-biome contact.
+2. **Wilderness Multi-Gen (`Gate 7`) Falsified the "ExploreMove-Only" Hypothesis (`0/10`, `deaths = 272/0/7/13`):** Optic-flow search persistence lifted Alien Chemistry (`9.29× → 10.70×`), set an all-time Wilderness 3-Yr eating record (`5,037` eats, `13.19 µs/at`), and beat `no_search_mom` (`92` vs `85` births), yet starvation (`272`) still prevented multi-year persistence while `no_routines` hit `103` births (`15` Old Age) and `no_social_obs` hit `99` births. In sparse 48×48 grids, nearby inanimate `Approach(rock/tree)` options outbid neutral `ExploreMove`, and premature routines (`5,820` fires) linger after local food depletes.
+3. **Emergent Language Remains `NULL` Even Under Mandatory Cooperation (`Gate 9A: MI = 0.00181 bits`):** Both `CrisisFrontier` (`Gate 8`) and `CoopFrontier` (`Gate 9A`) show the same honest structural result: `no_signals` (`115.7t` / `76.9t`) cleanly beats `full` (`65.8t` / `60.1t`) because short-lived (`~60t`) blank-slate speakers cannot close the 2-tick speaker→listener→mover→lifter co-evolution loop amid `1,499` ungrounded vocalizations.
+4. **Core Generalization & Constitutional Integrity:** One blank-at-birth, zero-domain mind passes **7/10** pre-committed gates (`1, 2, 3, 4, 5, 6, 9B`) across **`65/65`** unit & invariant tests with zero social rules and zero domain imports in `mind_core/src/v2/`.
 
 ---
 
-## 3. Forward Roadmap — Phase 4: Foraging Persistence, Cultural Divergence & Long-Horizon Civilizations
+## 3. Forward Roadmap — Phase 5 Candidates (Pre-Commit Gates Before Editing)
 
-> Phases 3.1–3.4 are **complete & verified**; Phase 4 remains **roadmap only**. Every step obeys [BIBLE.md](BIBLE.md): zero social rules, zero domain hacks in `mind_core/src/v2/`, pre-committed gates, matched-seed ablations, honest reporting.
+> Phases 2, 3.1–3.4, and 4 (4A–4C) are **complete & verified**; Phase 5 remains **roadmap only**. Every step obeys [BIBLE.md](BIBLE.md): zero social rules, zero domain hacks in `mind_core/src/v2/`, pre-committed gates, matched-seed ablations, honest reporting.
 
-### Phase 3.1–3.4 *(COMPLETE — see Section 1 ledger)*
-- **3.1 (`04d0b20`):** Decoupled `ambient_cues[8]`, gated `CueStream`, multi-step System 1 `RoutineChunk`s (`51/51`, `6/8` gates).
-- **3.2 (`26510ed`):** `FaceModel` competence & signal reliability, 2-step youth routine imitation (`54/54`, `7/8` gates).
-- **3.3 (`a0cc22c`):** 6-bucket concept lookup, object-transformation causality, cycle-free multi-hop rollout, ring-ordered Wilderness scan (`57/57`, `7/8` gates, `< 15 µs/at` Wilderness speed).
-- **3.4 (working tree):** Two-ear directional acoustics, 2-step delayed cue conditioning, survival-deficit self-loop hygiene, two-pass Wilderness options, `S/H/I/O` mortality diagnostics (`60/60`, `7/8` gates).
-
-### Phase 4 (Milestone C) — Persistent Exploration Momentum (Gate 7 -> 8/8), Cultural Divergence (Gate 9) & Long-Horizon Replay
-- **General Heading/Action Momentum (`MacroHumanMind`):** When an agent has no strongly positive local option (`best_val <= 0`), gentle inertial persistence on the last chosen targetless exploration action (zero domain names — pure biological foraging/search persistence) so agents migrate out of depleted patches instead of jittering in place (`S = 274` starvation fix → target Gate 7 **PASS**, **8/8 gates**!).
-- **Gate 9 (`--suite v2-culture`) — Isolated-Biome Cultural Divergence & Contact Stress Test:** Run isolated cohorts with identical DNA and `MacroHumanMind` in contrasting ecological niches, measure behavioral Jensen-Shannon divergence (verb/routine distributions + learned salience vectors), then migrate/merge cohorts and track culture shock, adoption vs persistence, and hybrid traditions.
-- **50–100 Generation Long-Horizon Replay & Emergent Social Audit:** Export multi-decade Wilderness & Arena trajectories via `--export-replay` into `v2_replay_viewer.html` with lineage, craft-chain, and cultural divergence views.
+- **Phase 5A — Breaking the Wilderness Multi-Gen Starvation Ceiling (`Gate 7`):** Investigate why `no_routines` (`103` births) & `no_social_obs` (`99` births) out-reproduce `full` (`92`) and why hungry agents approach neutral rocks/trees instead of migrating out of depleted clearings (e.g., general boredom/habituation on repeatedly approached zero-yield inanimate concepts + stricter routine yield/freshness pruning + hot-path trim to keep Multi-Gen `< 14.5 µs/at`).
+- **Phase 5B — Solving the Vocalization Co-Evolution Chicken-and-Egg (`Gates 8 & 9A`):** Diagnose why `no_signals` beats `full` by +28% to +76% in both partial-observability worlds — e.g., **parallel vocalization channel** (speaking doesn't forfeit your entire physical action tick, just like real human speech while walking/lifting!) + longer cooperative survival windows so speaker→listener reinforcement actually has time to bootstrap `I(Context; Token) >= 0.01 bits`.
+- **Phase 5C — Multi-Generation Cultural Contact (`Gate 9B` Extended):** Keep reproduction enabled during contact so `gen1+` children born into a mixed migrant+native society can test whether youth blend or select between adult traditions (`BIBLE.md` §7).
 
 ---
 
@@ -264,8 +278,9 @@
 
 When picking this project back up in a new session:
 1. Read `BIBLE.md` and `plan.md` first.
-2. Run `cargo test --workspace` (expect **60/60 PASS**, zero warnings, First Rule audit & zero-domain-import audit clean).
-3. Run `cargo run --release -p sim_runner -- --bench-speed --suite v2 --seeds 10` (or add `--export-replay path.json` to load fresh runs in `v2_replay_viewer.html`).
-4. Pick up at **Phase 4 (Milestone C)** above — pre-commit exact success gates before editing any code.
+2. Run `cargo test --workspace` (expect **65/65 PASS**, zero warnings, First Rule audit & zero-domain-import audit clean).
+3. Run `cargo run --release -p sim_runner -- --bench-speed --suite v2 --seeds 10` and `--suite v2-culture --seeds 5` (or `--export-replay path.json` to load fresh 2,400-tick runs in `v2_replay_viewer.html`).
+4. Pick up at **Phase 5** above — pre-commit exact success gates before editing any code.
 5. Phase 1 baseline commands (`--bench-speed`, `--suite layer1`, `--suite layer5`) remain intact as untouched controls.
 6. Remember to stay honest: never add social rules or domain hacks to `mind_core/src/v2/`, and always report `PASS`/`NULL`/`FAIL` plainly.
+

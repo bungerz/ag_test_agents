@@ -258,3 +258,84 @@ fn crisis_and_wilderness_expose_two_ear_directional_acoustics() {
     assert_eq!(wobs.ambient_cues[5], 0.0, "opposite -x sector must remain 0.0");
 }
 
+#[test]
+fn coop_frontier_deterministic_replay_and_heavy_quarry_physics() {
+    use env_v2::{CoopFrontierEnv, MAX_COOP_POP};
+    let run = || {
+        let mut env = CoopFrontierEnv::new(8, 3033);
+        env.enable_reproduction = true;
+        let mut minds: Vec<MacroHumanMind> =
+            (0..MAX_COOP_POP).map(|_| MacroHumanMind::new()).collect();
+        let mut obs = UniversalObservation::default();
+        let mut born = [false; MAX_COOP_POP];
+        for t in 0..160u64 {
+            env.begin_tick();
+            for i in 0..env.agents.len() {
+                if !env.agents[i].alive {
+                    continue;
+                }
+                env.fill_observation(i, &mut obs);
+                let c = minds[i].decide(&obs, t * 83 + i as u64);
+                env.apply_action(i, &obs, c);
+            }
+            env.finish_tick();
+            born.fill(false);
+            for ev in &env.births_this_tick {
+                born[ev.slot_idx] = true;
+                minds[ev.slot_idx] = MacroHumanMind::new();
+            }
+            for i in 0..env.agents.len() {
+                if born[i] || !env.agents[i].alive {
+                    continue;
+                }
+                env.fill_observation(i, &mut obs);
+                minds[i].observe_outcome(&obs);
+            }
+        }
+        env.state_hash()
+    };
+    assert_eq!(run(), run(), "CoopFrontierEnv must be bit-identical deterministic");
+
+    // Verify solo quarry fails (0 energy gain) while 2 distinct bodies within 2 ticks reward both.
+    let mut env = CoopFrontierEnv::new(3, 55);
+    let ql = env.quarry_loc;
+    env.agents[0].loc = ql;
+    env.agents[0].energy = 0.50;
+    env.agents[1].loc = ql;
+    env.agents[1].energy = 0.50;
+    env.agents[2].loc = 0; // Listener at Base Camp
+    let mut obs = UniversalObservation::default();
+
+    // Tick 1: Agent 0 tries solo Extract at quarry -> yields 0 energy, sets pending window.
+    env.begin_tick();
+    env.fill_observation(0, &mut obs);
+    let ex_idx = obs.options.iter().position(|o| o.verb == 1).unwrap();
+    env.apply_action(0, &obs, ex_idx);
+    // Agent 1 emits signal token 1 from quarry valley (loc ql).
+    env.fill_observation(1, &mut obs);
+    let sig_idx = obs.options.iter().position(|o| o.verb == 3 && o.param == 1).unwrap();
+    env.apply_action(1, &obs, sig_idx);
+    env.finish_tick();
+    assert_eq!(env.stats.coop_extractions, 0, "solo extraction must not lift heavy quarry");
+    assert_eq!(env.stats.solo_quarry_attempts, 1);
+    assert!(env.agents[0].energy < 0.50, "solo quarry attempt must not grant energy");
+
+    // Tick 2: Listener at Base Camp symmetrically hears token 1 from quarry valley ql,
+    // and Agent 1 extracts at quarry_loc within 2 ticks -> BOTH Agent 0 and Agent 1 gain +0.42 energy + 1 food!
+    env.begin_tick();
+    env.fill_observation(2, &mut obs);
+    assert_eq!(
+        obs.ambient_cues[ql - 1],
+        1.0,
+        "listener at Base Camp must hear token 1 from valley ql in ambient_cues[ql-1]"
+    );
+    env.fill_observation(1, &mut obs);
+    let ex_idx = obs.options.iter().position(|o| o.verb == 1).unwrap();
+    env.apply_action(1, &obs, ex_idx);
+    env.finish_tick();
+    assert_eq!(env.stats.coop_extractions, 1, "second distinct body within 2 ticks must complete heavy quarry lift");
+    assert!(env.agents[0].energy > 0.85 && env.agents[0].carrying_food == 1);
+    assert!(env.agents[1].energy > 0.85 && env.agents[1].carrying_food == 1);
+}
+
+
