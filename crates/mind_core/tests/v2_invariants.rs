@@ -1151,7 +1151,7 @@ fn v2_a_sequence_that_keeps_paying_becomes_one_skill() {
     };
     let (with, without) = (late_meals(true), late_meals(false));
     // Doing nothing else would bring 166 meals, acting at random about 8.
-    assert!(with > 100.0 && with > 1.5 * without, "with skills {with:.0}, without {without:.0}");
+    assert!(with > 83.0 && with > 5.0 * without, "with skills {with:.0}, without {without:.0}");
 }
 
 /// A skill is judged by everything that came of it: once it stops paying it must be dropped.
@@ -1214,4 +1214,96 @@ fn v2_a_skill_is_not_carried_into_a_known_danger() {
     let (with, without) = (harmful_steps(true), harmful_steps(false));
     assert!(without < 100, "the danger itself was not learned: {without}");
     assert!(with < 150, "with skills {with} harmful steps, without {without}");
+}
+
+/// Skills are judged as a whole, so they are left out where single imagined steps are tested.
+fn without_skills() -> MacroHumanMind {
+    MacroHumanMind::new_with_config(MacroMindConfig { enable_routines: false, ..Default::default() })
+}
+
+/// One tick of a life with a given body, place, things around and options. Returns the verb chosen.
+fn one_tick(
+    mind: &mut MacroHumanMind,
+    seed: u64,
+    tick: u64,
+    place: usize,
+    options: &[ActionOption],
+    things: &[PerceivedEntity],
+    outcome: impl Fn(u8) -> (f32, usize),
+) -> u8 {
+    let mut obs = UniversalObservation {
+        tick,
+        age_ratio: tick as f32 / 2000.0,
+        homeostasis: [0.4, 0.8, 0.9, 0.9],
+        feelings: FeelingSignals { comfort: 0.7, curiosity: 0.5, ..Default::default() },
+        options: options.to_vec(),
+        entities: things.to_vec(),
+        ..Default::default()
+    };
+    obs.self_features[place] = 1.0;
+    let verb = options[mind.decide(&obs, seed * 7919 + tick)].verb;
+    let (energy, next_place) = outcome(verb);
+    obs.tick += 1;
+    obs.homeostasis[0] += energy;
+    obs.self_features[place] = 0.0;
+    obs.self_features[next_place] = 1.0;
+    mind.observe_outcome(&obs);
+    verb
+}
+
+/// An action that does nothing must not look good elsewhere only because it was done at a good
+/// place. Verbs 1 and 2 both do nothing; 1 was only ever done where verb 0 feeds, 2 where nothing
+/// does. Someone at a third place has no reason to prefer either.
+#[test]
+fn v2_doing_nothing_at_a_good_place_is_still_doing_nothing() {
+    let act = |verb| ActionOption { verb, target_slot: None, param: 0 };
+    let mut first = 0;
+    for seed in 0..200u64 {
+        let mut mind = without_skills();
+        let mut rng = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x9;
+        for t in 0..160u64 {
+            let coin = (pseudo_f32(&mut rng) < 0.5) as u8;
+            let (place, verb) = if (t / 20) % 2 == 0 { (1, coin) } else { (2, 2) };
+            let energy = move |v| (if v == 0 { 0.2 } else { -0.01 }, place);
+            one_tick(&mut mind, seed, t, place, &[act(verb)], &[], energy);
+        }
+        first += (one_tick(&mut mind, seed, 160, 3, &[act(1), act(2)], &[], |_| (0.0, 3)) == 1) as u32;
+    }
+    assert!((60..=140).contains(&first), "verb 1 chosen {first} of 200 times");
+}
+
+/// Only what is really there counts when imagining what one could do next. Verb 3 switches
+/// between two states, and in both of them some food is very good; where there is no food,
+/// switching back and forth must not look better than resting, which helps a little.
+#[test]
+fn v2_imagination_does_not_count_on_things_that_are_not_there() {
+    let food = PerceivedEntity { handle: 7, features: [0.8; ENTITY_FEAT_DIM], ..Default::default() };
+    let eat = ActionOption { verb: 0, target_slot: Some(0), param: 0 };
+    let act = |verb| ActionOption { verb, target_slot: None, param: 0 };
+    let (mut rested, mut moments) = (0, 0);
+    for seed in 0..50u64 {
+        let mut mind = without_skills();
+        let mut rng = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x9;
+        let mut state = 0;
+        for t in 0..300u64 {
+            let outcome = |v| match v {
+                0 => (0.25, state),
+                3 => (-0.01, 1 - state),
+                _ => (0.01, state),
+            };
+            if t < 240 {
+                // Learning: one thing to do at a time, in any order, with the food at hand.
+                let only = [eat, act(3), act(5)][(pseudo_f32(&mut rng) * 3.0) as usize];
+                let verb = one_tick(&mut mind, seed, t, state, &[only], &[food], outcome);
+                state = outcome(verb).1;
+            } else {
+                let verb = one_tick(&mut mind, seed, t, state, &[act(3), act(5)], &[], outcome);
+                state = outcome(verb).1;
+                moments += 1;
+                rested += (verb == 5) as u32;
+            }
+        }
+    }
+    let share = rested as f32 / moments as f32;
+    assert!(share > 0.6, "rested only {share:.2} of the time with nothing to eat around");
 }

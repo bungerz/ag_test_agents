@@ -472,6 +472,7 @@ impl MacroHumanMind {
     }
 
     /// Populates both rollout value caches in a single linear pass over `self.models` per decision.
+    /// What could be done in another situation counts only for things that are really around.
     fn populate_rollout_caches(&mut self, needs: [f32; 5]) {
         self.val_cache_gen = self.val_cache_gen.wrapping_add(1);
         if self.val_cache_gen == 0 {
@@ -480,6 +481,8 @@ impl MacroHumanMind {
             self.val_cache_gen = 1;
         }
         let gen = self.val_cache_gen;
+        let around = &self.entity_concepts_buf;
+        let maybe_around = around.iter().fold(0u64, |bits, c| bits | 1 << (c & 63));
         for m in &self.models {
             let v = m.value(needs);
             let tc = m.key.target_concept;
@@ -504,7 +507,9 @@ impl MacroHumanMind {
                 }
             }
             let sp = m.key.self_proto;
-            if sp != 0 {
+            let possible =
+                tc == 0 || (maybe_around >> (tc & 63) & 1 == 1 && around.contains(&tc));
+            if sp != 0 && possible {
                 let mut slot = (sp as usize).wrapping_mul(17) & SELF_VAL_CACHE_MASK;
                 for _ in 0..SELF_VAL_CACHE_CAP {
                     let entry = &mut self.self_val_cache[slot];
@@ -690,11 +695,12 @@ impl MacroHumanMind {
             p.usual_later.add(step.followed_by, slowest);
             usual = p.usual_later.held_to(usual);
         }
+        // Pooled over situations, only the difference an action made in each of them counts:
+        // what is usual at a good place is not its doing.
         if let Some(ci) = self.find_model_exact_idx(step.key.anywhere()) {
-            let usual_anywhere = self.usual_later.held_to(0.0);
             let m = &mut self.models[ci];
-            m.later.add(step.followed_by, slowest);
-            m.beyond_usual = m.later.held_to(usual_anywhere) - usual_anywhere;
+            m.later.add(step.followed_by - usual, slowest);
+            m.beyond_usual = m.later.held_to(0.0);
         }
         let mut proven = false;
         for m in self.models.iter_mut().filter(|m| m.key.self_proto == situation) {
@@ -1243,6 +1249,7 @@ impl UniversalMind for MacroHumanMind {
         if chosen_idx.is_none() {
             self.deliberate_fires += 1;
             self.populate_rollout_caches(needs);
+            let best_here = self.best_value_at_self_proto_cached(self_proto);
 
             // Exploration bonus rises with curiosity, surprise, and youth plasticity; drops with acute fear/injury.
             let injury_caution = (1.0 - (0.85 - obs.homeostasis[2]).max(0.0) * 1.4).clamp(0.22, 1.0);
@@ -1279,11 +1286,12 @@ impl UniversalMind for MacroHumanMind {
                         let mut imm = m.value(needs);
                         let mut roll = 0.0f32;
 
-                        // 2-step rollout A: self-state transition (O(1) cached).
+                        // 2-step rollout A: self-state transition (O(1) cached). Getting there is
+                        // only worth how much better it is there than here.
                         if m.pred_next_self_proto != 0 && m.pred_next_self_proto != self_proto {
                             let next_v =
                                 self.best_value_at_self_proto_cached(m.pred_next_self_proto);
-                            roll = roll.max(0.55 * next_v);
+                            roll = roll.max(0.55 * (next_v - best_here));
                         }
 
                         // 2-step rollout B: distance transition toward/away from an entity concept (O(1) cached).
@@ -1493,11 +1501,13 @@ impl UniversalMind for MacroHumanMind {
             closer_delta,
             plasticity,
         );
+        // Where one already was is not where the action leads.
+        let leads_to = if next_self_proto == self.prev_self_proto { 0 } else { next_self_proto };
         self.update_model(
             self.prev_key.anywhere(),
             delta,
             social_d,
-            next_self_proto,
+            leads_to,
             closer_delta,
             plasticity,
         );
@@ -1517,12 +1527,14 @@ impl UniversalMind for MacroHumanMind {
                     );
                     let mut split_key = self.prev_key;
                     split_key.target_concept = new_cid;
-                    for key in [split_key, split_key.anywhere()] {
+                    for (key, next) in
+                        [(split_key, next_self_proto), (split_key.anywhere(), leads_to)]
+                    {
                         self.update_model(
                             key,
                             delta,
                             social_d,
-                            next_self_proto,
+                            next,
                             closer_delta,
                             plasticity,
                         );

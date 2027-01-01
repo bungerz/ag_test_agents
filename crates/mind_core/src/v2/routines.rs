@@ -16,6 +16,8 @@ pub const MAX_STEPS: usize = 4;
 const PAYOFF: f32 = 0.15;
 /// An average result below this is no better than what comes anyway.
 const WORTHLESS: f32 = 0.03;
+/// What lies one step ahead counts this much, as in any other imagined future.
+const LATER: f32 = 0.68;
 /// A routine in use keeps adapting at least this fast.
 const SLOWEST: f32 = 0.08;
 const FADE: f32 = 0.015;
@@ -107,12 +109,13 @@ pub struct Routines {
 
 impl Routines {
     /// Skills that can be started: `(number, first step, result, times tried)`.
-    /// The result is held back while there is little evidence, and covers one usual tick, so
-    /// that it compares with the result of a single action.
+    /// The result is held back while there is little evidence, counts less the more steps it
+    /// takes to get there, and covers one usual tick, so that it compares with a single action.
     pub fn ready(&self) -> impl Iterator<Item = (usize, ActionKind, [f32; 4], u32)> + '_ {
         self.known.iter().enumerate().filter(|(_, r)| r.proven()).map(|(i, r)| {
             let trust = r.tried as f32 / (r.tried as f32 + 2.0);
-            let result = std::array::from_fn(|k| r.result[k] * trust + self.usual[k]);
+            let worth = trust * LATER.powi(r.len as i32 - 1);
+            let result = std::array::from_fn(|k| r.result[k] * worth + self.usual[k]);
             (i, r.steps[0], result, r.tried)
         })
     }
@@ -405,6 +408,25 @@ mod tests {
         let (ready, claimed) = (ready / 20_000.0, claimed / f32::max(ready, 1.0));
         assert!(ready < 3.0, "on average {ready:.1} lucky skills were ready");
         assert!(claimed < 0.1, "a meal is worth 0.66, lucky skills claim {claimed:.2}");
+    }
+
+    /// The same gain is worth less when it takes more steps, as in any other imagined future.
+    #[test]
+    fn a_longer_way_to_the_same_gain_is_worth_less() {
+        let mut r = Routines::default();
+        live(&mut r, &[9; 400], 0.0);
+        for _ in 0..4 {
+            live(&mut r, &[9, 1, 2], 0.3);
+            live(&mut r, &[9; 50], 0.0);
+        }
+        let worth = |len: usize| {
+            let (i, _, result, _) =
+                r.ready().find(|(i, ..)| r.known[*i].len == len).expect("skill not ready");
+            (overall(&result), r.known[i].tried)
+        };
+        let ((short, a), (long, b)) = (worth(2), worth(3));
+        assert_eq!(a, b);
+        assert!(long < short * 0.8, "two steps {short}, three steps {long}");
     }
 
     #[test]
