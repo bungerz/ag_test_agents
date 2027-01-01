@@ -115,6 +115,17 @@ pub struct Comparison {
     pub births: (f64, (f64, f64)),
 }
 
+/// Mean difference between the same worlds under two conditions, with its 95% interval.
+pub fn paired_difference<'a>(
+    a: impl Iterator<Item = &'a Record>,
+    b: impl Iterator<Item = &'a Record>,
+    f: &dyn Fn(&Record) -> f64,
+) -> (f64, (f64, f64)) {
+    let by_world: BTreeMap<&str, &Record> = b.map(|r| (r.world.as_str(), r)).collect();
+    let pairs = a.filter_map(|r| by_world.get(r.world.as_str()).map(|o| f(r) - f(o)));
+    bootstrap_mean_ci(&pairs.collect::<Vec<_>>())
+}
+
 impl Comparison {
     pub fn paired<'a>(
         a: impl Iterator<Item = &'a Record>,
@@ -159,9 +170,14 @@ impl Comparison {
         self.persists_more() || self.births.1 .0 > 0.0
     }
 
+    /// Fewer worlds that last, or fewer children born.
+    pub fn worse_at_lasting(&self) -> bool {
+        self.persists_less() || self.births.1 .1 < 0.0
+    }
+
     /// Significantly worse on anything measured.
     pub fn worse(&self) -> bool {
-        self.persists_less() || self.births.1 .1 < 0.0 || self.survival.1 .1 < 0.0
+        self.worse_at_lasting() || self.survival.1 .1 < 0.0
     }
 
     pub fn better(&self) -> bool {

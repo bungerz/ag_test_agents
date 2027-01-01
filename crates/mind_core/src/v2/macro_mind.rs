@@ -10,11 +10,12 @@
 //! Zero domain predicates, zero macro-action names, zero social rules.
 
 use crate::v2::concepts::{
-    dist_band, greater, lesser, Change, ConceptSpace, FeatureSalience, RunningMean, SAME_KIND,
+    dist_band, Change, ConceptSpace, FeatureSalience, RunningMean, SAME_KIND,
 };
 use crate::v2::cues::{ActionKind, CueSense, CUE_DISLIKED, CUE_LIKED};
 use crate::v2::results::Results;
 use crate::v2::routines::Routines;
+use crate::v2::scales::{Body, Scales};
 use crate::v2::watching::Watching;
 use crate::v2::protocol::{
     mix64, ActionOption, PerceivedEntity, UniversalMind, UniversalMindTelemetry,
@@ -52,10 +53,6 @@ const NEXT_STEP: f32 = 0.68;
 const USUAL_NEEDS: Change = [2.2, 1.6, 2.5, 0.35, 0.10];
 const MODEL_HASH_CAP: usize = 512;
 const MODEL_HASH_MASK: usize = MODEL_HASH_CAP - 1;
-const VAL_CACHE_CAP: usize = 128;
-const VAL_CACHE_MASK: usize = VAL_CACHE_CAP - 1;
-const SELF_VAL_CACHE_CAP: usize = 64;
-const SELF_VAL_CACHE_MASK: usize = SELF_VAL_CACHE_CAP - 1;
 
 /// Feature toggles for matched-seed scientific ablations.
 #[derive(Clone, Copy, Debug)]
@@ -64,6 +61,8 @@ pub struct MacroMindConfig {
     pub enable_social_obs: bool,
     pub enable_face_models: bool,
     pub enable_salience: bool,
+    /// Skills of several steps. Switched off: they help in the small test worlds, but where there
+    /// is much to do people are better off without them, even after they were made honest.
     pub enable_routines: bool,
     /// A gain counts only as far as the body still lacks something.
     pub enable_satiety: bool,
@@ -83,7 +82,7 @@ impl Default for MacroMindConfig {
             enable_social_obs: true,
             enable_face_models: true,
             enable_salience: true,
-            enable_routines: true,
+            enable_routines: false,
             enable_satiety: true,
             enable_learned_doubt: true,
             enable_felt_effort: true,
@@ -155,53 +154,6 @@ struct Seen {
     state: f32,
 }
 
-/// The body as it weighs what could happen to it.
-#[derive(Clone, Copy, Debug)]
-struct Body {
-    /// How much each change matters now.
-    needs: Change,
-    /// How much a change that comes later matters.
-    needs_later: Change,
-    /// How much of each there is still room for. A full body gains nothing more.
-    lacks: Change,
-}
-
-impl Body {
-    /// What a change at once is worth.
-    #[inline]
-    fn worth(&self, delta: &[f32; 4]) -> f32 {
-        (0..4).map(|k| lesser(delta[k], self.lacks[k]) * self.needs[k]).sum()
-    }
-
-    /// What a change at once is worth together with what comes later beyond the usual. A usual
-    /// gain that a full body could not use anyway is no loss when it does not come.
-    ///
-    /// Kept a function of its own: that way the four parts of the body are weighed side by side.
-    #[inline(never)]
-    fn worth_both(&self, now: &[f32; 4], closeness: f32, later: &Change, usual: &Change) -> f32 {
-        let part = |k: usize, now: f32| {
-            let now = lesser(now, self.lacks[k]);
-            let room = self.lacks[k] - greater(now, 0.0);
-            let usual = usual[k] * LATER_WEIGHT;
-            let later = lesser(usual + later[k] * LATER_WEIGHT, room) - lesser(usual, room);
-            now * self.needs[k] + later * self.needs_later[k]
-        };
-        // The four parts of the body side by side.
-        let mut worth = [0.0f32; 4];
-        for k in 0..4 {
-            worth[k] = part(k, now[k]);
-        }
-        worth[0] + worth[1] + (worth[2] + worth[3]) + part(4, closeness)
-    }
-
-    /// What it is worth to end up looking this much better. What made others look better cannot
-    /// be seen, so it counts as the same amount of everything.
-    #[inline]
-    fn worth_of_looking_better(&self, by: f32) -> f32 {
-        if by == 0.0 { 0.0 } else { self.worth(&[by; 4]) }
-    }
-}
-
 impl CausalEntry {
     /// How far what happened is from what was expected.
     #[inline]
@@ -212,7 +164,14 @@ impl CausalEntry {
     /// What this action is worth to this body.
     #[inline]
     fn value(&self, body: &Body) -> f32 {
-        body.worth_both(&self.pred_homeo_delta, self.pred_social_delta, &self.beyond_usual, &self.usual)
+        body.worth_both(&self.at_once(), &self.beyond_usual, &self.usual)
+    }
+
+    /// What it is expected to bring at once: to the four parts of the body, then closeness.
+    #[inline]
+    fn at_once(&self) -> Change {
+        let [e, w, i, s] = self.pred_homeo_delta;
+        [e, w, i, s, self.pred_social_delta]
     }
 }
 
@@ -321,10 +280,9 @@ pub struct MacroHumanMind {
     models: Vec<CausalEntry>,
     /// The key of every model, in the same order. Looked through far more often than the models.
     model_keys: Vec<ModelKey>,
+    /// What every model promises, in the same order, ready to be weighed.
+    scales: Scales,
     model_exact_idx: [u16; MODEL_HASH_CAP],
-    concept_val_cache: [(u32, u16, f32, f32); VAL_CACHE_CAP],
-    self_val_cache: [(u32, u16, f32); SELF_VAL_CACHE_CAP],
-    val_cache_gen: u32,
     habits: Vec<HabitEntry>,
     faces: [FaceModel; MAX_FACES],
     cues: CueSense,
@@ -395,10 +353,8 @@ impl MacroHumanMind {
             concepts: ConceptSpace::new(),
             models: Vec::with_capacity(MAX_MODELS),
             model_keys: Vec::with_capacity(MAX_MODELS),
+            scales: Scales::default(),
             model_exact_idx: [u16::MAX; MODEL_HASH_CAP],
-            concept_val_cache: [(0, 0, 0.0, 0.0); VAL_CACHE_CAP],
-            self_val_cache: [(0, 0, 0.0); SELF_VAL_CACHE_CAP],
-            val_cache_gen: 0,
             habits: Vec::with_capacity(MAX_HABITS),
             faces: [FaceModel::default(); MAX_FACES],
             cues: CueSense::default(),
@@ -570,10 +526,53 @@ impl MacroHumanMind {
     fn rebuild_model_indices(&mut self) {
         self.model_exact_idx.fill(u16::MAX);
         self.model_keys.clear();
+        self.scales.clear();
         let len = self.models.len();
         for idx in 0..len {
             self.index_insert_model(idx);
         }
+    }
+
+    /// Forgets one model; the last one takes its place.
+    fn forget_model(&mut self, idx: usize) {
+        let last = self.models.len() - 1;
+        let (mut gap, moved) = (self.slot_of(idx), self.slot_of(last));
+        self.models.swap_remove(idx);
+        self.model_keys.swap_remove(idx);
+        self.scales.replace(idx, last);
+        self.model_exact_idx[moved] = idx as u16;
+        self.model_exact_idx[gap] = u16::MAX;
+        // Whatever stood behind the gap moves up if it could no longer be found across it.
+        let mut slot = gap;
+        loop {
+            slot = (slot + 1) & MODEL_HASH_MASK;
+            let cur = self.model_exact_idx[slot];
+            if cur == u16::MAX {
+                return;
+            }
+            let way_from = |from: usize| slot.wrapping_sub(from) & MODEL_HASH_MASK;
+            if way_from(Self::hash_exact(self.model_keys[cur as usize])) >= way_from(gap) {
+                self.model_exact_idx[gap] = cur;
+                self.model_exact_idx[slot] = u16::MAX;
+                gap = slot;
+            }
+        }
+    }
+
+    /// Where the index holds this model.
+    fn slot_of(&self, idx: usize) -> usize {
+        let mut slot = Self::hash_exact(self.model_keys[idx]);
+        while self.model_exact_idx[slot] != idx as u16 {
+            slot = (slot + 1) & MODEL_HASH_MASK;
+        }
+        slot
+    }
+
+    /// Has to follow every change of what a model promises.
+    #[inline]
+    fn put_on_scales(&mut self, idx: usize) {
+        let m = &self.models[idx];
+        self.scales.put(idx, &m.at_once(), &m.beyond_usual, &m.usual);
     }
 
     #[inline]
@@ -581,6 +580,8 @@ impl MacroHumanMind {
         let key = self.models[idx].key;
         debug_assert_eq!(self.model_keys.len(), idx);
         self.model_keys.push(key);
+        self.scales.name(idx, key.target_concept, key.self_proto);
+        self.put_on_scales(idx);
         let mut slot = Self::hash_exact(key);
         for _ in 0..MODEL_HASH_CAP {
             let cur = self.model_exact_idx[slot];
@@ -617,113 +618,26 @@ impl MacroHumanMind {
     /// The flag says whether it is known for this very situation.
     #[inline]
     fn lookup_model(&self, key: ModelKey) -> Option<(&CausalEntry, bool)> {
+        self.lookup_model_idx(key).map(|(ci, is_exact)| (&self.models[ci], is_exact))
+    }
+
+    #[inline]
+    fn lookup_model_idx(&self, key: ModelKey) -> Option<(usize, bool)> {
         if let Some(ci) = self.find_model_exact_idx(key) {
-            return Some((&self.models[ci], true));
+            return Some((ci, true));
         }
-        self.find_model_exact_idx(key.anywhere()).map(|ci| (&self.models[ci], false))
+        self.find_model_exact_idx(key.anywhere()).map(|ci| (ci, false))
     }
 
-    /// Populates both rollout value caches in a single linear pass over `self.models` per decision.
-    /// What could be done in another situation counts only for things that are really around.
-    fn populate_rollout_caches(&mut self, body: &Body) {
-        self.val_cache_gen = self.val_cache_gen.wrapping_add(1);
-        if self.val_cache_gen == 0 {
-            self.concept_val_cache.fill((0, 0, 0.0, 0.0));
-            self.self_val_cache.fill((0, 0, 0.0));
-            self.val_cache_gen = 1;
-        }
-        let gen = self.val_cache_gen;
-        let around = &self.entity_concepts_buf;
-        let bits = |bits: u64, concept: &u16| bits | 1 << (concept & 63);
-        let maybe_around = around.iter().fold(0, bits);
+    /// Weighs up everything one knows how to do, and what one has only seen others do.
+    fn weigh_everything(&mut self, body: &Body) {
+        self.scales.weigh(self.models.len(), body, &self.entity_concepts_buf);
         // Only what will be asked about is worth thinking about.
-        let asked = self.entity_twin_buf.iter().chain(self.results.kinds()).fold(0, bits);
-        for (key, m) in self.model_keys.iter().zip(&self.models) {
-            let (tc, sp) = (key.target_concept, key.self_proto);
-            let possible =
-                tc == 0 || (maybe_around >> (tc & 63) & 1 == 1 && around.contains(&tc));
-            let asked_about = tc != 0 && asked >> (tc & 63) & 1 == 1;
-            if !asked_about && (sp == 0 || !possible) {
-                continue;
-            }
-            let v = m.value(body);
-            if asked_about {
-                Self::cache_value_at_concept(&mut self.concept_val_cache, gen, tc, v);
-            }
-            if sp != 0 && possible {
-                let mut slot = (sp as usize).wrapping_mul(17) & SELF_VAL_CACHE_MASK;
-                for _ in 0..SELF_VAL_CACHE_CAP {
-                    let entry = &mut self.self_val_cache[slot];
-                    if entry.0 != gen {
-                        *entry = (gen, sp, v.max(0.0));
-                        break;
-                    }
-                    if entry.1 == sp {
-                        if v > entry.2 {
-                            entry.2 = v;
-                        }
-                        break;
-                    }
-                    slot = (slot + 1) & SELF_VAL_CACHE_MASK;
-                }
-            }
+        let kinds = self.entity_twin_buf.iter().chain(self.results.kinds());
+        let asked = kinds.fold(0u64, |bits, kind| bits | 1 << (kind & 63));
+        for (kind, pull) in self.watching.done_with(|kind| kind != 0 && asked >> (kind & 63) & 1 == 1) {
+            self.scales.also_with(kind, body.worth_of_looking_better(pull));
         }
-        for (tc, pull) in self.watching.done_with(|tc| tc != 0 && asked >> (tc & 63) & 1 == 1) {
-            let v = body.worth_of_looking_better(pull);
-            Self::cache_value_at_concept(&mut self.concept_val_cache, gen, tc, v);
-        }
-    }
-
-    #[inline]
-    fn cache_value_at_concept(cache: &mut [(u32, u16, f32, f32); VAL_CACHE_CAP], gen: u32, tc: u16, v: f32) {
-        let mut slot = (tc as usize).wrapping_mul(31) & VAL_CACHE_MASK;
-        for _ in 0..VAL_CACHE_CAP {
-            let entry = &mut cache[slot];
-            if entry.0 != gen {
-                *entry = (gen, tc, greater(v, 0.0), lesser(v, 0.0));
-                break;
-            }
-            if entry.1 == tc {
-                entry.2 = greater(entry.2, v);
-                entry.3 = lesser(entry.3, v);
-                break;
-            }
-            slot = (slot + 1) & VAL_CACHE_MASK;
-        }
-    }
-
-    #[inline]
-    fn best_value_at_concept_cached(&self, concept_id: u16) -> (f32, f32) {
-        let gen = self.val_cache_gen;
-        let mut slot = (concept_id as usize).wrapping_mul(31) & VAL_CACHE_MASK;
-        for _ in 0..VAL_CACHE_CAP {
-            let entry = self.concept_val_cache[slot];
-            if entry.0 != gen {
-                return (0.0, 0.0);
-            }
-            if entry.1 == concept_id {
-                return (entry.2, entry.3);
-            }
-            slot = (slot + 1) & VAL_CACHE_MASK;
-        }
-        (0.0, 0.0)
-    }
-
-    #[inline]
-    fn best_value_at_self_proto_cached(&self, self_proto: u16) -> f32 {
-        let gen = self.val_cache_gen;
-        let mut slot = (self_proto as usize).wrapping_mul(17) & SELF_VAL_CACHE_MASK;
-        for _ in 0..SELF_VAL_CACHE_CAP {
-            let entry = self.self_val_cache[slot];
-            if entry.0 != gen {
-                return 0.0;
-            }
-            if entry.1 == self_proto {
-                return entry.2;
-            }
-            slot = (slot + 1) & SELF_VAL_CACHE_MASK;
-        }
-        0.0
     }
 
     /// Kernel-weighted one-shot episodic estimate from recent salient outcomes on similar entities.
@@ -825,10 +739,11 @@ impl MacroHumanMind {
                 m.freshness = (m.freshness + 0.18).min(1.0);
                 (err, prev_uses)
             };
+            self.put_on_scales(ci);
             return (err, prev_uses);
         }
 
-        let evicted = if self.models.len() >= MAX_MODELS {
+        if self.models.len() >= MAX_MODELS {
             if let Some((worst, _)) = self
                 .models
                 .iter()
@@ -839,15 +754,10 @@ impl MacroHumanMind {
                         .unwrap_or(std::cmp::Ordering::Equal)
                 })
             {
-                self.models.swap_remove(worst);
+                self.forget_model(worst);
                 self.forgotten_models_habits += 1;
-                true
-            } else {
-                false
             }
-        } else {
-            false
-        };
+        }
         let new_idx = self.models.len();
         self.models.push(CausalEntry {
             key,
@@ -862,7 +772,7 @@ impl MacroHumanMind {
             uses: 1,
             freshness: 0.85,
         });
-        if evicted {
+        if self.scales.is_crowded() {
             self.rebuild_model_indices();
         } else {
             self.index_insert_model(new_idx);
@@ -921,6 +831,7 @@ impl MacroHumanMind {
             m.later.add(&minus(&step.followed_by, &average), slowest);
             m.beyond_usual = m.later.held_to(&NOTHING);
             m.usual = usual;
+            self.put_on_scales(ci);
         }
         let mut proven = false;
         for (i, key) in self.model_keys.iter().enumerate().filter(|(_, k)| k.self_proto == situation) {
@@ -935,6 +846,7 @@ impl MacroHumanMind {
                 m.freshness = (m.freshness + 0.08).min(1.0);
                 proven = true;
             }
+            self.scales.put(i, &m.at_once(), &m.beyond_usual, &m.usual);
         }
         let earned = overall(&earned);
         if proven && earned > 0.025 {
@@ -1408,19 +1320,19 @@ impl UniversalMind for MacroHumanMind {
             }
         }
 
-        // --- SYSTEM 2: Deliberative World Model (Cached 1-2 Step Rollout + Episodic Caution) ---
+        // --- SYSTEM 2: Deliberative World Model (1-2 Step Rollout + Episodic Caution) ---
         if chosen_idx.is_none() {
             self.deliberate_fires += 1;
             if self.config.enable_social_obs {
                 self.watching.weigh_up();
             }
-            self.populate_rollout_caches(body);
+            self.weigh_everything(body);
             if !self.results.is_empty() {
                 let mut results = std::mem::take(&mut self.results);
-                results.judge(NEXT_STEP, |kind| self.best_value_at_concept_cached(kind).0);
+                results.judge(NEXT_STEP, |kind| self.scales.with_kind(kind).0);
                 self.results = results;
             }
-            let best_here = self.best_value_at_self_proto_cached(self_proto);
+            let best_here = self.scales.in_situation(self_proto);
 
             // Exploration bonus rises with curiosity, surprise, and youth plasticity; drops with acute fear/injury.
             let injury_caution = (1.0 - (0.85 - obs.homeostasis[2]).max(0.0) * 1.4).clamp(0.22, 1.0);
@@ -1466,30 +1378,32 @@ impl UniversalMind for MacroHumanMind {
                 };
 
                 let (imm_val, rollout_val, uncertainty) =
-                    if let Some((m, is_exact)) = self.lookup_model(key) {
-                        let mut imm = m.value(body);
+                    if let Some((ci, is_exact)) = self.lookup_model_idx(key) {
+                        let m = &self.models[ci];
+                        let mut imm = self.scales.worth(ci);
+                        debug_assert_eq!(imm, m.value(body));
                         let mut roll = 0.0f32;
 
-                        // 2-step rollout A: self-state transition (O(1) cached). Getting there is
+                        // 2-step rollout A: self-state transition. Getting there is
                         // only worth how much better it is there than here.
                         if m.pred_next_self_proto != 0 && m.pred_next_self_proto != self_proto {
                             let next_v =
-                                self.best_value_at_self_proto_cached(m.pred_next_self_proto);
+                                self.scales.in_situation(m.pred_next_self_proto);
                             roll = roll.max(0.55 * (next_v - best_here));
                         }
 
-                        // 2-step rollout B: distance transition toward/away from an entity concept (O(1) cached).
+                        // 2-step rollout B: distance transition toward/away from an entity concept.
                         if let Some(slot_u) = target_slot_usize {
                             let twin_id = self.entity_twin_buf.get(slot_u).copied().unwrap_or(0);
                             if twin_id != 0 {
                                 if m.pred_closer > 0.04 {
-                                    let (best_pos, _) = self.best_value_at_concept_cached(twin_id);
+                                    let (best_pos, _) = self.scales.with_kind(twin_id);
                                     let brings = target_ent
                                         .map_or(0.0, |e| self.results.best_with(twin_id, &e.features));
                                     roll = roll.max(NEXT_STEP * best_pos.max(NEXT_STEP * brings));
                                 } else if m.pred_closer < -0.04 {
                                     let (_, worst_neg) =
-                                        self.best_value_at_concept_cached(twin_id);
+                                        self.scales.with_kind(twin_id);
                                     roll = roll.max(0.55 * (-worst_neg));
                                 }
                             }
@@ -1882,5 +1796,46 @@ mod tests {
         let knowable = interest_after(|thing, _| good_or_bad(thing));
         assert!(knowable > 0.15, "{knowable}");
         assert!(nothing < 0.02 && luck < 0.1 * knowable, "{nothing} {luck} {knowable}");
+    }
+
+    /// A full memory makes room one deed at a time. What is left has to be found as if the whole
+    /// index had been made anew.
+    #[test]
+    fn forgetting_one_deed_loses_no_other() {
+        let mut mind = MacroHumanMind::new();
+        let keys = |mind: &MacroHumanMind| mind.models.iter().map(|m| m.key).collect::<Vec<_>>();
+        let mut h = 11u64;
+        for _ in 0..5_000 {
+            h = mix64(h);
+            let key = ModelKey {
+                self_proto: (h % 24) as u16,
+                target_concept: (h >> 8) as u16 % 300,
+                verb: (h >> 24) as u8 % 13,
+                param_bucket: (h >> 32) as u8 % 2,
+            };
+            let change = [(h >> 40) as f32 / (1u32 << 24) as f32, 0.0, 0.0, 0.0];
+            let before = keys(&mind);
+            mind.update_model(key, change, 0.0, 1, 0.0, 0.5);
+            let now = keys(&mind);
+            assert_eq!(mind.model_keys, now);
+            for (at, k) in now.iter().enumerate() {
+                assert_eq!(mind.find_model_exact_idx(*k), Some(at));
+            }
+            for k in before.iter().filter(|k| !now.contains(k)) {
+                assert_eq!(mind.find_model_exact_idx(*k), None);
+            }
+        }
+        assert_eq!(mind.models.len(), MAX_MODELS);
+        assert!(mind.forgotten_models_habits > 4_000);
+        let weighed = |mind: &mut MacroHumanMind| {
+            let body = Body { needs: [1.0; 5], needs_later: [1.0; 5], lacks: [0.5; 5] };
+            mind.scales.weigh(mind.models.len(), &body, &[]);
+            let of_kinds: Vec<_> = (0..300).map(|kind| mind.scales.with_kind(kind)).collect();
+            let of_deeds: Vec<_> = (0..mind.models.len()).map(|at| mind.scales.worth(at)).collect();
+            (of_kinds, of_deeds, (0..24).map(|s| mind.scales.in_situation(s)).collect::<Vec<_>>())
+        };
+        let step_by_step = weighed(&mut mind);
+        mind.rebuild_model_indices();
+        assert_eq!(step_by_step, weighed(&mut mind));
     }
 }

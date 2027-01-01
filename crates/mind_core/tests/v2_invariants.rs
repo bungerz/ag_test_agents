@@ -1528,8 +1528,8 @@ fn v2_newness_feeds_curiosity_and_comfort_does_not() {
 
 /// Two bushes alike in everything but one unnamed trait, which changes sides all the time. Striking
 /// the one that shows a lot of it drops something edible, which still has to be eaten. Returns the
-/// strikes on that one and on the other, from tick `from` on, over 40 lives.
-fn bushes_struck(trait_idx: usize, shown: bool, from: u64, ticks: u64) -> [u32; 2] {
+/// strikes on that one and on the other, from tick `from` on, over so many lives.
+fn bushes_struck(trait_idx: usize, shown: bool, from: u64, ticks: u64, lives: u64) -> [u32; 2] {
     let thing = |handle, features| PerceivedEntity {
         handle,
         identity: 0,
@@ -1547,7 +1547,7 @@ fn bushes_struck(trait_idx: usize, shown: bool, from: u64, ticks: u64) -> [u32; 
     let mut food = [0.1f32; ENTITY_FEAT_DIM];
     (bush[10], food[10], food[5]) = (1.0, 0.0, 0.6);
     let mut struck = [0u32; 2];
-    for seed in 0..40u64 {
+    for seed in 0..lives {
         let mut mind = MacroHumanMind::new();
         let mut rng = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x33;
         let mut dropped = false;
@@ -1612,12 +1612,13 @@ fn bushes_struck(trait_idx: usize, shown: bool, from: u64, ticks: u64) -> [u32; 
 fn v2_what_a_thing_looks_like_guides_what_is_done_with_it() {
     let share = |[rich, other]: [u32; 2]| rich as f32 / (rich + other).max(1) as f32;
     for trait_idx in [3, ENTITY_FEAT_DIM - 1] {
-        let newborn = share(bushes_struck(trait_idx, true, 0, 12));
-        assert!((newborn - 0.5).abs() < 0.12, "trait {trait_idx}: newborns already took {newborn:.2}");
-        let lived = share(bushes_struck(trait_idx, true, 400, 800));
+        // A few moments later they have begun to learn it.
+        let newborn = share(bushes_struck(trait_idx, true, 0, 4, 2_000));
+        assert!((newborn - 0.5).abs() < 0.05, "trait {trait_idx}: newborns already took {newborn:.2}");
+        let lived = share(bushes_struck(trait_idx, true, 400, 800, 40));
         assert!(lived > 0.75, "trait {trait_idx}: after a life with both, only {lived:.2} took the rich one");
     }
-    let blind = share(bushes_struck(3, false, 400, 800));
+    let blind = share(bushes_struck(3, false, 400, 800, 40));
     assert!((blind - 0.5).abs() < 0.08, "without seeing the trait, {blind:.2}");
 }
 

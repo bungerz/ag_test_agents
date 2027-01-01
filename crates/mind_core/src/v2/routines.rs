@@ -1,10 +1,12 @@
 //! Skills of several steps.
 //!
-//! When something good happens, the last few steps that led there are kept as a candidate. Each
-//! time the same steps happen again, on purpose or not, the candidate is judged by everything
-//! that came of it, failures and broken-off tries included, and against what usually happens in
-//! the same time. Only what paid off again can be used as a skill. Starting one takes a thought,
-//! carrying on does not.
+//! When something good happens, the last few steps that led there are kept as a candidate. Only
+//! what paid off again can be used as a skill. Starting one takes a thought, carrying on does not.
+//!
+//! A skill promises what comes of setting out to do it, tries that led nowhere included, against
+//! what usually happens in the same time. That the same steps now and then happen to follow each
+//! other and end well says little: one never notices how often they began and did not go on. So
+//! that only counts until one has tried it on purpose.
 //!
 //! Nothing here knows what any action is or which steps belong together.
 
@@ -20,6 +22,8 @@ const WORTHLESS: f32 = 0.03;
 const LATER: f32 = 0.68;
 /// A routine in use keeps adapting at least this fast.
 const SLOWEST: f32 = 0.08;
+/// Experiences that what one believed before counts for, as in every other average.
+const BORN_WITH: u32 = 2;
 const FADE: f32 = 0.015;
 const FORGOTTEN: f32 = 0.02;
 
@@ -51,6 +55,8 @@ struct Routine {
     /// Times it happened since it was first noticed, and how often it paid off.
     tried: u32,
     paid: u32,
+    /// Whether one has set out to do it yet.
+    on_purpose: bool,
     freshness: f32,
 }
 
@@ -69,7 +75,7 @@ impl Routine {
         for (r, c) in self.result.iter_mut().zip(&came) {
             *r += (c - *r) * rate;
         }
-        if paid {
+        if paid && deeds.iter().all(|d| d.ticks > 0.0) {
             for (t, d) in self.ticks.iter_mut().zip(deeds) {
                 *t += (d.ticks - *t) * rate;
             }
@@ -184,15 +190,7 @@ impl Routines {
 
     /// Stops the skill being carried out. What it brought so far counts as its result.
     pub fn break_off(&mut self) {
-        let Some(run) = self.running.take() else { return };
-        // A skill that got to its last step is judged like any other deeds, once that step is over.
-        if run.at + 1 == run.routine.len {
-            return;
-        }
-        let steps = run.routine.steps;
-        if let Some(r) = self.known.iter_mut().find(|r| r.len == run.routine.len && r.steps == steps) {
-            r.judge(&run.done[..r.len], false);
-        }
+        self.judge_running(false);
     }
 
     /// Takes in what one tick of `kind` brought to the body.
@@ -220,20 +218,36 @@ impl Routines {
             }
         }
         if overall(&beyond) > PAYOFF {
+            self.judge_running(true);
             self.judge_recent(true);
             self.notice_recent();
             self.recent.clear();
-            self.running = None;
         }
     }
 
-    /// Judges every known routine that the latest deeds amount to.
+    /// Judges every known routine that the latest deeds amount to, unless one knows by now what
+    /// comes of doing it on purpose.
     fn judge_recent(&mut self, paid: bool) {
         for len in 2..=self.recent.len() {
             let deeds = &self.recent[self.recent.len() - len..];
             if let Some(r) = self.known.iter_mut().find(|r| r.is(deeds)) {
-                r.judge(deeds, paid);
+                if !r.on_purpose {
+                    r.judge(deeds, paid);
+                }
             }
+        }
+    }
+
+    /// Judges the skill that was being carried out by all it brought.
+    fn judge_running(&mut self, paid: bool) {
+        let Some(run) = self.running.take() else { return };
+        let of_it = |r: &&mut Routine| r.len == run.routine.len && r.steps == run.routine.steps;
+        if let Some(r) = self.known.iter_mut().find(of_it) {
+            if !r.on_purpose {
+                r.on_purpose = true;
+                r.tried = r.tried.min(BORN_WITH);
+            }
+            r.judge(&run.done[..r.len], paid);
         }
     }
 
@@ -261,6 +275,7 @@ impl Routines {
                 doubt: 0.45,
                 tried: 0,
                 paid: 0,
+                on_purpose: false,
                 freshness: 0.5,
             };
             for (i, d) in deeds.iter().enumerate() {
@@ -393,8 +408,40 @@ mod tests {
         r.live_through(act(1), &[0.0, 0.0, -0.2, 0.0]);
         r.break_off();
         let (broken, tried, paid) = result_of(&r, &[1, 2, 3]).unwrap();
-        assert_eq!((tried, paid), (6, 2));
+        assert_eq!((tried, paid), (BORN_WITH + 1, 2));
         assert!(broken < worse);
+    }
+
+    /// 1 then 2 brings a meal whenever 2 is possible after 1, and by chance that is seen often.
+    /// But one who sets out to do it mostly finds that 2 is not possible, and 1 is hard work.
+    #[test]
+    fn a_skill_promises_what_comes_of_setting_out_to_do_it() {
+        for possible_every in [1, 10] {
+            let mut r = Routines::default();
+            let (mut set_out, mut came) = (0.0, 0.0);
+            let mut promise = 0.0;
+            for round in 0..400u32 {
+                live(&mut r, &[9, 9, 9, 9, 1, 2], 0.3);
+                live(&mut r, &[9; 6], 0.0);
+                let Some((number, ..)) = r.ready().find(|(_, first, ..)| *first == act(1)) else {
+                    continue;
+                };
+                promise = overall(&r.known[number].result);
+                r.start(number);
+                let can = |k: ActionKind| (k != act(2) || round % possible_every == 0).then_some(k);
+                while let Some(step) = r.carry_on(can, |_| true) {
+                    let brings = if step == act(2) { 0.3 } else { -0.05 };
+                    came += overall(&[brings, 0.0, 0.0, 0.0]);
+                    r.live_through(step, &[brings, 0.0, 0.0, 0.0]);
+                }
+                set_out += 1.0;
+            }
+            if possible_every == 1 {
+                assert!(set_out > 300.0 && promise > 0.3, "{set_out} times, promise {promise}");
+            } else {
+                assert!(set_out < 40.0, "set out {set_out} times, for {} each", came / set_out);
+            }
+        }
     }
 
     /// Where meals come by luck, hardly any sequence ever looks like a skill.

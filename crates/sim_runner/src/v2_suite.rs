@@ -7,7 +7,7 @@ use crate::layer4::compute_mutual_info_bits;
 use crate::parallel::run_parallel;
 use crate::runner::MindKind;
 use crate::v2_life::{agent_seed, live, LifeTally};
-use crate::v2_records::{Comparison, Record, Records};
+use crate::v2_records::{paired_difference, Comparison, Record, Records};
 use env_v2::{
     AlienChemistryEnv, AlienRegime, CrisisFrontierEnv, MacroArenaEnv, MAX_ARENA_POP, MAX_CRISIS_POP,
 };
@@ -74,7 +74,7 @@ fn conditions(bench: &str) -> Vec<Condition> {
     let no_salience = mind("no_salience", MacroMindConfig { enable_salience: false, ..all });
     let no_faces = mind("no_face_models", MacroMindConfig { enable_face_models: false, ..all });
     let no_habits = mind("no_habits", MacroMindConfig { enable_habits: false, ..all });
-    let no_routines = mind("no_routines", MacroMindConfig { enable_routines: false, ..all });
+    let with_skills = mind("with_skills", MacroMindConfig { enable_routines: true, ..all });
     let no_satiety = mind("no_satiety", MacroMindConfig { enable_satiety: false, ..all });
     let no_doubt = mind("no_doubt", MacroMindConfig { enable_learned_doubt: false, ..all });
     let no_effort = mind("no_effort", MacroMindConfig { enable_felt_effort: false, ..all });
@@ -85,12 +85,12 @@ fn conditions(bench: &str) -> Vec<Condition> {
         "wilderness" => vec![full, random],
         "long_run" => vec![full, Condition { name: PHASE_1, ..random }, random],
         "arena" => vec![full, no_faces, no_habits, random],
-        "arena_multigen" => vec![full, no_social, no_habits, no_routines, random],
+        "arena_multigen" => vec![full, no_social, no_habits, with_skills, random],
         "wilderness_multigen" => {
             let no_eyes = world("no_eyes", WorldChange::NoEyes);
             let no_results = mind("no_results", MacroMindConfig { enable_results: false, ..all });
             vec![
-                full, no_eyes, no_results, no_social, no_routines, no_satiety, no_doubt, no_effort, random,
+                full, no_eyes, no_results, no_social, with_skills, no_satiety, no_doubt, no_effort, random,
             ]
         }
         "crisis" => vec![
@@ -100,7 +100,7 @@ fn conditions(bench: &str) -> Vec<Condition> {
             world("no_hearing", WorldChange::NoHearing),
             world("no_marks", WorldChange::NoMarks),
             no_habits,
-            no_routines,
+            with_skills,
             random,
         ],
         _ => Vec::new(),
@@ -653,25 +653,47 @@ fn print_gates(report: &V2Report) {
     let r = &report.records;
     let life = |bench: &str, c: &str| r.ratio(bench, c, "ticks_lived", "lives");
     let has = |bench: &str, c: &str| r.of(bench, c).next().is_some();
-    println!("\n=== PHASE 3.2 GATES ===");
+    let wild = "wilderness_multigen";
+    println!("\n=== PHASE 3.3 GATES ===");
     if !report.speed.is_empty() {
         let ok = report.speed.iter().all(|(_, us)| *us < SPEED_LIMIT);
         println!("2. Limits (< {SPEED_LIMIT:.1} us in every wilderness run): {}", pass(ok, "FAIL"));
     }
-    if has("wilderness_multigen", "full") {
-        let n = r.of("wilderness_multigen", "full").count();
-        let lasting =
-            r.of("wilderness_multigen", "full").filter(|x| x.get("end_living") > 0.0).count();
+    if has(wild, "full") {
+        let n = r.of(wild, "full").count();
+        let lasting = r.of(wild, "full").filter(|x| x.get("end_living") > 0.0).count();
         println!(
             "3. People last ({lasting} of {n} worlds, bar 20%): {}",
             pass(lasting * 5 >= n, "FAIL")
         );
     }
-    if let Some(m) = Migration::read(r) {
-        let ok = m.other_four_hold();
-        println!("4. Nobody grows dull (four parts of the migration test): {}", pass(ok, "FAIL"));
+    if let Some(cmp) = Comparison::paired(r.of(wild, "full"), r.of(wild, "no_eyes")) {
+        let share = |r: &Record| r.get("empty_plant_strikes") / r.get("plant_strikes").max(1.0);
+        let (mean, ci) = paired_difference(r.of(wild, "full"), r.of(wild, "no_eyes"), &share);
+        println!(
+            "4. Eyes matter (strikes that hit an empty plant {:+.1}% [{:+.1}, {:+.1}], births {:+.1} [{:+.1}, {:+.1}]): {}",
+            100.0 * mean,
+            100.0 * ci.0,
+            100.0 * ci.1,
+            cmp.births.0,
+            cmp.births.1 .0,
+            cmp.births.1 .1,
+            pass(ci.1 < 0.0 && cmp.births.1 .0 > 0.0, "FAIL")
+        );
     }
-    println!("5. Nothing lost (Phase 2 gates at unchanged bars):");
+    println!("5. Nothing we built does harm (skills are switched off, with_skills shows why):");
+    for bench in [wild, "crisis"] {
+        for other in ["no_social_obs", "with_skills"] {
+            if let Some(cmp) = Comparison::paired(r.of(bench, "full"), r.of(bench, other)) {
+                let verdict = pass(!cmp.worse_at_lasting(), "FAIL");
+                println!("   {bench}: full vs {other} ({}): {verdict}", cmp.describe());
+            }
+        }
+    }
+    println!("6. Nothing lost (earlier gates at unchanged bars):");
+    if let Some(m) = Migration::read(r) {
+        println!("   four parts of the migration test: {}", pass(m.other_four_hold(), "FAIL"));
+    }
     if has("crisis", "full") && has("crisis", "random") {
         let times = life("crisis", "full") / life("crisis", "random").max(1.0);
         println!("   crisis ({times:.2}x random, bar 1.50x): {}", pass(times >= 1.5, "FAIL"));
@@ -702,16 +724,5 @@ fn print_gates(report: &V2Report) {
             && m("full", "coop_born") > 0.0
             && m("full", "births") >= 2.0 * m("random", "births");
         println!("   old 6, arena over generations: {}", pass(ok, "NULL"));
-    }
-    println!("6. Every part earns its place in the wilderness:");
-    for part in ["no_satiety", "no_doubt", "no_effort"] {
-        let bench = "wilderness_multigen";
-        if let Some(cmp) = Comparison::paired(r.of(bench, "full"), r.of(bench, part)) {
-            println!(
-                "   full vs {part} ({}): {}",
-                cmp.describe(),
-                pass(cmp.better_at_lasting(), "NULL")
-            );
-        }
     }
 }

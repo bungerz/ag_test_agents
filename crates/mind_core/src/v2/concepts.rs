@@ -387,28 +387,6 @@ impl ConceptSpace {
         }
     }
 
-    /// Classifies an entity without mutating prototypes (for fast scoring/rollout).
-    pub fn lookup_entity(&self, e: &PerceivedEntity, sal: &FeatureSalience) -> Option<u16> {
-        let band = dist_band(e.dist_norm);
-        let mut best_id = 0u16;
-        let mut best_d2 = f32::INFINITY;
-        for c in &self.entities {
-            if c.is_agent != e.is_agent || c.dist_band != band {
-                continue;
-            }
-            let d2 = sal.entity_dist_sq(&e.features, &c.center);
-            if d2 < best_d2 {
-                best_d2 = d2;
-                best_id = c.id;
-            }
-        }
-        if best_id != 0 && best_d2 < TWIN {
-            Some(best_id)
-        } else {
-            None
-        }
-    }
-
     /// Finds the closest contact-band (`dist_band == 0`) prototype matching the same feature vector.
     /// Used by mental rollout to estimate what an entity would yield if approached to contact.
     pub fn lookup_contact_twin(&self, e: &PerceivedEntity, sal: &FeatureSalience) -> Option<u16> {
