@@ -21,6 +21,8 @@ pub const MAX_HABITS: usize = 96;
 pub const MAX_FACES: usize = 16;
 const MAX_EPISODES: usize = 24;
 const TRACE_LEN: usize = 10;
+/// Situation of a memory that pools every situation. Real situations are numbered from 1.
+const ANYWHERE: u16 = 0;
 /// A remembered person calls up a feeling once their valence is beyond this.
 const FELT: f32 = 0.08;
 /// How much later consequences count next to immediate ones.
@@ -68,6 +70,12 @@ struct ModelKey {
 }
 
 impl ModelKey {
+    /// The same action, whatever the situation.
+    #[inline]
+    fn anywhere(&self) -> Self {
+        Self { self_proto: ANYWHERE, ..*self }
+    }
+
     #[inline]
     fn without_situation(&self) -> CueAction {
         CueAction {
@@ -169,7 +177,6 @@ pub struct MacroHumanMind {
     pub concepts: ConceptSpace,
     models: Vec<CausalEntry>,
     model_exact_idx: [u16; MODEL_HASH_CAP],
-    model_fallback_idx: [u16; MODEL_HASH_CAP],
     concept_val_cache: [(u32, u16, f32, f32); VAL_CACHE_CAP],
     self_val_cache: [(u32, u16, f32); SELF_VAL_CACHE_CAP],
     val_cache_gen: u32,
@@ -233,7 +240,6 @@ impl MacroHumanMind {
             concepts: ConceptSpace::new(),
             models: Vec::with_capacity(MAX_MODELS),
             model_exact_idx: [u16::MAX; MODEL_HASH_CAP],
-            model_fallback_idx: [u16::MAX; MODEL_HASH_CAP],
             concept_val_cache: [(0, 0, 0.0, 0.0); VAL_CACHE_CAP],
             self_val_cache: [(0, 0, 0.0); SELF_VAL_CACHE_CAP],
             val_cache_gen: 0,
@@ -380,18 +386,8 @@ impl MacroHumanMind {
         (h as usize) & MODEL_HASH_MASK
     }
 
-    #[inline]
-    fn hash_fallback(tc: u16, verb: u8, pb: u8) -> usize {
-        let mut h = (tc as u64).wrapping_mul(0xbf58476d1ce4e5b9);
-        h ^= (verb as u64).wrapping_mul(0x94d049bb133111eb);
-        h ^= (pb as u64).wrapping_mul(0x517cc1b727220a95);
-        h ^= h >> 17;
-        (h as usize) & MODEL_HASH_MASK
-    }
-
     fn rebuild_model_indices(&mut self) {
         self.model_exact_idx.fill(u16::MAX);
-        self.model_fallback_idx.fill(u16::MAX);
         let len = self.models.len();
         for idx in 0..len {
             self.index_insert_model(idx);
@@ -410,36 +406,6 @@ impl MacroHumanMind {
             }
             if self.models[cur as usize].key == m.key {
                 self.model_exact_idx[slot] = idx as u16;
-                break;
-            }
-            slot = (slot + 1) & MODEL_HASH_MASK;
-        }
-        if m.key.target_concept != 0 {
-            self.refresh_fallback_entry(idx);
-        }
-    }
-
-    #[inline]
-    fn refresh_fallback_entry(&mut self, idx: usize) {
-        let m = self.models[idx];
-        if m.key.target_concept == 0 {
-            return;
-        }
-        let mut slot = Self::hash_fallback(m.key.target_concept, m.key.verb, m.key.param_bucket);
-        for _ in 0..MODEL_HASH_CAP {
-            let cur = self.model_fallback_idx[slot];
-            if cur == u16::MAX {
-                self.model_fallback_idx[slot] = idx as u16;
-                break;
-            }
-            let cm = self.models[cur as usize];
-            if cm.key.target_concept == m.key.target_concept
-                && cm.key.verb == m.key.verb
-                && cm.key.param_bucket == m.key.param_bucket
-            {
-                if m.uses > cm.uses || (m.uses == cm.uses && m.freshness > cm.freshness) {
-                    self.model_fallback_idx[slot] = idx as u16;
-                }
                 break;
             }
             slot = (slot + 1) & MODEL_HASH_MASK;
@@ -463,31 +429,14 @@ impl MacroHumanMind {
         None
     }
 
-    /// Finds the best matching causal model in O(1): exact `(self_proto, target_concept, verb, param)`
-    /// first, falling back to `(any self_proto, target_concept, verb, param)` when `target_concept != 0`.
+    /// What is known about an action here, or else what it has done anywhere.
+    /// The flag says whether it is known for this very situation.
     #[inline]
     fn lookup_model(&self, key: ModelKey) -> Option<(&CausalEntry, bool)> {
         if let Some(ci) = self.find_model_exact_idx(key) {
             return Some((&self.models[ci], true));
         }
-        if key.target_concept != 0 {
-            let mut slot = Self::hash_fallback(key.target_concept, key.verb, key.param_bucket);
-            for _ in 0..MODEL_HASH_CAP {
-                let cur = self.model_fallback_idx[slot];
-                if cur == u16::MAX {
-                    return None;
-                }
-                let m = &self.models[cur as usize];
-                if m.key.target_concept == key.target_concept
-                    && m.key.verb == key.verb
-                    && m.key.param_bucket == key.param_bucket
-                {
-                    return Some((m, false));
-                }
-                slot = (slot + 1) & MODEL_HASH_MASK;
-            }
-        }
-        None
+        self.find_model_exact_idx(key.anywhere()).map(|ci| (&self.models[ci], false))
     }
 
     /// Populates both rollout value caches in a single linear pass over `self.models` per decision.
@@ -627,7 +576,6 @@ impl MacroHumanMind {
                 m.uncertainty = 0.45;
                 m.uses = 1;
                 m.freshness = 0.85;
-                self.refresh_fallback_entry(ci);
                 return novel;
             }
             let (err, prev_uses) = {
@@ -653,7 +601,6 @@ impl MacroHumanMind {
                 m.freshness = (m.freshness + 0.18).min(1.0);
                 (err, prev_uses)
             };
-            self.refresh_fallback_entry(ci);
             return (err, prev_uses);
         }
 
@@ -710,6 +657,12 @@ impl MacroHumanMind {
         if let Some(p) = self.concepts.self_protos.iter_mut().find(|p| p.id == situation) {
             p.usual_later.add(step.followed_by, slowest);
             usual = p.usual_later.held_to(usual);
+        }
+        if let Some(ci) = self.find_model_exact_idx(step.key.anywhere()) {
+            let usual_anywhere = self.usual_later.held_to(0.0);
+            let m = &mut self.models[ci];
+            m.later.add(step.followed_by, slowest);
+            m.beyond_usual = m.later.held_to(usual_anywhere) - usual_anywhere;
         }
         let mut proven = false;
         for m in self.models.iter_mut().filter(|m| m.key.self_proto == situation) {
@@ -1410,6 +1363,14 @@ impl UniversalMind for MacroHumanMind {
             closer_delta,
             plasticity,
         );
+        self.update_model(
+            self.prev_key.anywhere(),
+            delta,
+            social_d,
+            next_self_proto,
+            closer_delta,
+            plasticity,
+        );
         // Outcome-driven concept splitting when a subtype near a cluster edge yields sharply conflicting outcome.
         if prev_uses >= 3 && model_err > 0.45 && self.prev_key.target_concept != 0 {
             if let Some(feat) = self.prev_target_feat {
@@ -1426,14 +1387,16 @@ impl UniversalMind for MacroHumanMind {
                     );
                     let mut split_key = self.prev_key;
                     split_key.target_concept = new_cid;
-                    let _ = self.update_model(
-                        split_key,
-                        delta,
-                        social_d,
-                        next_self_proto,
-                        closer_delta,
-                        plasticity,
-                    );
+                    for key in [split_key, split_key.anywhere()] {
+                        self.update_model(
+                            key,
+                            delta,
+                            social_d,
+                            next_self_proto,
+                            closer_delta,
+                            plasticity,
+                        );
+                    }
                 }
             }
         }

@@ -1058,3 +1058,37 @@ fn v2_a_remembered_person_is_treated_by_what_came_of_it() {
     assert!(remembering > 0.85, "remembering faces: {remembering:.2}");
     assert!((0.4..0.6).contains(&forgetting), "without faces: {forgetting:.2}");
 }
+
+/// What an action did elsewhere counts in a new situation too. Someone who has done eight things
+/// five times each, at each of four places, and knows that one feeds and seven do nothing, must
+/// not try all seven again when they come to a fifth place.
+#[test]
+fn v2_what_is_known_from_elsewhere_counts_in_a_new_situation() {
+    let options: Vec<ActionOption> =
+        (0..8).map(|verb| ActionOption { verb, target_slot: None, param: 0 }).collect();
+    let mut useful = 0;
+    for seed in 0..100u64 {
+        let mut mind = MacroHumanMind::new();
+        for t in 0..165usize {
+            let place = t / 40;
+            let learning = place < 4;
+            let mut obs = UniversalObservation {
+                tick: t as u64,
+                age_ratio: t as f32 / 1000.0,
+                homeostasis: [0.5, 0.8, 0.9, 0.9],
+                feelings: FeelingSignals { comfort: 0.7, curiosity: 0.5, ..Default::default() },
+                // While learning there is only one thing to do at a time.
+                options: if learning { vec![options[t % 8]] } else { options.clone() },
+                ..Default::default()
+            };
+            obs.self_features[place] = 1.0;
+            let verb = obs.options[mind.decide(&obs, seed * 7919 + t as u64)].verb;
+            obs.tick += 1;
+            obs.homeostasis[0] = if verb == 0 { 0.6 } else { 0.49 };
+            mind.observe_outcome(&obs);
+            useful += (!learning && verb == 0) as u32;
+        }
+    }
+    let share = useful as f32 / 500.0;
+    assert!(share > 0.9, "only {share:.2} of the first choices at a new place were the useful one");
+}
