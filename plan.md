@@ -8,7 +8,7 @@
 
 **Question:** do they organise themselves? (B)
 
-**Round:** 1 of 2
+**Round:** 2 of 2. In round 1 all three claims failed: they work together in 58 of 60 worlds, but only because they are born to go along with others. They have not learned when it is worth it, and could not: who helps to open something gets no more of it than who stands by
 
 **Stop when:** the two rounds are over, whatever they show.
 
@@ -32,4 +32,4 @@ Who decides what: what a body can do and what feels good is ours, like DNA. What
 
 ## Used up seeds
 
-Simple worlds: 0-23 for development; 5000-5059 are used up (A); 6000-6059 (B) and 7000-7059 (C) are kept for the final runs. Rough model: 0-23, 1000-1059, 2000-2059, 3000-3059. Detailed worlds: see `HISTORY.md`.
+Simple worlds: 0-23 for development; 5000-5059 are used up (A); 6000-6059 (B, round 1) as well; 6100-6159 (B, round 2) and 7000-7059 (C) are kept for the final runs. Rough model: 0-23, 1000-1059, 2000-2059, 3000-3059. Detailed worlds: see `HISTORY.md`.

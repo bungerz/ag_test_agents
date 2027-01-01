@@ -1,5 +1,6 @@
 //! Real minds living together in simple worlds that are all different.
 
+mod tell;
 mod together;
 mod ways;
 
@@ -451,10 +452,13 @@ pub fn run_people(worlds: u64, first: u64, moments: u64, arms: &[Arm], customs: 
     println!("{:.0} s", started.elapsed().as_secs_f64());
 }
 
-/// `--suite people [--worlds 24] [--first 0] [--moments 3000] [--only Full,Random] [--customs]`
+/// `--suite people [--worlds 24] [--first 0] [--moments 3000] [--only Full,Random] [--customs]`, or `--tell 3` to read a history
 pub fn start(args: &[String]) {
     let after = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1));
     let number = |name: &str, otherwise: u64| after(name).and_then(|v| v.parse().ok()).unwrap_or(otherwise);
+    if let Some(seed) = after("--tell").and_then(|v| v.parse().ok()) {
+        return tell::tell(seed, number("--moments", 3000));
+    }
     let wanted = |a: &Arm| after("--only").map_or(true, |o| o.split(',').any(|n| n == format!("{a:?}")));
     let arms: Vec<Arm> = Arm::ALL.into_iter().filter(wanted).collect();
     run_people(number("--worlds", 24), number("--first", 0), number("--moments", 3000), &arms, args.iter().any(|a| a == "--customs"), after("--out"));

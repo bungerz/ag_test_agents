@@ -646,3 +646,19 @@ cargo run --release -p sim_runner -- --suite people --worlds 60 --first 6000 --o
 cargo run --release -p sim_runner -- --suite people --worlds 60 --first 6000 --only Full,NoFollowing --customs
 ```
 
+**Result (run once on `6cb567c`; `crates/sim_runner/results/people_b1_6000-6059.csv`): all three fail, as expected.**
+
+**In one sentence:** they work together in nearly every world and live far better for it, but because they are born to go along with others, not because they learned that it is worth it.
+
+| # | Result | |
+|---|---|---|
+| 1 | **FAILS** | Together beyond chance in **58** of 60 worlds (60% of the times enough people are there, 18% by chance), but in **0** have they learned when it is worth it: they join in 26% of the times at a big thing and 28% where nothing ever comes of it |
+| 2 | **FAILS** | With the same people again more than by chance (`+8.5` points [+7.3, +9.8]), but just as much if they cannot tell people apart (`+0.2` [-0.9, +1.3]). So it is who happens to live there |
+| 3 | **FAILS** | Customs by all checks in **2** of 60 worlds, while false alarms turn up in 5. That is nothing |
+
+**Question A looked at again with this mind:** longer lives than random minds in 60 of 60 worlds, two-step food in 59, still eaten when all who found it are dead in 58, against 33 where nobody sees, tells or goes along. 78 people live in a land, against 31 without the pull.
+
+**Why they do not learn it (worlds 0-23, afterwards).** When one more person would open a big thing, a hungry one who joins gets less out of it (+0.009) than one who stands by and lets others do it (+0.025): what is inside falls on the ground, and whoever is near has as much of it. Helping pays for all and never for the one who helps. Nobody can learn from their own life what their own life does not show. It is the oldest difficulty of living together, and we did not put it there on purpose.
+
+**Seen on the way, not claimed:** in most of these worlds the pull to go along gets stronger over the generations.
+
