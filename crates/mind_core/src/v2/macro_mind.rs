@@ -9,8 +9,11 @@
 //!
 //! Zero domain predicates, zero macro-action names, zero social rules.
 
-use crate::v2::concepts::{dist_band, Change, ConceptSpace, FeatureSalience, RunningMean};
+use crate::v2::concepts::{
+    dist_band, Change, ConceptSpace, FeatureSalience, RunningMean, SAME_KIND,
+};
 use crate::v2::cues::{ActionKind, CueSense, CUE_DISLIKED, CUE_LIKED};
+use crate::v2::results::Results;
 use crate::v2::routines::Routines;
 use crate::v2::protocol::{
     mix64, ActionOption, PerceivedEntity, UniversalMind, UniversalMindTelemetry,
@@ -32,6 +35,8 @@ const STARTLING: f32 = 0.25;
 const MUCH_WORSE: f32 = 0.10;
 /// How much later consequences count next to immediate ones.
 const LATER_WEIGHT: f32 = 0.55;
+/// How much of what could be done with a thing counts while it is still to come within reach.
+const NEXT_STEP: f32 = 0.68;
 /// The usual proportion of needs.
 const USUAL_NEEDS: Change = [2.2, 1.6, 2.5, 0.35, 0.10];
 const MODEL_HASH_CAP: usize = 512;
@@ -56,6 +61,8 @@ pub struct MacroMindConfig {
     pub enable_learned_doubt: bool,
     /// Effort is felt at full strength too, unless a need presses, and comfort makes nobody curious.
     pub enable_felt_effort: bool,
+    /// One notices what a deed does to the things around, and counts on it.
+    pub enable_results: bool,
 }
 
 impl Default for MacroMindConfig {
@@ -69,6 +76,7 @@ impl Default for MacroMindConfig {
             enable_satiety: true,
             enable_learned_doubt: true,
             enable_felt_effort: true,
+            enable_results: true,
         }
     }
 }
@@ -287,6 +295,7 @@ pub struct MacroHumanMind {
     habits: Vec<HabitEntry>,
     faces: [FaceModel; MAX_FACES],
     cues: CueSense,
+    results: Results,
     routines: Routines,
     /// Recent visible peer apparent_state snapshots `(identity, state, tick)` for delta-grounded learning.
     peer_prev_state: [(u64, f32, u64); 8],
@@ -320,6 +329,8 @@ pub struct MacroHumanMind {
     prev_target_handle: Option<usize>,
     prev_target_identity: u64,
     prev_target_dist: f32,
+    /// Everything that was in view when the action was chosen.
+    prev_in_view: Vec<(bool, usize)>,
     // Cognitive state & telemetry
     surprise_ema: f32,
     last_surprise: f32,
@@ -333,6 +344,7 @@ pub struct MacroHumanMind {
     entity_concepts_buf: Vec<u16>,
     entity_twin_buf: Vec<u16>,
     remap_buf: Vec<(u16, u16)>,
+    came_buf: Vec<u16>,
 }
 
 impl Default for MacroHumanMind {
@@ -359,6 +371,7 @@ impl MacroHumanMind {
             habits: Vec::with_capacity(MAX_HABITS),
             faces: [FaceModel::default(); MAX_FACES],
             cues: CueSense::default(),
+            results: Results::default(),
             routines: Routines::default(),
             peer_prev_state: [(0, 0.0, 0); 8],
             peer_prev_pos: 0,
@@ -385,6 +398,7 @@ impl MacroHumanMind {
             prev_target_handle: None,
             prev_target_identity: 0,
             prev_target_dist: 1.0,
+            prev_in_view: Vec::with_capacity(32),
             surprise_ema: 0.12,
             last_surprise: 0.0,
             habit_fires: 0,
@@ -396,6 +410,7 @@ impl MacroHumanMind {
             entity_concepts_buf: Vec::with_capacity(32),
             entity_twin_buf: Vec::with_capacity(32),
             remap_buf: Vec::with_capacity(8),
+            came_buf: Vec::with_capacity(8),
         }
     }
 
@@ -587,11 +602,21 @@ impl MacroHumanMind {
         }
         let gen = self.val_cache_gen;
         let around = &self.entity_concepts_buf;
-        let maybe_around = around.iter().fold(0u64, |bits, c| bits | 1 << (c & 63));
+        let bits = |bits: u64, concept: &u16| bits | 1 << (concept & 63);
+        let maybe_around = around.iter().fold(0, bits);
+        // Only what will be asked about is worth thinking about.
+        let asked = self.entity_twin_buf.iter().chain(self.results.kinds()).fold(0, bits);
         for m in &self.models {
-            let v = m.value(body);
             let tc = m.key.target_concept;
-            if tc != 0 {
+            let sp = m.key.self_proto;
+            let possible =
+                tc == 0 || (maybe_around >> (tc & 63) & 1 == 1 && around.contains(&tc));
+            let asked_about = tc != 0 && asked >> (tc & 63) & 1 == 1;
+            if !asked_about && (sp == 0 || !possible) {
+                continue;
+            }
+            let v = m.value(body);
+            if asked_about {
                 let mut slot = (tc as usize).wrapping_mul(31) & VAL_CACHE_MASK;
                 for _ in 0..VAL_CACHE_CAP {
                     let entry = &mut self.concept_val_cache[slot];
@@ -611,9 +636,6 @@ impl MacroHumanMind {
                     slot = (slot + 1) & VAL_CACHE_MASK;
                 }
             }
-            let sp = m.key.self_proto;
-            let possible =
-                tc == 0 || (maybe_around >> (tc & 63) & 1 == 1 && around.contains(&tc));
             if sp != 0 && possible {
                 let mut slot = (sp as usize).wrapping_mul(17) & SELF_VAL_CACHE_MASK;
                 for _ in 0..SELF_VAL_CACHE_CAP {
@@ -824,6 +846,34 @@ impl MacroHumanMind {
             self.index_insert_model(new_idx);
         }
         novel
+    }
+
+    /// Notes which things are within reach now that were not in view before, and what the thing
+    /// one dealt with has turned into.
+    fn notice_what_came(&mut self, next: &UniversalObservation, plasticity: f32) {
+        self.came_buf.clear();
+        for e in next.entities.iter().filter(|e| dist_band(e.dist_norm) <= 1) {
+            let before = self.prev_in_view.contains(&(e.is_agent, e.handle));
+            let changed = before
+                && self.prev_target_handle == Some(e.handle)
+                && self.prev_target_is_agent == e.is_agent
+                && self.prev_target_feat.is_some_and(|f| {
+                    self.salience.entity_dist_sq(&f, &e.features) > SAME_KIND
+                });
+            if before && !changed {
+                continue;
+            }
+            let (own, twin) = self.concepts.classify_entity_and_twin(e, &self.salience, plasticity);
+            // As in a skill, a thing counts as what it will be once one is next to it.
+            let kind = if twin != 0 { twin } else { own };
+            if !changed || kind != self.prev_step.target_concept {
+                self.came_buf.push(kind);
+            }
+        }
+        let deed = self.prev_key.kind();
+        let tries = self.find_model_exact_idx(self.prev_key.anywhere()).map_or(1, |ci| self.models[ci].uses);
+        let slowest = 0.03 + 0.05 * plasticity;
+        self.results.note(deed, tries, self.prev_target_feat.as_ref(), &self.came_buf, slowest);
     }
 
     /// Closes the account of a step once all that could follow from it has happened.
@@ -1076,6 +1126,7 @@ impl MacroHumanMind {
                 self.prev_key.target_concept = keep_id;
             }
             self.cues.rename_concept(old_id, keep_id);
+            self.results.rename_concept(old_id, keep_id);
             self.routines.rename_concept(old_id, keep_id);
             if self.prev_step.target_concept == old_id {
                 self.prev_step.target_concept = keep_id;
@@ -1403,6 +1454,11 @@ impl UniversalMind for MacroHumanMind {
         if chosen_idx.is_none() {
             self.deliberate_fires += 1;
             self.populate_rollout_caches(body);
+            if !self.results.is_empty() {
+                let mut results = std::mem::take(&mut self.results);
+                results.judge(NEXT_STEP, |kind| self.best_value_at_concept_cached(kind).0);
+                self.results = results;
+            }
             let best_here = self.best_value_at_self_proto_cached(self_proto);
 
             // Exploration bonus rises with curiosity, surprise, and youth plasticity; drops with acute fear/injury.
@@ -1467,7 +1523,9 @@ impl UniversalMind for MacroHumanMind {
                             if twin_id != 0 {
                                 if m.pred_closer > 0.04 {
                                     let (best_pos, _) = self.best_value_at_concept_cached(twin_id);
-                                    roll = roll.max(0.68 * best_pos);
+                                    let brings = target_ent
+                                        .map_or(0.0, |e| self.results.best_with(twin_id, &e.features));
+                                    roll = roll.max(NEXT_STEP * best_pos.max(NEXT_STEP * brings));
                                 } else if m.pred_closer < -0.04 {
                                     let (_, worst_neg) =
                                         self.best_value_at_concept_cached(twin_id);
@@ -1475,6 +1533,10 @@ impl UniversalMind for MacroHumanMind {
                                 }
                             }
                         }
+
+                        // 2-step rollout C: what the deed brings within reach.
+                        let brings = self.results.worth(key.kind(), target_ent.map(|e| &e.features));
+                        roll = roll.max(NEXT_STEP * brings);
 
                         if use_ep && m.uses <= 1 {
                             if let Some(ent) = target_ent {
@@ -1577,6 +1639,8 @@ impl UniversalMind for MacroHumanMind {
         self.prev_target_handle = target_ent.map(|e| e.handle);
         self.prev_target_identity = target_ent.map(|e| e.identity).unwrap_or(0);
         self.prev_target_dist = target_ent.map(|e| e.dist_norm).unwrap_or(1.0);
+        self.prev_in_view.clear();
+        self.prev_in_view.extend(obs.entities.iter().map(|e| (e.is_agent, e.handle)));
         self.has_prev = true;
 
         oi
@@ -1695,6 +1759,9 @@ impl UniversalMind for MacroHumanMind {
             closer_delta,
             plasticity,
         );
+        if self.config.enable_results {
+            self.notice_what_came(next, plasticity);
+        }
         // Outcome-driven concept splitting when a subtype near a cluster edge yields sharply conflicting outcome.
         if prev_uses >= 3 && model_err > 0.45 && self.prev_key.target_concept != 0 {
             if let Some(feat) = self.prev_target_feat {

@@ -363,3 +363,55 @@ fn sounds_and_place_marks_are_cues_and_nothing_else() {
         same_but_for_cues(&quiet, &cued, cue);
     }
 }
+
+/// A laden plant and a stripped one do not look the same, and only that one trait tells them apart.
+#[test]
+fn eyes_can_tell_a_full_plant_from_a_stripped_one() {
+    let mut world = World::new(24, 24, WorldPreset::ALL[0], 3);
+    let dna = Dna::sample_baseline(&mut world.rng);
+    let slot = world.spawn_body(12, 12, dna, true);
+    world.rebuild_body_grid();
+    let plant_in = |world: &World| {
+        let mut obs = UniversalObservation::default();
+        WildernessAdapter::fill_observation(world, slot, &mut obs);
+        let p = obs.entities.iter().find(|e| !e.is_agent && e.features[10] > 0.5).copied();
+        p.expect("a plant is in view")
+    };
+    let plant = plant_in(&world).handle;
+    let look = |world: &mut World, growth: f32| {
+        world.objects[plant].growth = growth;
+        plant_in(world).features
+    };
+    let (full, stripped) = (look(&mut world, 0.9), look(&mut world, 0.2));
+    let differ: Vec<usize> = (0..full.len()).filter(|&k| full[k] != stripped[k]).collect();
+    assert_eq!(differ.len(), 1);
+    world.enable_fullness_sight = false;
+    assert_eq!(look(&mut world, 0.9), look(&mut world, 0.2));
+}
+
+/// With more to see than one can take in, people see the nearest things, as many on every side.
+#[test]
+fn eyes_look_to_every_side_alike() {
+    let mut world = World::new(24, 24, WorldPreset::ALL[0], 3);
+    let dna = Dna::sample_baseline(&mut world.rng);
+    let slot = world.spawn_body(12, 12, dna, true);
+    world.rebuild_body_grid();
+    for near in 0..=4usize {
+        // One thing on every tile that is at least this far away, and nothing closer.
+        for (i, tile) in world.tiles.iter_mut().enumerate() {
+            let away = (i % 24).abs_diff(12).max((i / 24).abs_diff(12));
+            tile.objects = if away >= near { vec![i % 50] } else { vec![] };
+        }
+        world.objects[..50].iter_mut().for_each(|o| o.alive = true);
+        let mut obs = UniversalObservation::default();
+        WildernessAdapter::fill_observation(&world, slot, &mut obs);
+        let farthest = obs.entities.iter().map(|e| e.dist_norm).fold(0.0, f32::max);
+        assert!(farthest <= near.max(2) as f32 / 4.0, "the nearest come first");
+        let side = |f: &dyn Fn([f32; 2]) -> bool| obs.entities.iter().filter(|e| f(e.dir)).count();
+        let east_west = [side(&|d| d[0] > 0.0), side(&|d| d[0] < 0.0)];
+        let south_north = [side(&|d| d[1] > 0.0), side(&|d| d[1] < 0.0)];
+        for [a, b] in [east_west, south_north] {
+            assert!(a.abs_diff(b) <= 1, "from {near} on: {east_west:?} {south_north:?}");
+        }
+    }
+}

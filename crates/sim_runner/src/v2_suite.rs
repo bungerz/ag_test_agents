@@ -45,6 +45,8 @@ enum WorldChange {
     /// Sounds can be made at the usual cost, but nobody hears them.
     NoHearing,
     NoMarks,
+    /// Nobody can see how full a plant is.
+    NoEyes,
 }
 
 #[derive(Clone, Copy)]
@@ -84,9 +86,16 @@ fn conditions(bench: &str) -> Vec<Condition> {
         "long_run" => vec![full, Condition { name: PHASE_1, ..random }, random],
         "arena" => vec![full, no_faces, no_habits, random],
         "arena_multigen" => vec![full, no_social, no_habits, no_routines, random],
-        "wilderness_multigen" => vec![full, no_social, no_routines, no_satiety, no_doubt, no_effort, random],
+        "wilderness_multigen" => {
+            let no_eyes = world("no_eyes", WorldChange::NoEyes);
+            let no_results = mind("no_results", MacroMindConfig { enable_results: false, ..all });
+            vec![
+                full, no_eyes, no_results, no_social, no_routines, no_satiety, no_doubt, no_effort, random,
+            ]
+        }
         "crisis" => vec![
             full,
+            no_social,
             world("no_signals", WorldChange::NoSounds),
             world("no_hearing", WorldChange::NoHearing),
             world("no_marks", WorldChange::NoMarks),
@@ -253,6 +262,7 @@ fn run_job(job: &Job) -> Record {
         }
         _ => {
             let mut land = Wilderness::new(settle_wilderness(job, seed));
+            land.world.enable_fullness_sight = change != WorldChange::NoEyes;
             let (slots, ticks) = if job.bench == "wilderness_multigen" {
                 (MAX_LIVING_BODIES, 3600)
             } else {

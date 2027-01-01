@@ -400,6 +400,13 @@ Gates 1 and 2 are required, the rest are reported as PASS, NULL or FAIL. "Clearl
   - 25 years, 30 worlds: the Phase 1 mind lasts in 8, v2 in 0 (`p = 0.008`), with 222 against 26 births per world. People are there for 11.4 against 2.8 years.
   - **Correction to the step back above:** children do not die young in v2. 86-87% grow up (95% in Phase 1). It is young adults who starve.
   - People who are near each other are still near a season later more often than any two people are (16% against 4%), but Random people are too (24% against 9%), so that is no sign of groups yet.
+- **Step 1, eyes.** `96/96` tests. Births over generations went from about 21 to 34 per world (`+12.7 [+10.9, +14.8]`), and with founders only 20 of 200 worlds last instead of 2.
+  - How full a plant is became trait 16 (nothing says what it is good for). **On its own this did nothing** (`-0.3` births `[-1.1, +0.5]` against `no_eyes`): people saw the difference and could not learn what it meant.
+  - **An addition to the approved plan, and the biggest gain of the three.** The reason was a general gap: v2 noticed only what a deed does to its own body, never what it does to the things around. Fruit that falls off a plant feeds nobody until it is picked up and eaten, so a full and an empty plant felt the same to strike. New `results.rs`: people notice which kinds of thing come within reach after a deed, more often than usual, and which trait of the thing went with that, as far as it is beyond luck. They count on it when they choose, one more step ahead each time. It knows no kinds of thing and no traits, only numbers. Without it: `-11.4` births `[-13.4, -9.6]`. With it, the eyes matter too: `+5.8 [+4.0, +7.6]` against `no_eyes`. Newborns still favour nothing (test).
+  - **A bias in the eyes, found on the way and repaired:** with more things around than people can take in, they saw a third more of what lay to the north than to the south. They now look outwards evenly on every side, which is also faster.
+  - **A test bar was corrected:** the test that one bad experience makes careful asked for 83% of 600 choices and had passed by luck. Over 48,000 choices the old code reaches 81.8%, the new 81.4%. It now counts 12,000 choices with a bar of 80%.
+  - Speed: 3 to 5% slower than before, right at the limit, after making the scan of the surroundings and the look ahead cheaper.
+  - **What the eyes did not do:** 64% of all strikes still hit an empty plant, as many as without eyes. **Without skills it is 31%.** More than half of all strikes come from a skill that runs on, a quarter of them although the same mind knows that nothing will come of it. That is for step 3.
 
 ### After That
 

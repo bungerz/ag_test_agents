@@ -5,6 +5,8 @@ use crate::v2::protocol::{PerceivedEntity, ENTITY_FEAT_DIM, SELF_FEAT_DIM};
 
 pub const MAX_CONCEPTS: usize = 64;
 pub const MAX_SELF_PROTOS: usize = 24;
+/// Things closer than this to each other look like one kind.
+pub const SAME_KIND: f32 = 0.028;
 
 /// Distance band bucket (0 = contact/adjacent, 1 = near, 2 = far).
 #[inline]
@@ -218,7 +220,7 @@ impl FeatureSalience {
 
     /// Returns the top 3 entity feature dimension indices by learned salience weight.
     pub fn top_entity_dims(&self) -> [usize; 3] {
-        let mut idxs: [usize; ENTITY_FEAT_DIM] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+        let mut idxs: [usize; ENTITY_FEAT_DIM] = std::array::from_fn(|k| k);
         idxs.sort_unstable_by(|&a, &b| {
             self.w_entity[b]
                 .partial_cmp(&self.w_entity[a])
@@ -449,7 +451,6 @@ impl ConceptSpace {
             return;
         }
         const MAX_MERGES: usize = 8;
-        const MERGE_D2_THRESH: f32 = 0.028;
         let mut merges = 0usize;
         while merges < MAX_MERGES && self.entities.len() >= 2 {
             let mut found: Option<(usize, usize)> = None;
@@ -461,7 +462,7 @@ impl ConceptSpace {
                     if a.is_agent != b.is_agent || a.dist_band != b.dist_band {
                         continue;
                     }
-                    if sal.entity_dist_sq(&a.center, &b.center) < MERGE_D2_THRESH
+                    if sal.entity_dist_sq(&a.center, &b.center) < SAME_KIND
                         && can_merge(a.id, b.id)
                     {
                         found = Some((i, j));

@@ -5,6 +5,7 @@ pub mod concepts;
 pub mod cues;
 pub mod macro_mind;
 pub mod protocol;
+pub mod results;
 pub mod routines;
 
 pub use concepts::{ConceptSpace, EntityConcept, FeatureSalience, SelfProto, MAX_CONCEPTS, MAX_SELF_PROTOS};

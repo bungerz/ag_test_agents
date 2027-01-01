@@ -384,9 +384,9 @@ fn v2_episodic_caution_and_concept_reclustering() {
     );
 
     // 2. Test episodic one-shot caution: after 2 severe hits on high f[9], avoid a new high-f[9] entity with fresh distractors.
-    //    Counted over 50 lives of 12 choices each, because single choices are close to coin flips.
+    //    Counted over 1,000 lives of 12 choices each, because single choices are close to coin flips.
     let mut avoided = 0usize;
-    for _ in 0..50 {
+    for _ in 0..1000 {
         let mut mind = MacroHumanMind::new();
         let make_toxic = |rng: &mut u64| {
             let mut f = [0.0f32; ENTITY_FEAT_DIM];
@@ -492,7 +492,7 @@ fn v2_episodic_caution_and_concept_reclustering() {
             }
         }
     }
-    assert!(avoided >= 500, "avoided the kind of thing that hurt {avoided} of 600 times");
+    assert!(avoided >= 9_600, "avoided the kind of thing that hurt {avoided} of 12,000 times");
 }
 
 #[test]
@@ -1517,4 +1517,98 @@ fn v2_newness_feeds_curiosity_and_comfort_does_not() {
     let count = |v: Vec<bool>| v.iter().filter(|&&b| b).count();
     let (old, new) = (count(tries(feel(0.6, 0.0))), count(tries(feel(0.6, 1.0))));
     assert!(new > old + 40, "tried something new {new} times in new surroundings, {old} in old");
+}
+
+/// Two bushes alike in everything but one unnamed trait, which changes sides all the time. Striking
+/// the one that shows a lot of it drops something edible, which still has to be eaten. Returns the
+/// strikes on that one and on the other, from tick `from` on, over 40 lives.
+fn bushes_struck(trait_idx: usize, shown: bool, from: u64, ticks: u64) -> [u32; 2] {
+    let thing = |handle, features| PerceivedEntity {
+        handle,
+        identity: 0,
+        is_agent: false,
+        dist_norm: if handle == 2 { 0.0 } else { 0.25 },
+        dir: [0.0; 2],
+        features,
+        last_verb: 255,
+        last_param: 0,
+        last_signal: [0.0; 4],
+        apparent_state: 0.0,
+    };
+    let mut bush = [0.4f32; ENTITY_FEAT_DIM];
+    let mut food = [0.1f32; ENTITY_FEAT_DIM];
+    (bush[10], food[10], food[5]) = (1.0, 0.0, 0.6);
+    let mut struck = [0u32; 2];
+    for seed in 0..40u64 {
+        let mut mind = MacroHumanMind::new();
+        let mut rng = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x33;
+        let mut dropped = false;
+        let mut obs = UniversalObservation::default();
+        for tick in 0..ticks {
+            let rich = (pseudo_f32(&mut rng) < 0.5) as usize;
+            let look = |obs: &mut UniversalObservation, rng: &mut u64, energy: f32, dropped: bool| {
+                obs.age_ratio = tick as f32 / 1500.0;
+                obs.homeostasis = [energy, 0.9, 0.9, 0.9];
+                obs.feelings = FeelingSignals {
+                    comfort: 0.7,
+                    curiosity: 0.5,
+                    newness: 0.3,
+                    ..Default::default()
+                };
+                obs.entities.clear();
+                for slot in 0..2 {
+                    let mut f = bush;
+                    let level = if slot == rich { 0.9 } else { 0.2 };
+                    f[trait_idx] = if shown { level + pseudo_f32(rng) * 0.1 } else { 0.4 };
+                    obs.entities.push(thing(slot, f));
+                }
+                if dropped {
+                    obs.entities.push(thing(2, food));
+                }
+            };
+            obs.tick = tick;
+            look(&mut obs, &mut rng, 0.4, dropped);
+            obs.options.clear();
+            obs.options.push(ActionOption { verb: 0, target_slot: None, param: 0 });
+            for slot in 0..2 {
+                obs.options.push(ActionOption { verb: 8, target_slot: Some(slot), param: 0 });
+            }
+            if dropped {
+                obs.options.push(ActionOption { verb: 4, target_slot: Some(2), param: 0 });
+            }
+            let did = obs.options[mind.decide(&obs, seed * 7919 + tick)];
+            let mut energy = 0.394;
+            match did.verb {
+                8 => {
+                    let slot = did.target_slot.unwrap_or(0) as usize;
+                    energy -= 0.004;
+                    dropped |= slot == rich;
+                    if tick >= from {
+                        struck[(slot != rich) as usize] += 1;
+                    }
+                }
+                4 => (energy, dropped) = (energy + 0.25, false),
+                _ => {}
+            }
+            obs.tick = tick + 1;
+            look(&mut obs, &mut rng, energy, dropped);
+            mind.observe_outcome(&obs);
+        }
+    }
+    struck
+}
+
+/// Things that look different and turn out different are told apart, also when what they bring comes
+/// only later, and whichever trait it is that tells them apart. Nobody is born knowing it.
+#[test]
+fn v2_what_a_thing_looks_like_guides_what_is_done_with_it() {
+    let share = |[rich, other]: [u32; 2]| rich as f32 / (rich + other).max(1) as f32;
+    for trait_idx in [3, ENTITY_FEAT_DIM - 1] {
+        let newborn = share(bushes_struck(trait_idx, true, 0, 12));
+        assert!((newborn - 0.5).abs() < 0.12, "trait {trait_idx}: newborns already took {newborn:.2}");
+        let lived = share(bushes_struck(trait_idx, true, 400, 800));
+        assert!(lived > 0.75, "trait {trait_idx}: after a life with both, only {lived:.2} took the rich one");
+    }
+    let blind = share(bushes_struck(3, false, 400, 800));
+    assert!((blind - 0.5).abs() < 0.08, "without seeing the trait, {blind:.2}");
 }

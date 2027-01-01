@@ -4,7 +4,7 @@
 use crate::interface::FeelingSignals;
 
 /// Fixed-width unnamed continuous feature vector for any entity in any world.
-pub const ENTITY_FEAT_DIM: usize = 16;
+pub const ENTITY_FEAT_DIM: usize = 17;
 /// Fixed-width unnamed continuous feature vector for the agent's local/carried context.
 pub const SELF_FEAT_DIM: usize = 12;
 /// Fixed-width unnamed cues: things that are there without being part of the body's own situation.

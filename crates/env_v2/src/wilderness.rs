@@ -11,13 +11,40 @@ use world_core::{MatterKind, MatterObject, World, WorldAction};
 
 pub const VIEW_RADIUS: usize = 4;
 pub const HEAR_RADIUS: usize = 6;
+/// Things made out at once.
+const MATTER_IN_VIEW: usize = 10;
+
+const TILES_IN_VIEW: usize = (2 * VIEW_RADIUS + 1) * (2 * VIEW_RADIUS + 1);
+/// Every tile in view as `(dx, dy, distance)`, ring after ring. Within a ring the four sides take
+/// turns, so that wherever one stops looking, no side was favoured.
+static LOOK_ORDER: [(i32, i32, usize); TILES_IN_VIEW] = {
+    let mut order = [(0, 0, 0); TILES_IN_VIEW];
+    let (mut n, mut d) = (1, 1);
+    while d <= VIEW_RADIUS as i32 {
+        let mut along = 0;
+        while along < 2 * d {
+            // One step further along each side, starting straight ahead and going round the corner.
+            let (a, b) = if along < d { (d, along) } else { (2 * d - along, d) };
+            let sides = [(a, b), (-a, -b), (-b, a), (b, -a)];
+            let mut side = 0;
+            while side < 4 {
+                order[n] = (sides[side].0, sides[side].1, d as usize);
+                n += 1;
+                side += 1;
+            }
+            along += 1;
+        }
+        d += 1;
+    }
+    order
+};
 
 /// Stateless adapter mapping `world_core::World` to/from `UniversalObservation` / `ActionOption`.
 pub struct WildernessAdapter;
 
 impl WildernessAdapter {
     #[inline]
-    fn matter_features(obj: &MatterObject) -> [f32; ENTITY_FEAT_DIM] {
+    fn matter_features(world: &World, obj: &MatterObject) -> [f32; ENTITY_FEAT_DIM] {
         let p = obj.props;
         [
             (p.mass / 3.0).clamp(0.0, 1.0),
@@ -40,6 +67,8 @@ impl WildernessAdapter {
             } else {
                 0.0
             },
+            // How full a living plant is: little when stripped or just sprouted, much when laden.
+            if world.enable_fullness_sight { obj.growth } else { 0.0 },
         ]
     }
 
@@ -172,108 +201,33 @@ impl WildernessAdapter {
             });
         }
 
-        // 2. Two-pass concentric scan for nearby matter (guarantees own + adjacent tiles are always visible).
-        let mut matter_candidates = [(0usize, 0usize, 0i8, 0i8); 32];
-        let mut n_mat = 0usize;
-        let w = world.width;
-        let h = world.height;
-
-        // Pass 1a: exact tile (bx, by), up to 4 living objects.
-        let mut pushed = 0usize;
-        for &oidx in &world.tiles[by * w + bx].objects {
-            if world.objects[oidx].alive {
-                matter_candidates[n_mat] = (0, oidx, 0, 0);
-                n_mat += 1;
-                pushed += 1;
-                if pushed >= 4 || n_mat >= 32 {
-                    break;
-                }
+        // 2. Nearby matter, from the nearest outwards. More is made out of a tile the closer it is.
+        let mut room = MATTER_IN_VIEW;
+        for &(dx, dy, d) in LOOK_ORDER.iter() {
+            let (x, y) = (bx as i32 + dx, by as i32 + dy);
+            if room == 0 {
+                break;
             }
-        }
-        // Pass 1b: adjacent ring d == 1, up to 2 objects per tile.
-        let i_min_x = bx.saturating_sub(1);
-        let i_max_x = (bx + 1).min(w - 1);
-        let i_min_y = by.saturating_sub(1);
-        let i_max_y = (by + 1).min(h - 1);
-        'inner: for ty in i_min_y..=i_max_y {
-            let row = ty * w;
-            for tx in i_min_x..=i_max_x {
-                if tx == bx && ty == by {
-                    continue;
-                }
-                let mut tp = 0usize;
-                for &oidx in &world.tiles[row + tx].objects {
-                    if world.objects[oidx].alive {
-                        matter_candidates[n_mat] = (
-                            1,
-                            oidx,
-                            (tx as i32 - bx as i32) as i8,
-                            (ty as i32 - by as i32) as i8,
-                        );
-                        n_mat += 1;
-                        tp += 1;
-                        if n_mat >= 32 {
-                            break 'inner;
-                        }
-                        if tp >= 2 {
-                            break;
-                        }
-                    }
-                }
+            if !world.in_bounds(x, y) {
+                continue;
             }
-        }
-        // Pass 2: outer rings d = 2..=VIEW_RADIUS (1 object per tile until n_mat == 32 or 24 on outcome pass).
-        let outer_cap = if build_options { 32 } else { 24 };
-        if n_mat < outer_cap {
-            let o_min_x = bx.saturating_sub(VIEW_RADIUS);
-            let o_max_x = (bx + VIEW_RADIUS).min(w - 1);
-            let o_min_y = by.saturating_sub(VIEW_RADIUS);
-            let o_max_y = (by + VIEW_RADIUS).min(h - 1);
-            'outer: for ty in o_min_y..=o_max_y {
-                let row = ty * w;
-                let dy_abs = ty.abs_diff(by);
-                for tx in o_min_x..=o_max_x {
-                    let d = tx.abs_diff(bx).max(dy_abs);
-                    if d < 2 {
-                        continue;
-                    }
-                    for &oidx in &world.tiles[row + tx].objects {
-                        if world.objects[oidx].alive {
-                            matter_candidates[n_mat] = (
-                                d,
-                                oidx,
-                                (tx as i32 - bx as i32) as i8,
-                                (ty as i32 - by as i32) as i8,
-                            );
-                            n_mat += 1;
-                            if n_mat >= outer_cap {
-                                break 'outer;
-                            }
-                            break;
-                        }
-                    }
-                }
+            let here = &world.tiles[world.tile_idx(x as usize, y as usize)].objects;
+            let alive = here.iter().filter(|&&o| world.objects[o].alive);
+            for &oidx in alive.take([4, 2, 1][d.min(2)].min(room)) {
+                room -= 1;
+                out.entities.push(PerceivedEntity {
+                    handle: oidx,
+                    identity: 0,
+                    is_agent: false,
+                    dist_norm: d as f32 / VIEW_RADIUS as f32,
+                    dir: [dx as f32 / VIEW_RADIUS as f32, dy as f32 / VIEW_RADIUS as f32],
+                    features: Self::matter_features(world, &world.objects[oidx]),
+                    last_verb: 255,
+                    last_param: 0,
+                    last_signal: [0.0; SIGNAL_DIM],
+                    apparent_state: 0.0,
+                });
             }
-        }
-        let mat_slice = &mut matter_candidates[..n_mat];
-        mat_slice.sort_unstable_by_key(|&(d, _, _, _)| d);
-        for &(d, oidx, dx, dy) in mat_slice.iter().take(10) {
-            let obj = &world.objects[oidx];
-            out.entities.push(PerceivedEntity {
-                handle: oidx,
-                identity: 0,
-                is_agent: false,
-                dist_norm: (d as f32 / VIEW_RADIUS as f32).clamp(0.0, 1.0),
-                dir: [
-                    (dx as f32 / VIEW_RADIUS as f32).clamp(-1.0, 1.0),
-                    (dy as f32 / VIEW_RADIUS as f32).clamp(-1.0, 1.0),
-                ],
-                features: Self::matter_features(obj),
-                last_verb: 255,
-                last_param: 0,
-                last_signal: [0.0; SIGNAL_DIM],
-                apparent_state: 0.0,
-            });
         }
 
         out.self_features = [
