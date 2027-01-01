@@ -504,7 +504,7 @@ Replaced by Phase 5 below. **On hold until people last:** new sounds, marks, mor
 
 ### Top Down: The Whole Idea First (IN PROGRESS, 2027-01-01)
 
-Repairing one piece of the mind after the other is what `BIBLE.md` warns of ("polishing one piece for days is a trap"). From here on it goes the other way: a rough model of the whole idea first, in [SKETCH.md](SKETCH.md), then down level by level. Phase 5 below was stopped before anything was built, because it was one more such repair.
+Repairing one piece of the mind after the other is what `BIBLE.md` warns of ("polishing one piece for days is a trap"). From here on it goes the other way: a rough model of the whole idea first, in [SKETCH.md](SKETCH.md), then down level by level. **First result:** know-how snowballs over 1,000 years in 50 of 60 worlds, as long as people can copy, put things together and imagine. Living together does not come about yet (7% of work in groups, the mark was 20%). Phase 5 below was stopped before anything was built, because it was one more such repair.
 
 ### Phase 5 — Seeing What Is Good (STOPPED after step 1: too specific)
 > Everything down to "Said in advance" was written and committed **before** any change in behaviour. Step 0, joining the two lines, is told above.

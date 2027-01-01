@@ -50,3 +50,28 @@ Fresh worlds 1000-1059, 1,000 years each, run once. "Clearly" means that the 95%
 ```bash
 cargo run --release -p macro_sketch -- --worlds 60 --first 1000 --years 1000 --out sketch.csv
 ```
+
+## Result (fresh worlds 1000-1059, run once on `4cc17b4`)
+
+**In one sentence:** the half of the idea about know-how holds in the rough model, the half about living together does not yet.
+
+54 of 60 worlds last 1,000 years. Everything measured is in `crates/macro_sketch/results/`.
+
+| # | Claim | Result | |
+|---|---|---|---|
+| 1 | Discoveries make further ones possible | **HOLDS** | 4 steps deep after 100 years, 12 after 500, 20 after 1,000 (`+7.4` [+6.2, +8.6]). 50 of 60 worlds still snowball (at the end over a quarter and half a step deeper than in the middle) |
+| 2 | It takes both, ideas and people to learn from | **HOLDS** | Without watching 1.8 steps instead of 19.5, without putting things together 0. Both also cost whole worlds: 10 and 23 of 60 |
+| 3 | Knowledge must outlast people in things | **FAILS** | No difference (`-0.2` [-1.3, +0.9]). Where people live side by side all the time, watching is enough |
+| 4 | There must be things one cannot do alone | **HOLDS, weakly** | `+4.4` [+2.5, +6.5]. But big things also hold more here, so part of this is just a richer nature |
+| 5 | People work in groups | **FAILS** | 7% of work, the best world 12%; the mark was 20% |
+| 6 | Some are followed | Holds by the letter, **but says little** | The same person again 76% against 34% by chance. One person is followed by many beyond chance, but just as much when nobody knows anybody, so that comes from how the model works and not from a person. Children of the followed are followed *less* than chance |
+| 7 | Groups have ways of their own | Holds by the letter, **tiny** | `0.013` on a scale where ways of sharing run from 0 to 0.75 |
+| 8 | Feelings matter | **NULL** | Know-how `+1.1` [-0.4, +2.9], people `+38` [-44, +131] |
+| 9 | Inherited nature matters | **HOLDS** | Know-how `+1.6` [+0.4, +2.7], people `+76` [+37, +120] |
+| 10 | Imagining matters | **HOLDS** | `+6.5` [+4.9, +8.3], the largest gain after watching and putting together |
+
+## What this says for the way down
+
+1. **The mind needs three things above all: copy, put together, imagine.** In `mind_core` today copying is weak, putting together is missing (skills are switched off), and imagining goes along chains already lived through. Ways to make small parts better are not on this list.
+2. **Nature must have no end.** Everything above rests on that assumption. Whether `world_core` has it is not known, and it can be tested without any mind: put things together at random and see whether ever better ones keep coming.
+3. **Living together is the open half, already at the coarse level.** Working together would pay in most worlds, and people still do not get there by seeing, imagining or talking as they are given here. Solve it here, where a try takes a minute, before building it there, where it takes weeks.
