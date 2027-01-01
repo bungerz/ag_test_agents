@@ -7,6 +7,8 @@
 //! Every number that would have to be picked by hand is drawn at random for each world, so that an
 //! answer that holds does not hang on one lucky choice.
 
+#[cfg(test)]
+mod course;
 mod life;
 mod nature;
 mod report;

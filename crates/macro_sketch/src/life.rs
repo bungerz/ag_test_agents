@@ -21,6 +21,7 @@ pub const TAKE: usize = 4;
 pub const GIVE: usize = 5;
 pub const MOVE: usize = 6;
 pub const DEEDS: usize = 7;
+pub const DEED_NAMES: [&str; DEEDS] = ["WORK", "COME_ALONG", "TRY", "WATCH", "TAKE", "GIVE", "MOVE"];
 
 /// How often in a season one looks around and may change one's mind.
 const LOOKS: usize = 4;
@@ -89,7 +90,10 @@ pub struct Temper {
 }
 
 impl Temper {
-    fn each(&self) -> [f32; 6] {
+    pub const NAMES: [&'static str; 6] =
+        ["curiosity", "company", "care", "resentment", "learning", "whim"];
+
+    fn each(&self) -> [f32; Self::NAMES.len()] {
         [self.curiosity, self.company, self.care, self.resentment, self.learning, self.whim]
     }
 

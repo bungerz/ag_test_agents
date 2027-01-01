@@ -14,6 +14,15 @@ From a few people who only look for food, up to something as complex as human ci
 
 In the long run, this simulation can also become the foundation of a live sim or game where completely independent minds adapt to any environment without scripted behavior.
 
+**When has it worked?** When people do something we did not put there and did not expect, and their children build on it. Not when a percentage is high. What they made themselves is kept in `GIVEN.md`.
+
+**The three directions:**
+1. **A nature that never runs out,** so that there is always something new to find.
+2. **More to want than food.** People who are fed and want nothing have no reason to invent, to deal with each other or to argue. More *feelings*, never instructions.
+3. **One simple mind that learns in general:** it copies, puts together, imagines and talks.
+
+Then let it run for many generations, and mostly watch.
+
 ---
 
 ## 2. The First Rule, Above All Others
@@ -57,6 +66,7 @@ What people build and use becomes ordinary **nature** for the generations born a
 ### What Earlier Attempts Taught Us
 - Small sensible-looking rules creep in one at a time until we have written people's lives ourselves.
 - **Top-down design works well.** Check the whole idea in a rough, fast model first (`SKETCH.md`), then replace one rough part after the other with a real one, and check the whole again each time. One day of this showed more about the idea than weeks of repairing single pieces.
+- **The rule of two:** at most two rounds on one question. Then the result is written down as it is, and we move on.
 - Polishing one piece for days is a trap — get people living together early, even if each piece is rough.
 - If everybody soon has enough on their own, nobody needs anybody and nothing grows. There must be things worth doing that one person cannot do alone.
 - Knowledge that dies with its owner leads nowhere. It must be able to outlast people.
@@ -97,10 +107,10 @@ Zero external dependencies (`no_std`-style pure Rust, fast single-core execution
 - **Hard Memory Bounds:** `MAX_LIVING_BODIES = 256` (slot recycling), `MAX_WORLD_OBJECTS = 4800`, `MAX_IDEAS = 192`, `FACE_CAP = 16`.
 
 ### Reproducible CLI Commands
-Run from repo root (`/home/antigravity/bungerz/ag_test_agents`):
+Run from repo root:
 
 ```bash
-# All unit, physics, mind & First Rule static audit tests (currently 118/118)
+# All unit, physics, mind & First Rule static audit tests
 cargo test --workspace
 
 # Speed gate + Layer 1 (10 worlds x 3 minds)

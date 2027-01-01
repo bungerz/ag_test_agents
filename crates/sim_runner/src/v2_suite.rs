@@ -1,5 +1,5 @@
 //! Multi-world suite for the v2 `MacroHumanMind`: eight experiments on matched worlds,
-//! paired statistics against every control, and the pass marks fixed in `plan.md`.
+//! paired statistics against every control, and the pass marks fixed in `HISTORY.md`.
 
 use crate::doings::Wilderness;
 use crate::layer2::{live_in, settle_founders};
@@ -680,7 +680,7 @@ fn print_migration(r: &Records) {
     );
 }
 
-/// Pass marks fixed in `plan.md` before Phase 3.2 was written. Gate 1 (tests) is checked by cargo,
+/// Pass marks fixed in `HISTORY.md` before Phase 3.2 was written. Gate 1 (tests) is checked by cargo,
 /// and the second half of gate 2 (at most 5% slower) by running the older program alongside.
 fn print_gates(report: &V2Report) {
     let r = &report.records;
