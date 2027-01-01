@@ -1,5 +1,6 @@
 //! What came of each world, and what that says about the idea.
 
+use crate::customs::Findings;
 use crate::life::{Life, Without};
 use crate::nature::{Assumed, PLACES};
 use crate::rng::Rng;
@@ -10,20 +11,20 @@ pub struct Outcome {
     pub without: usize,
     pub seed: u64,
     pub measures: [f64; MEASURES.len()],
-    pub assumed: [f32; 18],
+    pub assumed: [f32; 24],
 }
 
-pub const MEASURES: [&str; 34] = [
+pub const MEASURES: [&str; 40] = [
     "people", "lasted", "was_full", "depth_early", "depth_middle", "depth_late", "power_early",
     "power_middle", "power_late", "ways_alive", "same_again", "same_by_chance", "most_followed",
     "most_by_chance", "group_size", "in_groups", "keeps", "takes", "gives", "tries",
     "own_variety", "chance_variety", "child_followed", "child_by_chance", "keeping_lasts",
     "keeping_elsewhere", "well", "comes_along", "more_than_alone", "knew_more",
-    "for_big_early", "for_big", "big_size_early", "big_size",
+    "for_big_early", "for_big", "big_size_early", "big_size", "makes", "customs", "lasting_ways", "going_on", "in_shuffled", "false_alarms",
 ];
 
 impl Outcome {
-    pub fn of(without: usize, seed: u64, life: &Life) -> Self {
+    pub fn of(without: usize, seed: u64, life: &Life, found: Option<&Findings>) -> Self {
         let h = &life.history;
         let c = &life.counted;
         let around = |at: f32| {
@@ -72,6 +73,12 @@ impl Outcome {
             per(c.worked_big, c.worked),
             mean(0.1, |t| t.big_size),
             per(c.worked_big, c.big_groups),
+            per(c.did[crate::life::MAKE], c.did.iter().sum()),
+            found.map_or(f64::NAN, |f| f.theirs.len() as f64),
+            found.map_or(f64::NAN, |f| f.lasting as f64),
+            found.map_or(f64::NAN, |f| f.goes_on as f64),
+            found.map_or(f64::NAN, |f| f.shuffled as f64),
+            found.map_or(f64::NAN, |f| f.false_alarms as f64),
         ];
         Self { without, seed, measures, assumed: life.assumed.values() }
     }
@@ -128,10 +135,11 @@ fn range(values: &[f64]) -> (f64, f64, f64) {
 pub fn print_report(all: &[Outcome], years: u64) {
     let of = |w: usize| all.iter().filter(move |o| o.without == w);
     let worlds = of(0).count();
+    let shown = || Without::ALL.iter().enumerate().filter(|(w, _)| of(*w).next().is_some());
     println!("=== THE WHOLE IDEA, COARSELY: {worlds} worlds, {years} years each ===\n");
     println!("{:<17} {:>6} {:>7} | {:>23} | {:>23} | {:>6} {:>6}", "left out", "last", "people",
         "steps deep, early-mid-late", "times more food", "ways", "tries");
-    for (w, name) in Without::ALL.iter().enumerate() {
+    for (w, name) in shown() {
         let mean = |m: &str| {
             let v: Vec<f64> = of(w).map(|o| o.get(m)).filter(|v| v.is_finite()).collect();
             v.iter().sum::<f64>() / v.len().max(1) as f64
@@ -143,7 +151,7 @@ pub fn print_report(all: &[Outcome], years: u64) {
     }
     println!("\n{:<17} | {:>24} | {:>24} | {:>5} {:>6} {:>6} {:>6} {:>6} {:>5} {:>5}", "left out",
         "same person again/chance", "most followed/chance", "size", "groups", "keeps", "takes", "gives", "well", "along");
-    for (w, name) in Without::ALL.iter().enumerate() {
+    for (w, name) in shown() {
         let mean = |m: &str| {
             let v: Vec<f64> = of(w).map(|o| o.get(m)).filter(|v| v.is_finite()).collect();
             v.iter().sum::<f64>() / v.len().max(1) as f64
@@ -155,7 +163,7 @@ pub fn print_report(all: &[Outcome], years: u64) {
     }
 
     println!("\n{:<17} | {:>17} | {:>17} | {:>13} | {:>9}", "left out", "for big things", "people at those", "against alone", "knew more");
-    for (w, name) in Without::ALL.iter().enumerate() {
+    for (w, name) in shown() {
         let mean = |m: &str| {
             let v: Vec<f64> = of(w).map(|o| o.get(m)).filter(|v| v.is_finite()).collect();
             v.iter().sum::<f64>() / v.len().max(1) as f64
@@ -173,7 +181,7 @@ pub fn print_report(all: &[Outcome], years: u64) {
     };
     let within = |f: &dyn Fn(&Outcome) -> f64| of(0).map(f).collect::<Vec<f64>>();
     show("know-how still grows from middle to end (steps deep)", within(&|o| o.get("depth_late") - o.get("depth_middle")));
-    for (w, name) in Without::ALL.iter().enumerate().skip(1) {
+    for (w, name) in shown().skip(1) {
         let v = of(0).zip(of(w)).map(|(a, b)| a.get("depth_late") - b.get("depth_late")).collect();
         show(&format!("know-how goes deeper with than without {name:?}"), v);
     }
@@ -189,7 +197,7 @@ pub fn print_report(all: &[Outcome], years: u64) {
     show("more work on big things at the end than early on", within(&|o| o.get("for_big") - o.get("for_big_early")));
     show("more people at each big thing at the end than early on", within(&|o| o.get("big_size") - o.get("big_size_early")));
     for (what, measure) in [("more work together", "in_groups"), ("more work on big things", "for_big"), ("more people", "people")] {
-        for (w, name) in Without::ALL.iter().enumerate().skip(1) {
+        for (w, name) in shown().skip(1) {
             let v = of(0).zip(of(w)).map(|(a, b)| a.get(measure) - b.get(measure)).collect();
             show(&format!("{what} with than without {name:?}"), v);
         }
@@ -200,6 +208,24 @@ pub fn print_report(all: &[Outcome], years: u64) {
         beyond(a, "most_followed", "most_by_chance") - beyond(b, "most_followed", "most_by_chance")
     }).collect();
     show("one person is followed more if people know each other", v);
+
+    println!("\n{:<17} | {:>15} {:>8} {:>8} | {:>8} {:>12} | {:>6}", "worlds with a way", "outlives people", "goes on", "CUSTOMS",
+        "shuffled", "false alarms", "makes");
+    for (w, name) in shown() {
+        let with = |m: &str| of(w).filter(|o| o.get(m) > 0.0).count();
+        if of(w).any(|o| o.get("customs").is_finite()) {
+            let makes: Vec<f64> = of(w).map(|o| o.get("makes")).filter(|v| v.is_finite()).collect();
+            println!("{:<17} | {:>15} {:>8} {:>8} | {:>8} {:>12} | {:>5.1}%", format!("{name:?}"), with("lasting_ways"), with("going_on"),
+                with("customs"), with("in_shuffled"), with("false_alarms"), 100.0 * makes.iter().sum::<f64>() / makes.len() as f64);
+        }
+    }
+    let has = |o: &Outcome, m: &str| f64::from(o.get(m) > 0.0);
+    show("worlds with a custom, beyond false alarms", within(&|o| has(o, "customs") - has(o, "false_alarms").max(has(o, "in_shuffled"))));
+    for part in [Without::MoreToWant, Without::Situations, Without::PickingUpHabits] {
+        let w = Without::ALL.iter().position(|p| *p == part).unwrap_or(0);
+        show(&format!("worlds with a custom, with than without {part:?}"),
+            of(0).zip(of(w)).map(|(a, b)| has(a, "customs") - has(b, "customs")).collect());
+    }
 
     let growing = of(0).filter(|o| o.get("depth_late") > 1.25 * o.get("depth_middle") + 0.5).count();
     println!("\nworlds where know-how still snowballs at the end: {growing} of {worlds}");

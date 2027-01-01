@@ -21,8 +21,8 @@
 ## Now
 
 1. **Done: the detailed nature runs out.** Joining and striking things at random already comes close to the best that its physics allows of everything; no tool will ever strike more than 4.4 times as hard as a fist (`crates/world_core/tests/no_end_of_things.rs`). Nothing was repaired.
-2. In the rough model: good and bad years, things that can be held, more feelings, and a mind for which the same deed can feel different in different situations.
-3. Three claims, one final run on fresh worlds, and a history of one world to read.
+2. **Done:** bad years, things to hold, more feelings, and minds that tell situations apart. A planted custom showed what had been missing: children saw too little of what others do to grow up into one.
+3. **Running:** three claims on fresh worlds (`SKETCH.md`, third round). `--tell <world>` prints the history of a world to read.
 
 ## After that, whatever comes out
 

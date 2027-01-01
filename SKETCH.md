@@ -155,3 +155,49 @@ Also seen: **knowing each other matters** for work on big things (11.7% without,
 | To know people apart | |
 
 **Still open at this level:** rules of their own. Sharing is the only thing here that could become one, and it does not. There is also little to want: once fed, people have no use for more.
+
+---
+
+# Third round: customs
+
+**Question:** do people make customs of their own, if they have more to want than food? (Round 1 of 2)
+
+## What was added
+
+Good and bad years. Things that can be made, kept, given and taken. Ease, worry, being valued, and care for grown children. A mind for which the same deed can feel different in different situations. The full list is in [GIVEN.md](GIVEN.md). Exchange, punishing, lending and helping the hungry are not given.
+
+## How we look for a custom
+
+`customs.rs`. It is a way of acting in a situation that passes all of this:
+
+1. **Theirs, and it outlives them.** Places differ in it more than if their people were shuffled, and in the same way as ninety years before. The difference is at least 10 points both times.
+2. **People carry it.** Long before the end the world is split: the same people, land, know-how and things. In four copies life goes on, in four others everybody forgets once how deeds and people have felt. What comes from circumstances comes back. What people carry stays away.
+3. **Not the land's.** When the same land is settled again with other luck, it is not there in the same places.
+
+Two looks at what chance alone would find: shuffled lives, and copies compared with copies in which nobody forgot (false alarms).
+
+## What development showed (worlds 0-23)
+
+| Found | So |
+|---|---|
+| The first version of check 2 "found" customs in 6 of 12 worlds in which minds cannot even tell situations apart | It was replaced by the split above |
+| No customs at all. So we **planted** some by hand, such as hitting back: followed by 79% of people, gone after 30 years | Nobody could grow up into a custom: a child saw one person do one thing in a whole season |
+| If they see ten deeds in a season, a planted custom lasts about 80 years, longer than its people. But it spreads everywhere, because people move a lot | How much one sees, and how hard it is to leave, had been picked by us. Both are random in every world now |
+
+Nothing was changed after that, although only 2 of 24 worlds then had a custom, with 1 false alarm.
+
+## Claims, written down before the run
+
+Fresh worlds 3000-3059, 600 years, run once.
+
+| # | Claim | Holds when | We expect |
+|---|---|---|---|
+| 1 | People make customs | At least one custom in at least a quarter of the worlds, and clearly in more worlds than chance finds one | **Fails** |
+| 2 | They need more to want | Clearly fewer worlds with a custom without `MoreToWant` | **Fails** |
+| 3 | The first half still stands | Know-how still snowballs at the end in at least half of the worlds | Holds |
+
+```bash
+cargo run --release -p macro_sketch -- --worlds 60 --first 3000 --years 600 --only Nothing,MoreToWant,PickingUpHabits --out sketch3.csv
+cargo run --release -p macro_sketch -- --tell 3      # the history of one world, to read
+```
+

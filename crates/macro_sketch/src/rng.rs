@@ -1,6 +1,6 @@
 //! Chance that is the same every time for the same seed.
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Rng(u64);
 
 pub fn mix(mut z: u64) -> u64 {

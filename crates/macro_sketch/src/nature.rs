@@ -11,16 +11,19 @@ pub const MATERIALS: usize = 6;
 /// How two things can be put together.
 const DEEDS: u64 = 4;
 
-/// What a way is good for, each as a power of e: getting food, keeping safe, and force.
+/// What a way is good for, each as a power of e: getting food, keeping safe, force, and
+/// making life easier.
 pub const FOOD: usize = 0;
 pub const SAFETY: usize = 1;
 pub const FORCE: usize = 2;
+pub const EASE: usize = 3;
+pub const GOOD_FOR: usize = 4;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Way {
     pub parts: (u32, u32),
     pub depth: u16,
-    pub good_for: [f32; 3],
+    pub good_for: [f32; GOOD_FOR],
     /// How many people it takes.
     pub hands: u8,
     /// Which materials it needs.
@@ -46,6 +49,12 @@ pub struct Assumed {
     pub room: f32,
     /// How much more the land gives to those who know more.
     pub answers: f32,
+    /// How much better and worse years are than usual.
+    pub swing: f32,
+    /// How much ease, worry and the way others deal with one count next to food.
+    pub ease_counts: f32,
+    pub worry_counts: f32,
+    pub others_count: f32,
     /// Seasons a thing lasts.
     pub things_last: f32,
     pub danger: f32,
@@ -54,6 +63,9 @@ pub struct Assumed {
     pub copying: f32,
     pub memory: f32,
     pub forgetting: f32,
+    /// How many things one sees others do in a season, and how hard it is to leave a place.
+    pub sees: f32,
+    pub leaving: f32,
     /// How fast one learns what a deed brings, and how much chance there is in a choice.
     pub learning: f32,
     pub whim: f32,
@@ -62,9 +74,9 @@ pub struct Assumed {
 }
 
 impl Assumed {
-    pub const NAMES: [&'static str; 18] = [
-        "drag", "surprise", "harder", "heavy", "bigger", "needs_all", "plenty", "room", "answers", "things_last", "danger",
-        "lifespan", "copying", "memory", "forgetting", "learning", "whim", "variation",
+    pub const NAMES: [&'static str; 24] = [
+        "drag", "surprise", "harder", "heavy", "bigger", "needs_all", "plenty", "room", "answers", "swing", "ease_counts", "worry_counts", "others_count", "things_last", "danger",
+        "lifespan", "copying", "memory", "forgetting", "sees", "leaving", "learning", "whim", "variation",
     ];
 
     pub fn drawn(r: &mut Rng) -> Self {
@@ -78,27 +90,35 @@ impl Assumed {
             plenty: r.between(1.6, 3.2),
             room: r.between(5.0, 20.0),
             answers: r.between(0.05, 0.4),
+            swing: r.between(0.05, 0.6),
+            ease_counts: r.between(0.1, 1.0),
+            worry_counts: r.between(0.1, 1.0),
+            others_count: r.between(0.1, 1.0),
             things_last: r.between(10.0, 400.0),
             danger: r.between(0.001, 0.005),
             lifespan: r.between(35.0, 70.0),
             copying: r.between(0.2, 0.9),
             memory: r.between(8.0, 48.0),
             forgetting: r.between(20.0, 160.0),
+            sees: r.between(1.0, 30.0),
+            leaving: r.between(0.02, 0.5),
             learning: r.between(0.05, 0.3),
             whim: r.between(0.03, 0.3),
             variation: r.between(0.03, 0.2),
         }
     }
 
-    pub fn values(&self) -> [f32; 18] {
+    pub fn values(&self) -> [f32; 24] {
         [
             self.drag, self.surprise, self.harder, self.heavy, self.bigger, self.needs_all, self.plenty, self.room, self.answers,
+            self.swing, self.ease_counts, self.worry_counts, self.others_count,
             self.things_last, self.danger, self.lifespan, self.copying, self.memory,
-            self.forgetting, self.learning, self.whim, self.variation,
+            self.forgetting, self.sees, self.leaving, self.learning, self.whim, self.variation,
         ]
     }
 }
 
+#[derive(Clone)]
 pub struct Nature {
     seed: u64,
     pub ways: Vec<Way>,

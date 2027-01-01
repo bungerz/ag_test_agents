@@ -19,16 +19,18 @@ Know-how that builds up over generations is not listed here: we gave the ability
 Names in `code` are the ones in `crates/macro_sketch`.
 
 ### Nature
-Places with different materials, land that feeds only so many, two things put together always giving the same third (`PuttingTogether`), things that take many hands (`HeavyThings`), things left lying around (`LastingThings`).
+Places with different materials, land that feeds only so many, two things put together always giving the same third (`PuttingTogether`), things that take many hands (`HeavyThings`), things left lying around (`LastingThings`), good and bad years (`BadYears`), things that can be made, kept, given and taken, and that wear out.
 
 ### Body
-Food, danger, age, death, children who have to be fed.
+Food, danger, age, death, children who have to be fed. Nobody can hold more than four things.
 
 ### What one can do with a season
-`WORK`, `COME_ALONG`, `TRY`, `WATCH`, `TAKE`, `GIVE`, `MOVE`
+`WORK`, `COME_ALONG`, `TRY`, `WATCH`, `TAKE`, `GIVE`, `MOVE`, `MAKE`
+
+`TAKE` and `GIVE` are about food or a thing, whichever it happens to be.
 
 ### Feelings (`Feelings`)
-Only how strongly they are felt, and that is inherited (`InheritedNature`): `curiosity`, `company`, `care`, `resentment`. Also inherited: how fast one learns (`learning`) and how fickle one is (`whim`).
+Only how strongly they are felt, and that is inherited (`InheritedNature`): `curiosity`, `company`, `care`, `resentment`. More to want than food (`MoreToWant`): `ease` from the things one has, `worry` about seasons as lean as one remembers, being `valued` (how others have dealt with one of late), and care for one's children also when they are grown. Also inherited: how fast one learns (`learning`) and how fickle one is (`whim`).
 
 ### Mind
 | Ability | |
@@ -40,8 +42,12 @@ Only how strongly they are felt, and that is inherited (`InheritedNature`): `cur
 | `Talking` | Can say what one is up to |
 | `OthersLikeMe` | Imagines that others would do the same. **Makes no difference so far** |
 | `KnownFaces` | Knows people apart and remembers how dealing with them felt |
+| `Situations` | The same deed can feel different after being given something, being robbed, or seeing that, and when hungry; and by who it is done to: whoever did it, whoever it was done to, someone hungry, or anybody |
+| `PickingUpHabits` | Sees others do things, from birth on. How they feel about it rubs off, with mistakes |
 
 ### Also given, and easily forgotten
 - Whoever others come along with decides how much to keep, out of four choices.
 - Everybody has a place, and sees only people there.
+- What counts as a situation, and that one tells these eight apart.
+- That what others feel about a deed can be seen.
 - Parents feed their children without choosing to.

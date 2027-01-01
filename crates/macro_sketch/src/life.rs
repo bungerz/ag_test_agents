@@ -1,8 +1,9 @@
 //! People, and one season of their life at a time. Nobody is told whom to follow, what to share or
-//! what is worth doing: each deed is as good as it has felt.
+//! what is worth doing: each deed is as good as it has felt, in situations like this one.
 
-use crate::nature::{Assumed, Nature, Way, FOOD, FORCE, PLACES, SAFETY};
-use crate::rng::Rng;
+use crate::customs::Act;
+use crate::nature::{Assumed, Nature, Way, EASE, FOOD, FORCE, PLACES, SAFETY};
+use crate::rng::{mix, Rng};
 use std::collections::HashMap;
 
 /// Seasons in a year.
@@ -20,8 +21,29 @@ pub const WATCH: usize = 3;
 pub const TAKE: usize = 4;
 pub const GIVE: usize = 5;
 pub const MOVE: usize = 6;
-pub const DEEDS: usize = 7;
-pub const DEED_NAMES: [&str; DEEDS] = ["WORK", "COME_ALONG", "TRY", "WATCH", "TAKE", "GIVE", "MOVE"];
+pub const MAKE: usize = 7;
+pub const DEEDS: usize = 8;
+#[cfg(test)]
+pub const DEED_NAMES: [&str; DEEDS] = ["WORK", "COME_ALONG", "TRY", "WATCH", "TAKE", "GIVE", "MOVE", "MAKE"];
+
+/// What one may have been part of last season, or seen.
+pub const NOTHING: usize = 0;
+pub const WAS_GIVEN: usize = 1;
+pub const WAS_TAKEN_FROM: usize = 2;
+pub const SAW_TAKING: usize = 3;
+/// Each of these either with enough to eat or without.
+pub const SITUATIONS: usize = 8;
+/// Who a deed is done to: anybody, whoever did it last season, whoever it was done to, or somebody
+/// who can be seen to go hungry.
+pub const ANYBODY: usize = 0;
+pub const WHO_DID_IT: usize = 1;
+pub const WHOM_IT_HIT: usize = 2;
+pub const THE_HUNGRY: usize = 3;
+const ROLES: usize = 4;
+pub const WAYS_TO_ACT: usize = DEEDS * ROLES;
+
+/// So many things one person can keep.
+const CAN_HOLD: usize = 4;
 
 /// How often in a season one looks around and may change one's mind.
 const LOOKS: usize = 4;
@@ -58,10 +80,14 @@ pub enum Without {
     KnownFaces,
     Feelings,
     InheritedNature,
+    BadYears,
+    MoreToWant,
+    Situations,
+    PickingUpHabits,
 }
 
 impl Without {
-    pub const ALL: [Without; 13] = [
+    pub const ALL: [Without; 17] = [
         Without::Nothing,
         Without::Watching,
         Without::LastingThings,
@@ -75,6 +101,10 @@ impl Without {
         Without::KnownFaces,
         Without::Feelings,
         Without::InheritedNature,
+        Without::BadYears,
+        Without::MoreToWant,
+        Without::Situations,
+        Without::PickingUpHabits,
     ];
 }
 
@@ -87,24 +117,40 @@ pub struct Temper {
     pub resentment: f32,
     pub learning: f32,
     pub whim: f32,
+    pub ease: f32,
+    pub worry: f32,
+    pub valued: f32,
 }
 
 impl Temper {
-    pub const NAMES: [&'static str; 6] =
-        ["curiosity", "company", "care", "resentment", "learning", "whim"];
+    const USUAL: Temper = Temper {
+        curiosity: 1.0, company: 1.0, care: 1.0, resentment: 1.0, learning: 1.0, whim: 1.0,
+        ease: 1.0, worry: 1.0, valued: 1.0,
+    };
+    #[cfg(test)]
+    pub const NAMES: [&'static str; 9] =
+        ["curiosity", "company", "care", "resentment", "learning", "whim", "ease", "worry", "valued"];
 
-    fn each(&self) -> [f32; Self::NAMES.len()] {
-        [self.curiosity, self.company, self.care, self.resentment, self.learning, self.whim]
+    fn each(&self) -> [f32; 9] {
+        [self.curiosity, self.company, self.care, self.resentment, self.learning, self.whim, self.ease,
+            self.worry, self.valued]
     }
 
     fn child_of(a: &Temper, b: &Temper, spread: f32, r: &mut Rng) -> Self {
         let (a, b) = (a.each(), b.each());
-        let [curiosity, company, care, resentment, learning, whim] = std::array::from_fn(|k| {
+        let [curiosity, company, care, resentment, learning, whim, ease, worry, valued] = std::array::from_fn(|k| {
             let from = if r.chance(0.5) { a[k] } else { b[k] };
             (from * (r.bell() * spread).exp()).clamp(0.1, 8.0)
         });
-        Self { curiosity, company, care, resentment, learning, whim }
+        Self { curiosity, company, care, resentment, learning, whim, ease, worry, valued }
     }
+}
+
+/// Something made that one can keep, use, lose or pass on.
+#[derive(Clone, Copy, Debug)]
+pub struct Thing {
+    way: u32,
+    until: i64,
 }
 
 #[derive(Clone, Debug)]
@@ -144,6 +190,18 @@ pub struct Person {
     hurt: f32,
     did: [u32; DEEDS],
     using: u32,
+    /// What others can see one is busy with.
+    shows: u32,
+    pub has: Vec<Thing>,
+    /// How much more or less than usual a deed has felt in each situation, by whom it was done to.
+    felt_then: Vec<f32>,
+    /// What one did last, the season before, and the one before that, each in its situation.
+    acted: [usize; 3],
+    /// What happened last season, who did it, and to whom.
+    happened: (usize, u64, u64),
+    /// The leanest seasons one remembers, and how others have dealt with one of late.
+    lean: f32,
+    valued: f32,
 }
 
 impl Person {
@@ -217,6 +275,7 @@ pub struct Then {
     pub keeping: [Option<f32>; PLACES],
 }
 
+#[derive(Clone)]
 pub struct Life {
     pub assumed: Assumed,
     pub nature: Nature,
@@ -227,7 +286,12 @@ pub struct Life {
     pub was_full: bool,
     /// Company is counted from this season on.
     count_from: i64,
-    without: Without,
+    without: [Without; 2],
+    /// How good the year is at each place.
+    year: [f32; PLACES],
+    /// What people do is written down for `customs` in these seasons, long ago and today.
+    pub write_down: [(i64, i64); 2],
+    pub acts: [Vec<Act>; 2],
     /// Things lying around at each place, and until when.
     things: Vec<Vec<(u32, i64)>>,
     r: Rng,
@@ -246,10 +310,12 @@ fn variety(did: &[u32; DEEDS]) -> f64 {
 }
 
 impl Life {
-    pub fn new(seed: u64, without: Without, count_from: i64) -> Self {
+    /// The same `seed` is the same land. The same land can be settled again with other `luck`.
+    pub fn new(seed: u64, luck: u64, without: [Without; 2], count_from: i64) -> Self {
         let mut r = Rng::new(seed ^ 0x51ce);
         let assumed = Assumed::drawn(&mut r);
         let nature = Nature::new(seed, &mut r);
+        let r = Rng::new(mix(seed ^ 0xface) ^ luck << 48);
         let mut life = Self {
             assumed,
             nature,
@@ -260,6 +326,9 @@ impl Life {
             was_full: false,
             count_from,
             without,
+            year: [1.0; PLACES],
+            write_down: [(0, 0); 2],
+            acts: [Vec::new(), Vec::new()],
             things: vec![Vec::new(); PLACES],
             r,
             next_id: 1,
@@ -267,9 +336,7 @@ impl Life {
             lands: [1.5; PLACES],
             lately_worked: [0.0; 3],
         };
-        let usual = Temper {
-            curiosity: 1.0, company: 1.0, care: 1.0, resentment: 1.0, learning: 1.0, whim: 1.0,
-        };
+        let usual = Temper::USUAL;
         for k in 0..72 {
             let temper = Temper::child_of(&usual, &usual, 0.3, &mut life.r);
             let born = -((GROWN + life.r.below(20 * YEAR as usize) as u32) as i64);
@@ -306,8 +373,73 @@ impl Life {
             hurt: 0.0,
             did: [0; DEEDS],
             using: 0,
+            shows: 0,
+            has: Vec::new(),
+            felt_then: vec![0.0; SITUATIONS * WAYS_TO_ACT],
+            acted: [usize::MAX; 3],
+            happened: (NOTHING, 0, 0),
+            lean: 0.0,
+            valued: 0.0,
         });
         self.next_id += 1;
+    }
+
+    /// How good this year is, over all places.
+    pub fn year_on_average(&self) -> f32 {
+        self.year.iter().sum::<f32>() / PLACES as f32
+    }
+
+    /// The same world from here on with other luck. If `forget`, everybody forgets once how every
+    /// deed and every person has felt. They still know and have the same.
+    pub fn split(&self, luck: u64, forget: bool) -> Self {
+        let mut other = self.clone();
+        other.r = Rng::new(mix(self.r.clone().bits()) ^ luck);
+        if forget {
+            for p in &mut other.people {
+                p.felt = [0.0; DEEDS];
+                p.lately = [0.0; DEEDS];
+                p.felt_then.fill(0.0);
+                p.felt_by_size = [0.0; SIZES];
+                p.keeping_felt = [0.0; KEEPS.len()];
+                p.ties.clear();
+                p.acted = [usize::MAX; 3];
+            }
+        }
+        other
+    }
+
+    fn lacks(&self, part: Without) -> bool {
+        self.without.contains(&part)
+    }
+
+    /// How easy life is with these things: the first matters most.
+    fn ease_of<'a>(&self, things: impl Iterator<Item = &'a Thing>) -> f32 {
+        let sum: f32 = things.map(|t| self.nature.ways[t.way as usize].good_for[EASE].min(6.0).exp()).sum();
+        1.0 - (-0.4 * sum).exp()
+    }
+
+    /// How much ease counts for this person next to food.
+    fn wants_ease(&self, i: usize) -> f32 {
+        if self.lacks(Without::MoreToWant) || self.lacks(Without::Feelings) {
+            return 0.0;
+        }
+        self.assumed.ease_counts * self.people[i].temper.ease
+    }
+
+    /// How well someone is off, in food and in things.
+    fn well_off(&self, i: usize) -> f32 {
+        self.people[i].well() + self.wants_ease(i) * self.ease_of(self.people[i].has.iter())
+    }
+
+    /// Keeps a thing. Who cannot hold more leaves the least good lying around.
+    fn keep(&mut self, i: usize, thing: Thing) {
+        self.people[i].has.push(thing);
+        if self.people[i].has.len() > CAN_HOLD {
+            let good = |t: &Thing| self.nature.ways[t.way as usize].good_for[EASE];
+            let has = &self.people[i].has;
+            let least = (0..has.len()).min_by(|&a, &b| good(&has[a]).total_cmp(&good(&has[b])));
+            self.people[i].has.swap_remove(least.unwrap_or(0));
+        }
     }
 
     fn is_grown(&self, i: usize) -> bool {
@@ -357,7 +489,7 @@ impl Life {
         self.people[i].knows[at].1 = self.now;
         let way = self.people[i].knows[at].0;
         let place = self.people[i].place;
-        if self.without != Without::LastingThings && self.r.chance(0.1) {
+        if !self.lacks(Without::LastingThings) && self.r.chance(0.1) {
             let until = self.now + self.assumed.things_last as i64;
             let things = &mut self.things[place];
             if !things.iter().any(|t| t.0 == way) {
@@ -377,18 +509,18 @@ impl Life {
         } else if depth > 0 && self.r.chance(0.15 * clearly) {
             // A mistake makes something else of it.
             let how = self.r.below(4) as u8;
-            let light = self.without == Without::HeavyThings;
+            let light = self.lacks(Without::HeavyThings);
             let other = self.nature.put_together(parts.0, parts.1, how, &self.assumed, light);
             self.learn_way(i, other);
         }
     }
 
     fn watch(&mut self, i: usize, whom: usize, clearly: f32) {
-        if self.without == Without::Watching {
+        if self.lacks(Without::Watching) {
             return;
         }
-        let way = if self.r.chance(0.5) && self.people[whom].using != 0 {
-            Some(self.people[whom].using)
+        let way = if self.r.chance(0.5) && self.people[whom].shows != 0 {
+            Some(self.people[whom].shows)
         } else {
             let n = self.people[whom].knows.len();
             (n > 0).then(|| self.people[whom].knows[self.r.below(n)].0)
@@ -414,7 +546,7 @@ impl Life {
             let way = self.things[place][self.r.below(n)].0;
             return self.imitate(i, way, 0.5);
         }
-        if self.without == Without::PuttingTogether {
+        if self.lacks(Without::PuttingTogether) {
             return;
         }
         let any = |life: &mut Self| {
@@ -428,7 +560,7 @@ impl Life {
             }
         };
         let (a, b) = (any(self), any(self));
-        let light = self.without == Without::HeavyThings;
+        let light = self.lacks(Without::HeavyThings);
         let how = self.r.below(4) as u8;
         let depth = self.nature.ways[a as usize].depth.max(self.nature.ways[b as usize].depth);
         if self.r.chance((-self.assumed.harder * f32::from(depth)).exp()) {
@@ -440,12 +572,12 @@ impl Life {
     /// Remembers how it felt to be treated by someone. Being treated badly is minded more than the
     /// harm alone, if one has feelings.
     fn was_treated(&mut self, i: usize, by: usize, felt: f32) {
-        if self.without == Without::KnownFaces {
+        if self.lacks(Without::KnownFaces) {
             return;
         }
         let id = self.people[by].id;
         let t = self.people[i].temper;
-        let minds = if felt < 0.0 && self.without != Without::Feelings { 1.0 + t.resentment } else { 1.0 };
+        let minds = if felt < 0.0 && !self.lacks(Without::Feelings) { 1.0 + t.resentment } else { 1.0 };
         let rate = (self.assumed.learning * t.learning).min(0.8);
         self.people[i].remember_person(id, felt * minds, rate);
     }
@@ -455,7 +587,7 @@ impl Life {
         let counting = self.now > self.count_from;
         let n = self.people.len();
         let now = self.now;
-        let feelings = f32::from(self.without != Without::Feelings);
+        let feelings = f32::from(!self.lacks(Without::Feelings));
         let index: HashMap<u64, usize> = self.people.iter().enumerate().map(|(i, p)| (p.id, i)).collect();
         let mut here: Vec<Vec<usize>> = vec![Vec::new(); PLACES];
         for i in (0..n).filter(|&i| self.is_grown(i)) {
@@ -468,6 +600,35 @@ impl Life {
         for things in &mut self.things {
             things.retain(|t| t.1 > now);
         }
+
+        if self.now % YEAR as i64 == 1 {
+            let everywhere = self.r.bell();
+            for p in 0..PLACES {
+                let good = 0.7 * (everywhere + self.r.bell()) * self.assumed.swing;
+                self.year[p] = if self.lacks(Without::BadYears) { 1.0 } else { good.exp() };
+            }
+        }
+        for p in &mut self.people {
+            p.has.retain(|t| t.until > now);
+        }
+        // What each of them is in: what happened last season, and whether there is enough to eat.
+        let situation: Vec<usize> = (0..n)
+            .map(|i| 2 * self.people[i].happened.0 + usize::from(self.people[i].food < 1.0))
+            .collect();
+        let knows_faces = !self.lacks(Without::KnownFaces);
+        let role = |people: &[Person], i: usize, j: usize| {
+            let ((what, by, to), id) = (people[i].happened, people[j].id);
+            if knows_faces && what != NOTHING && id == by {
+                WHO_DID_IT
+            } else if knows_faces && what == SAW_TAKING && id == to {
+                WHOM_IT_HIT
+            } else if people[j].food < 0.5 {
+                THE_HUNGRY
+            } else {
+                ANYBODY
+            }
+        };
+        let minds_situation = !self.lacks(Without::Situations);
 
         // Everyone makes up their mind.
         let mut deed = vec![WORK; n];
@@ -487,7 +648,7 @@ impl Life {
                 .fold((0.0f32, 1), |b, w| if w.good_for[FOOD] > b.0 { (w.good_for[FOOD], usize::from(w.hands)) } else { b })
         }).collect();
         let whims: Vec<u64> = (0..n).map(|_| self.r.bits()).collect();
-        let rounds = if self.without == Without::LookingAgain { 1 } else { LOOKS };
+        let rounds = if self.lacks(Without::LookingAgain) { 1 } else { LOOKS };
         for round in 0..rounds {
         for place in 0..PLACES {
             for k in (1..here[place].len()).rev() {
@@ -504,7 +665,17 @@ impl Life {
                         around.push(j);
                     }
                 }
-                if self.without != Without::KnownFaces {
+                if knows_faces && self.people[i].happened.0 != NOTHING {
+                    let (_, by, to) = self.people[i].happened;
+                    for id in [by, to] {
+                        if let Some(&j) = index.get(&id) {
+                            if j != i && grown[j] && self.people[j].place == place && !around.contains(&j) {
+                                around.push(j);
+                            }
+                        }
+                    }
+                }
+                if knows_faces {
                     let start = r.below(KNOWN_PEOPLE);
                     let ties = &self.people[i].ties;
                     for k in 0..ties.len() {
@@ -514,7 +685,7 @@ impl Life {
                                 && here[place].contains(&j) && !around.contains(&j)
                             {
                                 around.push(j);
-                                if around.len() >= 7 {
+                                if around.len() >= 9 {
                                     break;
                                 }
                             }
@@ -524,18 +695,23 @@ impl Life {
                 let me = &self.people[i];
                 let whim = self.assumed.whim * me.temper.whim;
                 let own_whim = r.bell() * whim;
-                let thinks = self.without != Without::ThinkingAhead;
+                let thinks = !self.lacks(Without::ThinkingAhead);
                 let alone = self.lands[place] * self.best_way(i, FOOD, 1).1.min(12.0).exp();
                 let working = self.well_after(i, alone);
                 let imagine = |food: f32| if thinks { self.well_after(i, food) - working } else { 0.0 };
                 // Those who have come along already are there to be seen.
                 let mine = if with_whom[i] == i { together[i] } else { 1 };
-                let as_host = if self.without != Without::SeeingGatherings && mine > 1 {
+                let as_host = if !self.lacks(Without::SeeingGatherings) && mine > 1 {
                     let each = 1.0 / mine as f32;
                     let kept = each + (1.0 - each) * KEEPS[me.keeps];
                     imagine(self.lands[place] * mine as f32 * kept * self.best_way(i, FOOD, mine).1.min(12.0).exp())
                 } else { 0.0 };
-                let mut best = (me.felt[WORK] + as_host + own_whim, WORK, usize::MAX);
+                let here_and_now = |deed: usize, role: usize| {
+                    if minds_situation { me.felt_then[(situation[i] * DEEDS + deed) * ROLES + role] } else { 0.0 }
+                };
+                let wants_ease = self.wants_ease(i);
+                let ease = self.ease_of(me.has.iter());
+                let mut best = (me.felt[WORK] + here_and_now(WORK, ANYBODY) + as_host + own_whim, WORK, usize::MAX);
                 let mut weigh = |score: f32, deed: usize, whom: usize| {
                     if score > best.0 {
                         best = (score, deed, whom);
@@ -544,16 +720,21 @@ impl Life {
                 let curious = 0.05 * me.temper.curiosity;
                 // What one can imagine, from the ways one knows oneself: food after each deed.
                 let on_the_side = imagine(0.55 * alone);
-                let mut imagined = [[0.0f32; 4]; 8];
-                let mut counts_on = [0.0f32; 8];
-                let (a, b) = (r.bell() * whim, r.bell() * whim);
-                weigh(me.felt[TRY] + on_the_side + curious + a, TRY, usize::MAX);
-                weigh(me.felt[MOVE] + on_the_side - 0.05 + b, MOVE, usize::MAX);
+                let mut imagined = [[0.0f32; 4]; 10];
+                let mut counts_on = [0.0f32; 10];
+                let (a, b, c) = (r.bell() * whim, r.bell() * whim, r.bell() * whim);
+                let one_more = Thing { way: self.best_way(i, EASE, 1).0.map_or(0, |k| me.knows[k].0), until: 0 };
+                let made = if thinks {
+                    on_the_side + wants_ease * (self.ease_of(me.has.iter().chain([&one_more])) - ease)
+                } else { 0.0 };
+                weigh(me.felt[MAKE] + here_and_now(MAKE, ANYBODY) + made + c, MAKE, usize::MAX);
+                weigh(me.felt[TRY] + here_and_now(TRY, ANYBODY) + on_the_side + curious + a, TRY, usize::MAX);
+                weigh(me.felt[MOVE] + here_and_now(MOVE, ANYBODY) + on_the_side - self.assumed.leaving + b, MOVE, usize::MAX);
                 for (at, &j) in around.iter().enumerate() {
                     // Dealing with this person has felt good or bad. Which deed that speaks for or
                     // against is not said anywhere: it counts the same for all of them.
                     let tie = me.tie(self.people[j].id);
-                    let sees = decided[j] && self.without != Without::SeeingGatherings;
+                    let sees = decided[j] && !self.lacks(Without::SeeingGatherings);
                     let size = if sees { size_seen(together[with_whom[j]]) } else { 0 };
                     let mut in_the_end = me.ends_up[size].round().max(2.0) as usize;
                     if sees {
@@ -562,10 +743,10 @@ impl Life {
                     }
                     // Someone who can talk can say what they are up to. Otherwise one only knows
                     // what one could do with so many oneself.
-                    let says = if self.without == Without::Talking { i } else { with_whom[j] };
-                    let root = if self.without == Without::Talking { i } else { with_whom[j] };
+                    let says = if self.lacks(Without::Talking) { i } else { with_whom[j] };
+                    let root = if self.lacks(Without::Talking) { i } else { with_whom[j] };
                     let (power, takes) = big[root];
-                    if self.without != Without::OthersLikeMe && thinks && takes > 1 {
+                    if !self.lacks(Without::OthersLikeMe) && thinks && takes > 1 {
                         // Would the others here come too, if they were me?
                         let share = me.gets * power.min(12.0).exp();
                         let would = around.iter().filter(|&&k| share > alone_of[k]).count() as f32 / around.len() as f32;
@@ -582,11 +763,21 @@ impl Life {
                             _ => 0.0,
                         },
                         on_the_side,
-                        imagine(0.55 * alone + 0.25 * self.people[j].food.clamp(0.0, 3.0)),
-                        imagine(0.55 * alone - 0.4),
+                        // Food or a thing, whichever one gets hold of.
+                        imagine(0.55 * alone + 0.25 * self.people[j].food.clamp(0.0, 3.0))
+                            + self.people[j].has.first().map_or(0.0, |t| {
+                                let more = self.ease_of(me.has.iter().chain([t])) - ease;
+                                if thinks { 0.25 * wants_ease * more } else { 0.0 }
+                            }),
+                        imagine(0.55 * alone - if me.has.is_empty() { 0.4 } else { 0.2 })
+                            - me.has.first().map_or(0.0, |_| {
+                                let less = ease - self.ease_of(me.has.iter().skip(1));
+                                if thinks { 0.5 * wants_ease * less } else { 0.0 }
+                            }),
                     ];
+                    let to = role(&self.people, i, j);
                     for (k, with_someone) in [COME_ALONG, WATCH, TAKE, GIVE].into_iter().enumerate() {
-                        let mut felt = me.felt[with_someone] + tie + imagined[at][k];
+                        let mut felt = me.felt[with_someone] + here_and_now(with_someone, to) + tie + imagined[at][k];
                         if with_someone == COME_ALONG && sees {
                             felt += me.felt_by_size[size];
                         }
@@ -597,6 +788,7 @@ impl Life {
                 let expected = match best.1 {
                     WORK => as_host,
                     TRY | MOVE => on_the_side,
+                    MAKE => made,
                     other => {
                         let at = around.iter().position(|&j| j == best.2).unwrap_or(0);
                         let k = [COME_ALONG, WATCH, TAKE, GIVE].iter().position(|&d| d == other);
@@ -660,6 +852,21 @@ impl Life {
             }
         }
         let chosen = deed.clone();
+        for i in (0..n).filter(|&i| grown[i]) {
+            let to = match whom[i] {
+                j if [COME_ALONG, WATCH, TAKE, GIVE].contains(&chosen[i]) && j < n => role(&self.people, i, j),
+                _ => ANYBODY,
+            };
+            let what = chosen[i] * ROLES + to;
+            let p = &mut self.people[i];
+            p.acted = [situation[i] * WAYS_TO_ACT + what, p.acted[0], p.acted[1]];
+            let act = Act { who: p.id, place: p.place as u8, situation: situation[i] as u8, what: what as u16 };
+            for (k, (from, to)) in self.write_down.into_iter().enumerate() {
+                if from < now && now <= to {
+                    self.acts[k].push(act);
+                }
+            }
+        }
         let mut host = vec![usize::MAX; n];
         let mut goes_to: Vec<Option<usize>> = vec![None; n];
         for i in (0..n).filter(|&i| deed[i] == MOVE) {
@@ -703,7 +910,7 @@ impl Life {
         let lands: [f32; PLACES] = std::array::from_fn(|p| {
             let many = crowd[p].max(1) as f32;
             let pressure = many * (taken[p] / many).max(1.0).powf(1.0 - self.assumed.answers);
-            self.assumed.plenty * self.nature.rich[p] / (1.0 + pressure / self.assumed.room)
+            self.assumed.plenty * self.nature.rich[p] * self.year[p] / (1.0 + pressure / self.assumed.room)
         });
         self.lands = lands;
         let lands_then: Vec<f32> = (0..n).map(|i| lands[self.people[i].place]).collect();
@@ -725,6 +932,7 @@ impl Life {
                 let (at, power) = self.best_way(i, FOOD, team[i]);
                 self.use_way(i, at);
                 self.people[i].using = at.map_or(0, |k| self.people[i].knows[k].0);
+                self.people[i].shows = self.people[i].using;
                 let made = team[i] as f32 * land * power.min(12.0).exp();
                 if team[i] > 1 {
                     let (each, keep) = (1.0 / team[i] as f32, KEEPS[self.people[i].keeps]);
@@ -753,6 +961,10 @@ impl Life {
             gain[i] += left[host[i]];
         }
 
+        // Who was given something or had it taken, by whom last, and how often.
+        let mut given = vec![(usize::MAX, 0u32); n];
+        let mut taken_from = vec![(usize::MAX, 0u32); n];
+        let mut takings: Vec<Vec<(usize, usize)>> = vec![Vec::new(); PLACES];
         // Everything else one can do with a season.
         for i in 0..n {
             match chosen[i] {
@@ -761,13 +973,31 @@ impl Life {
                     self.watch(i, whom[i], 1.0);
                     company[i] = 0.5;
                 }
-                GIVE if self.people[i].food > 0.5 => {
-                    let before = self.people[whom[i]].well();
-                    self.people[i].food -= 0.4;
-                    self.people[whom[i]].food += 0.4;
+                MAKE => {
+                    let (at, _) = self.best_way(i, EASE, 1);
+                    self.use_way(i, at);
+                    let way = at.map_or(0, |k| self.people[i].knows[k].0);
+                    self.people[i].shows = way;
+                    self.keep(i, Thing { way, until: now + self.assumed.things_last as i64 });
+                }
+                GIVE => {
+                    let j = whom[i];
+                    let before = self.well_off(j);
+                    let things = self.people[i].has.len();
+                    if things > 0 && self.r.chance(0.5) {
+                        let k = self.r.below(things);
+                        let thing = self.people[i].has.swap_remove(k);
+                        self.keep(j, thing);
+                    } else if self.people[i].food > 0.5 {
+                        self.people[i].food -= 0.4;
+                        self.people[j].food += 0.4;
+                    } else {
+                        continue;
+                    }
                     company[i] = 1.0;
-                    let better = self.people[whom[i]].well() - before;
-                    self.was_treated(whom[i], i, better);
+                    given[j] = (i, given[j].1 + 1);
+                    let better = self.well_off(j) - before;
+                    self.was_treated(j, i, better);
                 }
                 TAKE => {
                     let j = whom[i];
@@ -777,13 +1007,22 @@ impl Life {
                         (power.min(6.0) + 0.3 * life.people[k].well()).exp()
                     };
                     let (mine, theirs) = (force(self, i), force(self, j));
+                    taken_from[j] = (i, taken_from[j].1 + 1);
+                    takings[self.people[i].place].push((i, j));
                     if self.r.chance(mine * mine / (mine * mine + theirs * theirs)) {
-                        let before = self.people[j].well();
-                        let loot = (0.5 * self.people[j].food).clamp(0.0, 1.5);
-                        self.people[j].food -= loot;
-                        self.people[i].food += loot;
+                        let before = self.well_off(j);
+                        let things = self.people[j].has.len();
+                        if things > 0 && self.r.chance(0.5) {
+                            let k = self.r.below(things);
+                            let thing = self.people[j].has.swap_remove(k);
+                            self.keep(i, thing);
+                        } else {
+                            let loot = (0.5 * self.people[j].food).clamp(0.0, 1.5);
+                            self.people[j].food -= loot;
+                            self.people[i].food += loot;
+                        }
                         self.people[j].hurt += 0.5;
-                        let worse = self.people[j].well() - before - 0.25;
+                        let worse = self.well_off(j) - before - 0.25;
                         self.was_treated(j, i, worse);
                     } else {
                         self.people[i].hurt += 0.5;
@@ -823,6 +1062,49 @@ impl Life {
             }
         }
 
+        let more_to_want = f32::from(!self.lacks(Without::MoreToWant));
+        if more_to_want > 0.0 {
+            for i in (0..n).filter(|&i| grown[i]) {
+                let (a, b) = self.people[i].parents;
+                for p in [a, b].iter().filter_map(|id| index.get(id)) {
+                    child_well[*p].0 += self.people[i].well();
+                    child_well[*p].1 += 1.0;
+                }
+            }
+        }
+        // Everyone, from birth on, sees others do many things in a season. How those feel about what
+        // they do shows, and rubs off, with mistakes.
+        if !self.lacks(Without::PickingUpHabits) && !self.lacks(Without::Watching) {
+            for i in 0..n {
+                let place = self.people[i].place;
+                for _ in 0..self.assumed.sees as usize {
+                    let Some(&j) = self.r.pick(&here[place]) else { break };
+                    let act = self.people[j].acted[0];
+                    if j == i || act == usize::MAX || !self.r.chance(self.assumed.copying) {
+                        continue;
+                    }
+                    let theirs = self.people[j].felt_then[act] + 0.02 * self.r.bell();
+                    let mine = &mut self.people[i].felt_then[act];
+                    *mine += 0.5 * (theirs - *mine);
+                }
+            }
+        }
+        // What everyone was part of or saw, for the next season. One's own matters more.
+        for i in (0..n).filter(|&i| grown[i]) {
+            let (place, id) = (self.people[i].place, |k: usize| self.people[k].id);
+            let seen = takings[place].len();
+            let sees = 1.0 - (1.0 - (7.0 / crowd[place].max(1) as f32).min(1.0)).powi(seen as i32);
+            self.people[i].happened = if taken_from[i].1 > 0 {
+                (WAS_TAKEN_FROM, id(taken_from[i].0), id(i))
+            } else if given[i].1 > 0 {
+                (WAS_GIVEN, id(given[i].0), id(i))
+            } else if seen > 0 && self.r.chance(sees) {
+                let (by, to) = takings[place][self.r.below(seen)];
+                if by == i { (NOTHING, 0, 0) } else { (SAW_TAKING, self.people[by].id, self.people[to].id) }
+            } else {
+                (NOTHING, 0, 0)
+            };
+        }
         // How the season felt, and what one makes of that.
         let keeps_of: Vec<usize> = self.people.iter().map(|p| p.keeps).collect();
         for i in 0..n {
@@ -832,10 +1114,17 @@ impl Life {
                 continue;
             }
             let t = self.people[i].temper;
+            let ease = self.wants_ease(i) * self.ease_of(self.people[i].has.iter());
+            let dealt = (0.5 * ((team[i] - 1) as f32 + given[i].1 as f32 - taken_from[i].1 as f32)).tanh();
             let children = if child_well[i].1 > 0.0 { child_well[i].0 / child_well[i].1 } else { 0.0 };
             let me = &mut self.people[i];
             let hunger = if me.food < 0.0 { 0.5 } else { 0.0 };
-            let felt = me.well() - hunger
+            me.lean = (0.99 * me.lean).max(1.0 - gain[i]);
+            me.valued = 0.8 * me.valued + 0.2 * dealt;
+            let worry = (4.0 * me.lean - me.food).clamp(0.0, 4.0) / 4.0;
+            let wants = feelings * more_to_want
+                * (self.assumed.others_count * t.valued * me.valued - self.assumed.worry_counts * t.worry * worry);
+            let felt = me.well() - hunger + ease + wants
                 + feelings * (0.1 * t.company * company[i] + 0.2 * t.care * children)
                 - 0.5 * me.hurt * (1.0 + feelings * 0.5 * t.resentment);
             me.hurt = 0.0;
@@ -845,6 +1134,13 @@ impl Life {
             for d in 0..DEEDS {
                 me.lately[d] = 0.8 * me.lately[d] + f32::from(d == chosen[i]);
                 me.felt[d] += rate * me.lately[d].min(1.0) * 0.5 * (beyond - me.felt[d]);
+            }
+            // What one did counts for what it brings now, and a little for what comes of it later.
+            for (k, late) in me.acted.into_iter().zip([1.0, 0.5, 0.25]) {
+                if k != usize::MAX {
+                    let deed = k % WAYS_TO_ACT / ROLES;
+                    me.felt_then[k] += rate * late * (beyond - me.felt[deed] - me.felt_then[k]);
+                }
             }
             if chosen[i] == COME_ALONG {
                 let k = me.saw_size;
@@ -870,7 +1166,7 @@ impl Life {
                     });
                 }
             }
-            if self.without != Without::KnownFaces && host[i] != usize::MAX {
+            if !self.lacks(Without::KnownFaces) && host[i] != usize::MAX {
                 let (h, mine) = (host[i], self.people[i].id);
                 let id = self.people[h].id;
                 self.people[i].remember_person(id, beyond, rate);
@@ -997,11 +1293,11 @@ impl Life {
                         tie(a).total_cmp(&tie(b))
                     });
                 let Some(j) = liked else { continue };
-                let spread = if self.without == Without::InheritedNature { 0.0 } else { self.assumed.variation };
+                let spread = if self.lacks(Without::InheritedNature) { 0.0 } else { self.assumed.variation };
                 let (a, b) = (self.people[i].temper, self.people[j].temper);
                 let temper = if spread == 0.0 {
                     // Everybody is born with the usual nature, spread as among the first people.
-                    let usual = Temper { curiosity: 1.0, company: 1.0, care: 1.0, resentment: 1.0, learning: 1.0, whim: 1.0 };
+                    let usual = Temper::USUAL;
                     Temper::child_of(&usual, &usual, 0.3, &mut self.r)
                 } else {
                     Temper::child_of(&a, &b, spread, &mut self.r)
@@ -1108,7 +1404,7 @@ mod tests {
     use super::*;
 
     fn lived(seed: u64, without: Without, seasons: u32) -> Life {
-        let mut life = Life::new(seed, without, 0);
+        let mut life = Life::new(seed, 0, [without, Without::Nothing], 0);
         (0..seasons).for_each(|_| life.season());
         life
     }
@@ -1131,6 +1427,7 @@ mod tests {
         for p in newborn {
             assert!(p.knows.is_empty() && p.ties.is_empty());
             assert_eq!(p.felt, [0.0; DEEDS]);
+            assert!(p.felt_then.iter().all(|f| *f == 0.0) && p.has.is_empty());
         }
     }
 
@@ -1157,7 +1454,7 @@ mod tests {
     }
     #[test]
     fn only_work_by_grown_people_counts_as_work() {
-        let mut life = Life::new(3, Without::Nothing, 0);
+        let mut life = Life::new(3, 0, [Without::Nothing; 2], 0);
         let mut grown = 0.0;
         for _ in 0..400 {
             life.now += 1;
