@@ -100,7 +100,7 @@ Zero external dependencies (`no_std`-style pure Rust, fast single-core execution
 Run from repo root (`/home/antigravity/bungerz/ag_test_agents`):
 
 ```bash
-# All unit, physics, mind & First Rule static audit tests (currently 117/117)
+# All unit, physics, mind & First Rule static audit tests (currently 118/118)
 cargo test --workspace
 
 # Speed gate + Layer 1 (10 worlds x 3 minds)

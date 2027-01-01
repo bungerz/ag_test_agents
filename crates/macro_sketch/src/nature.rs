@@ -39,6 +39,8 @@ pub struct Assumed {
     pub heavy: f32,
     /// How much more than its share a big thing holds.
     pub bigger: f32,
+    /// How badly it goes with fewer hands than it takes.
+    pub needs_all: f32,
     /// Food per person at first, and how crowded a place can be before it runs short.
     pub plenty: f32,
     pub room: f32,
@@ -60,8 +62,8 @@ pub struct Assumed {
 }
 
 impl Assumed {
-    pub const NAMES: [&'static str; 17] = [
-        "drag", "surprise", "harder", "heavy", "bigger", "plenty", "room", "answers", "things_last", "danger",
+    pub const NAMES: [&'static str; 18] = [
+        "drag", "surprise", "harder", "heavy", "bigger", "needs_all", "plenty", "room", "answers", "things_last", "danger",
         "lifespan", "copying", "memory", "forgetting", "learning", "whim", "variation",
     ];
 
@@ -72,6 +74,7 @@ impl Assumed {
             harder: r.between(0.02, 0.12),
             heavy: r.between(0.4, 2.0),
             bigger: r.between(0.1, 0.8),
+            needs_all: r.between(0.5, 3.0),
             plenty: r.between(1.6, 3.2),
             room: r.between(5.0, 20.0),
             answers: r.between(0.05, 0.4),
@@ -87,9 +90,9 @@ impl Assumed {
         }
     }
 
-    pub fn values(&self) -> [f32; 17] {
+    pub fn values(&self) -> [f32; 18] {
         [
-            self.drag, self.surprise, self.harder, self.heavy, self.bigger, self.plenty, self.room, self.answers,
+            self.drag, self.surprise, self.harder, self.heavy, self.bigger, self.needs_all, self.plenty, self.room, self.answers,
             self.things_last, self.danger, self.lifespan, self.copying, self.memory,
             self.forgetting, self.learning, self.whim, self.variation,
         ]

@@ -22,6 +22,9 @@ pub const GIVE: usize = 5;
 pub const MOVE: usize = 6;
 pub const DEEDS: usize = 7;
 
+/// How often in a season one looks around and may change one's mind.
+const LOOKS: usize = 4;
+
 /// How many one sees gathered, roughly: one, two, three or four, up to seven, or more.
 const SIZES: usize = 5;
 
@@ -49,13 +52,15 @@ pub enum Without {
     SeeingGatherings,
     ThinkingAhead,
     Talking,
+    LookingAgain,
+    OthersLikeMe,
     KnownFaces,
     Feelings,
     InheritedNature,
 }
 
 impl Without {
-    pub const ALL: [Without; 11] = [
+    pub const ALL: [Without; 13] = [
         Without::Nothing,
         Without::Watching,
         Without::LastingThings,
@@ -64,6 +69,8 @@ impl Without {
         Without::SeeingGatherings,
         Without::ThinkingAhead,
         Without::Talking,
+        Without::LookingAgain,
+        Without::OthersLikeMe,
         Without::KnownFaces,
         Without::Feelings,
         Without::InheritedNature,
@@ -117,6 +124,9 @@ pub struct Person {
     /// was left for oneself.
     ends_up: [f32; SIZES],
     gets: f32,
+    /// How far others have done what one would have done in their place.
+    like_me: f32,
+    counted_on: f32,
     /// How much better or worse than working alone one imagined the chosen deed to be.
     imagined: f32,
     /// How dealing with each known person has felt.
@@ -175,10 +185,18 @@ pub struct Counted {
     pub successions: f64,
     pub child_followed: f64,
     pub child_by_chance: f64,
-    pub working_in_groups: f64,
     pub group_size: f64,
     pub groups: f64,
     pub well: f64,
+    /// Seasons of work by grown people, and how many of those were spent working with others.
+    pub worked: f64,
+    pub worked_together: f64,
+    /// Of those, with something that takes several people, and how much more than alone it brought.
+    pub worked_big: f64,
+    pub more_than_alone: f64,
+    pub big_groups: f64,
+    /// How much more those who were come along with knew than others there.
+    pub knew_more: f64,
 }
 
 /// How things stand, every ten years.
@@ -187,6 +205,10 @@ pub struct Then {
     pub depth: f32,
     pub food_power: f32,
     pub ways_alive: usize,
+    /// Part of all work that was done together with something that takes several people, and how
+    /// many were at it, over these ten years.
+    pub for_big: f32,
+    pub big_size: f32,
     /// How much hosts keep at each place, if anyone comes along with anyone there.
     pub keeping: [Option<f32>; PLACES],
 }
@@ -209,6 +231,8 @@ pub struct Life {
     awaited: Vec<(usize, u64, i64, f32)>,
     /// How much the land at each place gave to someone without any skill, last season.
     lands: [f32; PLACES],
+    /// Work in these ten years: all, for big things, and groups at those.
+    lately_worked: [f64; 3],
 }
 
 fn variety(did: &[u32; DEEDS]) -> f64 {
@@ -237,6 +261,7 @@ impl Life {
             next_id: 1,
             awaited: Vec::new(),
             lands: [1.5; PLACES],
+            lately_worked: [0.0; 3],
         };
         let usual = Temper {
             curiosity: 1.0, company: 1.0, care: 1.0, resentment: 1.0, learning: 1.0, whim: 1.0,
@@ -265,6 +290,8 @@ impl Life {
             saw_size: 0,
             ends_up: [2.0, 3.0, 4.5, 7.0, 9.0],
             gets: 1.0,
+            like_me: 1.0,
+            counted_on: 0.0,
             imagined: 0.0,
             ties: Vec::new(),
             keeps: self.r.below(KEEPS.len()),
@@ -307,7 +334,7 @@ impl Life {
             }
             let Way { good_for, hands: takes, .. } = self.nature.ways[way as usize];
             let short = (hands as f32 / f32::from(takes)).min(1.0);
-            let good = good_for[what] + 2.0 * short.ln();
+            let good = good_for[what] + self.assumed.needs_all * short.ln();
             if good > best.1 {
                 best = (Some(k), good);
             }
@@ -430,6 +457,7 @@ impl Life {
         for i in (0..n).filter(|&i| self.is_grown(i)) {
             here[self.people[i].place].push(i);
         }
+        let grown: Vec<bool> = (0..n).map(|i| self.is_grown(i)).collect();
         let crowd: Vec<usize> = (0..PLACES)
             .map(|p| here[p].len())
             .collect();
@@ -444,21 +472,36 @@ impl Life {
         let mut decided = vec![false; n];
         let mut with_whom: Vec<usize> = (0..n).collect();
         let mut together = vec![1usize; n];
+        let people_here = here.clone();
+        // What each could do alone, and with all the hands it takes, if there are so many here.
+        let alone_of: Vec<f32> = (0..n).map(|i| self.best_way(i, FOOD, 1).1.min(12.0).exp()).collect();
+        let big: Vec<(f32, usize)> = (0..n).map(|i| {
+            let p = &self.people[i];
+            p.knows.iter().filter(|k| self.nature.possible_at(k.0, p.place))
+                .map(|k| &self.nature.ways[k.0 as usize])
+                .filter(|w| usize::from(w.hands) <= crowd[p.place])
+                .fold((0.0f32, 1), |b, w| if w.good_for[FOOD] > b.0 { (w.good_for[FOOD], usize::from(w.hands)) } else { b })
+        }).collect();
+        let whims: Vec<u64> = (0..n).map(|_| self.r.bits()).collect();
+        let rounds = if self.without == Without::LookingAgain { 1 } else { LOOKS };
+        for round in 0..rounds {
         for place in 0..PLACES {
             for k in (1..here[place].len()).rev() {
                 let other = self.r.below(k + 1);
                 here[place].swap(k, other);
             }
             for &i in &here[place] {
+                // The same whims all season; only what one sees changes.
+                let mut r = Rng::new(whims[i]);
                 let mut around: Vec<usize> = Vec::with_capacity(8);
                 for _ in 0..3 {
-                    let j = here[place][self.r.below(here[place].len())];
+                    let j = people_here[place][r.below(people_here[place].len())];
                     if j != i && !around.contains(&j) {
                         around.push(j);
                     }
                 }
                 if self.without != Without::KnownFaces {
-                    let start = self.r.below(KNOWN_PEOPLE);
+                    let start = r.below(KNOWN_PEOPLE);
                     let ties = &self.people[i].ties;
                     for k in 0..ties.len() {
                         let id = ties[(start + k) % ties.len()].0;
@@ -474,10 +517,21 @@ impl Life {
                         }
                     }
                 }
-                let mut r = Rng::new(self.r.bits());
                 let me = &self.people[i];
                 let whim = self.assumed.whim * me.temper.whim;
-                let mut best = (me.felt[WORK] + r.bell() * whim, WORK, usize::MAX);
+                let own_whim = r.bell() * whim;
+                let thinks = self.without != Without::ThinkingAhead;
+                let alone = self.lands[place] * self.best_way(i, FOOD, 1).1.min(12.0).exp();
+                let working = self.well_after(i, alone);
+                let imagine = |food: f32| if thinks { self.well_after(i, food) - working } else { 0.0 };
+                // Those who have come along already are there to be seen.
+                let mine = if with_whom[i] == i { together[i] } else { 1 };
+                let as_host = if self.without != Without::SeeingGatherings && mine > 1 {
+                    let each = 1.0 / mine as f32;
+                    let kept = each + (1.0 - each) * KEEPS[me.keeps];
+                    imagine(self.lands[place] * mine as f32 * kept * self.best_way(i, FOOD, mine).1.min(12.0).exp())
+                } else { 0.0 };
+                let mut best = (me.felt[WORK] + as_host + own_whim, WORK, usize::MAX);
                 let mut weigh = |score: f32, deed: usize, whom: usize| {
                     if score > best.0 {
                         best = (score, deed, whom);
@@ -485,12 +539,9 @@ impl Life {
                 };
                 let curious = 0.05 * me.temper.curiosity;
                 // What one can imagine, from the ways one knows oneself: food after each deed.
-                let thinks = self.without != Without::ThinkingAhead;
-                let alone = self.lands[place] * self.best_way(i, FOOD, 1).1.min(12.0).exp();
-                let working = self.well_after(i, alone);
-                let imagine = |food: f32| if thinks { self.well_after(i, food) - working } else { 0.0 };
                 let on_the_side = imagine(0.55 * alone);
                 let mut imagined = [[0.0f32; 4]; 8];
+                let mut counts_on = [0.0f32; 8];
                 let (a, b) = (r.bell() * whim, r.bell() * whim);
                 weigh(me.felt[TRY] + on_the_side + curious + a, TRY, usize::MAX);
                 weigh(me.felt[MOVE] + on_the_side - 0.05 + b, MOVE, usize::MAX);
@@ -500,13 +551,32 @@ impl Life {
                     let tie = me.tie(self.people[j].id);
                     let sees = decided[j] && self.without != Without::SeeingGatherings;
                     let size = if sees { size_seen(together[with_whom[j]]) } else { 0 };
-                    let in_the_end = me.ends_up[size].round().max(2.0) as usize;
+                    let mut in_the_end = me.ends_up[size].round().max(2.0) as usize;
+                    if sees {
+                        let joins = usize::from(with_whom[i] != with_whom[j]);
+                        in_the_end = in_the_end.max(together[with_whom[j]] + joins);
+                    }
                     // Someone who can talk can say what they are up to. Otherwise one only knows
                     // what one could do with so many oneself.
                     let says = if self.without == Without::Talking { i } else { with_whom[j] };
+                    let root = if self.without == Without::Talking { i } else { with_whom[j] };
+                    let (power, takes) = big[root];
+                    if self.without != Without::OthersLikeMe && thinks && takes > 1 {
+                        // Would the others here come too, if they were me?
+                        let share = me.gets * power.min(12.0).exp();
+                        let would = around.iter().filter(|&&k| share > alone_of[k]).count() as f32 / around.len() as f32;
+                        let come = (would * (crowd[place] - 1) as f32).min((takes - 1) as f32);
+                        in_the_end = in_the_end.max(1 + (me.like_me * come).round() as usize);
+                    }
+                    counts_on[at] = in_the_end as f32;
                     let as_many = self.lands[place] * self.best_way(says, FOOD, in_the_end).1.min(12.0).exp();
                     imagined[at] = [
-                        imagine(me.gets * as_many),
+                        match deed[with_whom[j]] {
+                            WORK if !(sees && with_whom[j] == i) => imagine(me.gets * as_many),
+                            _ if !sees => imagine(me.gets * as_many),
+                            MOVE => on_the_side,
+                            _ => 0.0,
+                        },
                         on_the_side,
                         imagine(0.55 * alone + 0.25 * self.people[j].food.clamp(0.0, 3.0)),
                         imagine(0.55 * alone - 0.4),
@@ -519,8 +589,9 @@ impl Life {
                         weigh(felt + r.bell() * whim, with_someone, j);
                     }
                 }
+                let counted_on = around.iter().position(|&j| j == best.2).map_or(0.0, |at| counts_on[at]);
                 let expected = match best.1 {
-                    WORK => 0.0,
+                    WORK => as_host,
                     TRY | MOVE => on_the_side,
                     other => {
                         let at = around.iter().position(|&j| j == best.2).unwrap_or(0);
@@ -530,17 +601,60 @@ impl Life {
                 };
                 (deed[i], whom[i]) = (best.1, best.2);
                 self.people[i].imagined = expected;
+                self.people[i].counted_on = counted_on;
                 decided[i] = true;
+                if with_whom[i] != i {
+                    together[with_whom[i]] -= 1;
+                    with_whom[i] = i;
+                }
                 if best.1 == COME_ALONG {
                     let with = with_whom[best.2];
                     self.people[i].saw_size = size_seen(together[with]);
-                    with_whom[i] = with;
-                    together[with] += 1;
+                    if with != i {
+                        with_whom[i] = with;
+                        together[with] += 1;
+                    }
                 }
             }
         }
+        if round + 1 < rounds {
+            // Who is with whom by now.
+            together.fill(1);
+            for i in 0..n {
+                let (mut at, mut steps) = (i, 0);
+                while deed[at] == COME_ALONG && steps < 64 {
+                    at = whom[at];
+                    steps += 1;
+                }
+                with_whom[i] = if steps < 64 { at } else { i };
+            }
+            for i in 0..n {
+                if with_whom[i] != i {
+                    together[with_whom[i]] += 1;
+                }
+            }
+        }
+        }
 
         // Who ends up with whom. Coming along with someone who moves means moving.
+        // People who come along with each other are a group too. Chance decides who starts.
+        let mut seen_from = vec![usize::MAX; n];
+        for i in 0..n {
+            let mut at = i;
+            while deed[at] == COME_ALONG && seen_from[at] == usize::MAX {
+                seen_from[at] = i;
+                at = whom[at];
+            }
+            if deed[at] == COME_ALONG && seen_from[at] == i {
+                let mut round = vec![at];
+                let mut next = whom[at];
+                while next != at {
+                    round.push(next);
+                    next = whom[next];
+                }
+                deed[round[self.r.below(round.len())]] = WORK;
+            }
+        }
         let chosen = deed.clone();
         let mut host = vec![usize::MAX; n];
         let mut goes_to: Vec<Option<usize>> = vec![None; n];
@@ -552,10 +666,8 @@ impl Life {
                 continue;
             }
             let mut with = whom[i];
-            for _ in 0..4 {
-                if chosen[with] == COME_ALONG && whom[with] != i {
-                    with = whom[with];
-                }
+            while chosen[with] == COME_ALONG {
+                with = whom[with];
             }
             match chosen[with] {
                 WORK if with != i => host[i] = with,
@@ -575,7 +687,7 @@ impl Life {
         // What a host leaves to each of those who came along.
         let mut left = vec![0.0f32; n];
         if counting {
-            self.count_company(&here, &chosen, &host, &team);
+            self.count_company(&here, &chosen, &host, &team, &big);
         }
 
         // Work, and what becomes of it.
@@ -590,6 +702,7 @@ impl Life {
             self.assumed.plenty * self.nature.rich[p] / (1.0 + pressure / self.assumed.room)
         });
         self.lands = lands;
+        let lands_then: Vec<f32> = (0..n).map(|i| lands[self.people[i].place]).collect();
         let before: Vec<f32> = self.people.iter().map(|p| p.food).collect();
         let mut gain = vec![0.0f32; n];
         let mut company = vec![0.0f32; n];
@@ -732,6 +845,10 @@ impl Life {
             if chosen[i] == COME_ALONG {
                 let k = me.saw_size;
                 let h = host[i];
+                if h != usize::MAX && team[h] > 1 && me.counted_on > 1.5 {
+                    let came = ((team[h] - 1) as f32 / (me.counted_on - 1.0)).min(1.0);
+                    me.like_me += rate * (came - me.like_me);
+                }
                 if h != usize::MAX && team[h] > 1 {
                     me.ends_up[k] += rate * (team[h] as f32 - me.ends_up[k]);
                     me.gets += rate * ((1.0 - KEEPS[keeps_of[h]]) - me.gets);
@@ -763,29 +880,54 @@ impl Life {
                 self.people[i].place = to;
             }
         }
+        let used: Vec<u32> = self.people.iter().map(|p| p.using).collect();
         self.births_and_deaths(&here, counting);
+        // Children do not choose what they do yet, so they are not counted here.
+        let mut c = Counted::default();
+        for i in (0..n).filter(|&i| grown[i]) {
+            c.did[chosen[i]] += 1.0;
+            let came = chosen[i] == COME_ALONG && host[i] != usize::MAX && chosen[host[i]] == WORK;
+            let alone = chosen[i] == COME_ALONG && host[i] == usize::MAX;
+            let hosts = chosen[i] == WORK && team[i] > 1;
+            c.worked += f64::from(chosen[i] == WORK || came || alone);
+            if came || hosts {
+                let host = if came { host[i] } else { i };
+                c.worked_together += 1.0;
+                c.more_than_alone += f64::from((gain[i] / (lands_then[i] * alone_of[i])).max(0.01).ln());
+                if self.nature.ways[used[host] as usize].hands > 1 {
+                    c.worked_big += 1.0;
+                    c.big_groups += f64::from(hosts);
+                }
+            }
+        }
+        let now = [c.worked, c.worked_big, c.big_groups];
+        (0..3).for_each(|k| self.lately_worked[k] += now[k]);
         if self.now % (10 * YEAR as i64) == 0 {
             self.take_stock();
         }
         if counting {
-            self.counted.person_seasons += n as f64;
-            self.counted.well += self.people.iter().map(|p| f64::from(p.well())).sum::<f64>() / self.people.len().max(1) as f64 * n as f64;
-            for i in (0..n).filter(|&i| i < chosen.len()) {
-                self.counted.did[chosen[i]] += 1.0;
-            }
+            let all = &mut self.counted;
+            (0..DEEDS).for_each(|d| all.did[d] += c.did[d]);
+            all.worked += c.worked;
+            all.worked_together += c.worked_together;
+            all.more_than_alone += c.more_than_alone;
+            all.worked_big += c.worked_big;
+            all.big_groups += c.big_groups;
+            all.person_seasons += self.people.len() as f64;
+            all.well += self.people.iter().map(|p| f64::from(p.well())).sum::<f64>();
         }
     }
 
-    fn count_company(&mut self, here: &[Vec<usize>], chosen: &[usize], host: &[usize], team: &[usize]) {
+    fn count_company(&mut self, here: &[Vec<usize>], chosen: &[usize], host: &[usize], team: &[usize], big: &[(f32, usize)]) {
         for grown in here.iter().filter(|h| h.len() >= 6) {
             let c = &mut self.counted;
             let mut came = 0usize;
+            let usual = grown.iter().map(|&i| f64::from(big[i].0)).sum::<f64>() / grown.len() as f64;
             let mut with = HashMap::<usize, usize>::new();
             for &i in grown {
                 if team[i] > 1 {
                     c.groups += 1.0;
                     c.group_size += team[i] as f64;
-                    c.working_in_groups += team[i] as f64;
                     c.kept[self.people[i].keeps] += 1.0;
                 }
                 if host[i] == usize::MAX || chosen[host[i]] != WORK {
@@ -794,6 +936,7 @@ impl Life {
                 came += 1;
                 *with.entry(host[i]).or_default() += 1;
                 c.came_along += 1.0;
+                c.knew_more += f64::from(big[host[i]].0) - usual;
                 let last = self.people[i].last_host;
                 let is_here = grown.iter().any(|&j| self.people[j].id == last && team[j] > 1);
                 let could_go_with = grown.iter().filter(|&&j| team[j] > 1).count();
@@ -944,7 +1087,10 @@ impl Life {
                 keeping[p.place].1 += p.followed;
             }
         }
+        let [worked, big, groups] = std::mem::take(&mut self.lately_worked);
         self.history.push(Then {
+            for_big: (big / worked.max(1.0)) as f32,
+            big_size: (big / groups.max(1.0)) as f32,
             depth: depth / many,
             food_power: power / many,
             ways_alive: alive.len(),
@@ -1004,5 +1150,21 @@ mod tests {
         let life = lived(5, Without::Nothing, 800);
         let most = life.assumed.memory as usize;
         assert!(life.people.iter().all(|p| p.knows.len() <= most && p.ties.len() <= KNOWN_PEOPLE));
+    }
+    #[test]
+    fn only_work_by_grown_people_counts_as_work() {
+        let mut life = Life::new(3, Without::Nothing, 0);
+        let mut grown = 0.0;
+        for _ in 0..400 {
+            life.now += 1;
+            grown += (0..life.people.len()).filter(|&i| life.is_grown(i)).count() as f64;
+            life.now -= 1;
+            life.season();
+        }
+        let c = &life.counted;
+        assert_eq!(c.did.iter().sum::<f64>(), grown);
+        assert!(0.0 < c.worked_big && c.worked_big <= c.worked_together);
+        assert!(c.worked_together <= c.worked && c.worked <= c.did[WORK] + c.did[COME_ALONG]);
+        assert_eq!(lived(3, Without::HeavyThings, 400).counted.worked_big, 0.0);
     }
 }

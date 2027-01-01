@@ -10,15 +10,16 @@ pub struct Outcome {
     pub without: usize,
     pub seed: u64,
     pub measures: [f64; MEASURES.len()],
-    pub assumed: [f32; 17],
+    pub assumed: [f32; 18],
 }
 
-pub const MEASURES: [&str; 28] = [
+pub const MEASURES: [&str; 34] = [
     "people", "lasted", "was_full", "depth_early", "depth_middle", "depth_late", "power_early",
     "power_middle", "power_late", "ways_alive", "same_again", "same_by_chance", "most_followed",
     "most_by_chance", "group_size", "in_groups", "keeps", "takes", "gives", "tries",
     "own_variety", "chance_variety", "child_followed", "child_by_chance", "keeping_lasts",
-    "keeping_elsewhere", "well", "comes_along",
+    "keeping_elsewhere", "well", "comes_along", "more_than_alone", "knew_more",
+    "for_big_early", "for_big", "big_size_early", "big_size",
 ];
 
 impl Outcome {
@@ -52,7 +53,7 @@ impl Outcome {
             per(c.most_followed, c.gatherings),
             per(c.most_by_chance, c.gatherings),
             per(c.group_size, c.groups),
-            per(c.working_in_groups, c.did.iter().sum()),
+            per(c.worked_together, c.worked),
             per(kept, c.kept.iter().sum()),
             per(c.did[crate::life::TAKE], c.did.iter().sum()),
             per(c.did[crate::life::GIVE], c.did.iter().sum()),
@@ -65,6 +66,12 @@ impl Outcome {
             elsewhere,
             per(c.well, c.person_seasons),
             per(c.did[crate::life::COME_ALONG], c.did.iter().sum()),
+            per(c.more_than_alone, c.worked_together),
+            per(c.knew_more, c.came_along),
+            mean(0.1, |t| t.for_big),
+            per(c.worked_big, c.worked),
+            mean(0.1, |t| t.big_size),
+            per(c.worked_big, c.big_groups),
         ];
         Self { without, seed, measures, assumed: life.assumed.values() }
     }
@@ -147,6 +154,17 @@ pub fn print_report(all: &[Outcome], years: u64) {
             100.0 * mean("in_groups"), mean("keeps"), 100.0 * mean("takes"), 100.0 * mean("gives"), mean("well"), 100.0 * mean("comes_along"));
     }
 
+    println!("\n{:<17} | {:>17} | {:>17} | {:>13} | {:>9}", "left out", "for big things", "people at those", "against alone", "knew more");
+    for (w, name) in Without::ALL.iter().enumerate() {
+        let mean = |m: &str| {
+            let v: Vec<f64> = of(w).map(|o| o.get(m)).filter(|v| v.is_finite()).collect();
+            v.iter().sum::<f64>() / v.len().max(1) as f64
+        };
+        println!("{:<17} | {:>5.1}% to {:>5.1}% | {:>7.1} to {:>5.1} | {:>12.2}x | {:>+9.2}", format!("{name:?}"),
+            100.0 * mean("for_big_early"), 100.0 * mean("for_big"), mean("big_size_early"), mean("big_size"),
+            mean("more_than_alone").exp(), mean("knew_more"));
+    }
+
     println!("\n--- does it hold? (differences in the same worlds, 95% range) ---");
     let show = |what: &str, v: Vec<f64>| {
         let (mean, low, high) = range(&v);
@@ -164,6 +182,24 @@ pub fn print_report(all: &[Outcome], years: u64) {
     show("people take on different work (less varied lives)", within(&|o| o.get("chance_variety") - o.get("own_variety")));
     show("a child of the most followed is followed next, beyond chance", within(&|o| o.get("child_followed") - o.get("child_by_chance")));
     show("places keep their own way of sharing past 60 years", within(&|o| o.get("keeping_elsewhere") - o.get("keeping_lasts")));
+
+    println!();
+    show("a group brings each more than working alone (power of e)", within(&|o| o.get("more_than_alone")));
+    show("those come along with know more than others there", within(&|o| o.get("knew_more")));
+    show("more work on big things at the end than early on", within(&|o| o.get("for_big") - o.get("for_big_early")));
+    show("more people at each big thing at the end than early on", within(&|o| o.get("big_size") - o.get("big_size_early")));
+    for (what, measure) in [("more work together", "in_groups"), ("more work on big things", "for_big"), ("more people", "people")] {
+        for (w, name) in Without::ALL.iter().enumerate().skip(1) {
+            let v = of(0).zip(of(w)).map(|(a, b)| a.get(measure) - b.get(measure)).collect();
+            show(&format!("{what} with than without {name:?}"), v);
+        }
+    }
+    let beyond = |o: &Outcome, a: &str, b: &str| o.get(a) - o.get(b);
+    let faces = Without::ALL.iter().position(|w| *w == Without::KnownFaces).unwrap_or(0);
+    let v = of(0).zip(of(faces)).map(|(a, b)| {
+        beyond(a, "most_followed", "most_by_chance") - beyond(b, "most_followed", "most_by_chance")
+    }).collect();
+    show("one person is followed more if people know each other", v);
 
     let growing = of(0).filter(|o| o.get("depth_late") > 1.25 * o.get("depth_middle") + 0.5).count();
     println!("\nworlds where know-how still snowballs at the end: {growing} of {worlds}");

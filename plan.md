@@ -504,7 +504,7 @@ Replaced by Phase 5 below. **On hold until people last:** new sounds, marks, mor
 
 ### Top Down: The Whole Idea First (IN PROGRESS, 2027-01-01)
 
-Repairing one piece of the mind after the other is what `BIBLE.md` warns of ("polishing one piece for days is a trap"). From here on it goes the other way: a rough model of the whole idea first, in [SKETCH.md](SKETCH.md), then down level by level. **First result:** know-how snowballs over 1,000 years in 50 of 60 worlds, as long as people can copy, put things together and imagine. Living together does not come about yet (7% of work in groups, the mark was 20%). Phase 5 below was stopped before anything was built, because it was one more such repair.
+Repairing one piece of the mind after the other is what `BIBLE.md` warns of ("polishing one piece for days is a trap"). From here on it goes the other way: a rough model of the whole idea first, in [SKETCH.md](SKETCH.md), then down level by level. **First result:** know-how snowballs over 1,000 years in 50 of 60 worlds, as long as people can copy, put things together and imagine. People are often together, but not *for* anything yet (29% of work in groups, but just as much where nothing takes several people). The second round in `SKETCH.md` works on that. Phase 5 below was stopped before anything was built, because it was one more such repair.
 
 ### Phase 5 — Seeing What Is Good (STOPPED after step 1: too specific)
 > Everything down to "Said in advance" was written and committed **before** any change in behaviour. Step 0, joining the two lines, is told above.
@@ -565,7 +565,7 @@ Gates 1 and 2 are required, the rest are reported as PASS, NULL or FAIL. "Clearl
 
 When picking this project back up in a new session:
 1. Read `BIBLE.md` and `plan.md` first.
-2. Run `cargo test --workspace` (expect **117/117 PASS**, zero warnings, First Rule audit & zero-domain-import audit clean).
+2. Run `cargo test --workspace` (expect **118/118 PASS**, zero warnings, First Rule audit & zero-domain-import audit clean).
 3. Run `cargo run --release -p sim_runner -- --suite v2 --seeds 20 --json-out before.json`, and after a change compare with `-- --compare before.json after.json`. Use seeds `0-19` for development and keep `--seed-offset` for the final run (`100-119`, `200-219` and `300-319` are used up). `--export-replay path.json` writes a replay; the viewer `v2_replay_viewer.html` is **not in the repository** yet.
 4. Pick up at **Top Down** above and in `SKETCH.md`.
 5. Phase 1 baseline commands (`--bench-speed`, `--suite layer1`, `--suite layer5`) remain intact as untouched controls.

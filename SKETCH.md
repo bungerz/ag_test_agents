@@ -26,9 +26,9 @@ Each season everybody does one of seven things: work, come along with someone, t
 ## How it came about (development worlds 0-15, looked at many times)
 
 1. First version: people robbed each other 39% of the time. That was our own doing: "dislike makes robbing more attractive" is a rule for people. It was removed, together with "give to the poorer" and "watch the better off". Since then every deed is only as good as it has felt.
-2. Know-how snowballed from the start, but only 2% of work was done in groups, though it would pay 1.5 to 8 times as much in most worlds.
+2. Know-how snowballed from the start, but only 2% of work (by the wrong measure, see below) was done in groups, though it would pay 1.5 to 8 times as much in most worlds.
 3. Guesses that were **wrong**: people cannot see who is gathering; people live in plenty.
-4. What helped: **being able to imagine** what a deed would bring, for all deeds alike. Groups 2% to 6%, and know-how goes deeper. Talking, last, brought 7%. There we stopped, in order not to turn knobs until it looks right.
+4. What helped: **being able to imagine** what a deed would bring, for all deeds alike. Groups 2% to 6% by that measure, and know-how goes deeper. Talking, last, brought 7%. There we stopped, in order not to turn knobs until it looks right.
 
 ## Claims, written down before the final run
 
@@ -53,7 +53,9 @@ cargo run --release -p macro_sketch -- --worlds 60 --first 1000 --years 1000 --o
 
 ## Result (fresh worlds 1000-1059, run once on `4cc17b4`)
 
-**In one sentence:** the half of the idea about know-how holds in the rough model, the half about living together does not yet.
+**In one sentence:** the half of the idea about know-how holds in the rough model; people are often together, but not yet *for* something.
+
+> **Corrected afterwards.** Claim 5 was first published as failed, with 7% of work done together. The measure was wrong: it also counted children, who do not choose yet, and people who were not working. Counted as the claim says, on the same program and the same worlds (all other numbers identical to the last digit), it is **29%**.
 
 54 of 60 worlds last 1,000 years. Everything measured is in `crates/macro_sketch/results/`.
 
@@ -63,7 +65,7 @@ cargo run --release -p macro_sketch -- --worlds 60 --first 1000 --years 1000 --o
 | 2 | It takes both, ideas and people to learn from | **HOLDS** | Without watching 1.8 steps instead of 19.5, without putting things together 0. Both also cost whole worlds: 10 and 23 of 60 |
 | 3 | Knowledge must outlast people in things | **FAILS** | No difference (`-0.2` [-1.3, +0.9]). Where people live side by side all the time, watching is enough |
 | 4 | There must be things one cannot do alone | **HOLDS, weakly** | `+4.4` [+2.5, +6.5]. But big things also hold more here, so part of this is just a richer nature |
-| 5 | People work in groups | **FAILS** | 7% of work, the best world 12%; the mark was 20% |
+| 5 | People work in groups | Holds by the letter, **but without a purpose** | 29% of work (corrected, see above), in groups of 2.9. But it is 31% where nothing takes several people, so they are not together because they need each other |
 | 6 | Some are followed | Holds by the letter, **but says little** | The same person again 76% against 34% by chance. One person is followed by many beyond chance, but just as much when nobody knows anybody, so that comes from how the model works and not from a person. Children of the followed are followed *less* than chance |
 | 7 | Groups have ways of their own | Holds by the letter, **tiny** | `0.013` on a scale where ways of sharing run from 0 to 0.75 |
 | 8 | Feelings matter | **NULL** | Know-how `+1.1` [-0.4, +2.9], people `+38` [-44, +131] |
@@ -74,4 +76,47 @@ cargo run --release -p macro_sketch -- --worlds 60 --first 1000 --years 1000 --o
 
 1. **The mind needs three things above all: copy, put together, imagine.** In `mind_core` today copying is weak, putting together is missing (skills are switched off), and imagining goes along chains already lived through. Ways to make small parts better are not on this list.
 2. **Nature must have no end.** Everything above rests on that assumption. Whether `world_core` has it is not known, and it can be tested without any mind: put things together at random and see whether ever better ones keep coming.
-3. **Living together is the open half, already at the coarse level.** Working together would pay in most worlds, and people still do not get there by seeing, imagining or talking as they are given here. Solve it here, where a try takes a minute, before building it there, where it takes weeks.
+3. **Living together is the open half, already at the coarse level.** People are together for company, not because they need each other. Solve it here, where a try takes a minute, before building it there, where it takes weeks. See the second round below.
+
+---
+
+# Second round: living together
+
+## What was wrong, and what was added
+
+Measured on development worlds 0-23, one thing at a time:
+
+| Found | So |
+|---|---|
+| 3 of 4 who came along did so with someone who was not working, and could not see that | One sees what the others are doing |
+| People made up their mind once in a whole season | They look around four times in a season, and can change their mind |
+| Someone whom others had come along with did not notice | They do |
+| Two people who wanted to go with each other ended up as nobody's company | They are a group; chance decides who starts |
+| A group could bring 3 to 5 times as much, but takes 3 to 11 people, and fewer get nothing out of it | One imagines that **others would do what one would do in their place**. How far that is true is learned from what then happens |
+| "With half the hands it goes a quarter as well" was picked by us | Now drawn at random, like the other 17 numbers |
+
+None of this says whom to go with or what for. All of it is something a mind or a pair of eyes can do in any situation.
+
+**What still holds people back:** they are well fed. What would bring five times as much feels only slightly better to them. That is how a world is in which only food counts, and it was left as it is.
+
+## Claims, written down before the run
+
+Fresh worlds 2000-2059, 600 years, run once. "Clearly" as above.
+
+| # | Claim | Holds when | We expect |
+|---|---|---|---|
+| 11 | People work together *for* something | At least 20% of all work is on things that take several people | Holds, narrowly |
+| 12 | It is worth it | A group clearly brings each more than working alone | Holds |
+| 13 | Needing each other brings people together | Clearly more work together with than without things that take several | Open |
+| 14 | Living together grows along with know-how | Clearly more work on big things, and clearly more people at each, at the end than early on | Holds |
+| 15 | It takes a mind that imagines, sees what others do, and talks | Clearly less work on big things without each of the three | Holds |
+| 16 | It takes putting oneself in the other's place | The same without "others are like me" | Fails |
+| 17 | People follow those who know more | Those come along with clearly know more than others there | Holds |
+| 18 | Some become known and are followed for it | One person is followed by clearly more if people know each other than if not | Fails |
+| 19 | People come to do different work | Lives clearly less alike than by chance | Holds |
+| 20 | Groups have ways of their own | The way of sharing at a place clearly stays its own past 60 years | Fails |
+| 21 | The first half still stands | Claims 1, 2, 4 and 10 hold again | Holds |
+
+```bash
+cargo run --release -p macro_sketch -- --worlds 60 --first 2000 --years 600 --out sketch2.csv
+```
