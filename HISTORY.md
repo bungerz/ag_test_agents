@@ -618,3 +618,31 @@ cargo run --release -p sim_runner -- --suite people --worlds 60 --first 5000 --m
 
 **What they hardly do:** open big things together (0.04 of 2.14 food), and put things together (2% of what they do). The first is question B, the second belongs to question C.
 
+## Question B: do they organise themselves? (round 1 of 2)
+
+**What building it showed (worlds 0-23):**
+
+| Found | So |
+|---|---|
+| Working together pays: where people are told how, a land carries 101 people, against 81 if everybody works alone | If it does not come about, it is the mind and not the land |
+| With the mind of question A, enough people are at a big thing together hardly more often than by chance (9% of the times against 7%) | Something is missing |
+| Five small causes were looked into: how strong whims are, how finely moments are told apart, how much fits in a head, judging a deed by what is usual, food being snatched. None of them was it | Moments are now told apart more finely the more one remembers, which is the only one that stayed |
+| The rough model had what was missing: people there pick up habits by seeing them. Without that it had no customs at all | New, and **given by us**: what one sees somebody begin with, or has mostly seen people do in such moments, draws one a little, whatever comes of it (`following`). How strongly differs by world and is inherited |
+| With it, 75 people live where 32 did, and five times as many big things are opened | It works |
+| **But** they join in just as often where nothing ever comes of it (24%) as at big things (23%) | It is the pull we gave them, not something they learned. So claim 1 now also asks whether they learn when it is worth it |
+
+**Claims, written down before the run.** Fresh worlds 6000-6059, 3000 moments, run once.
+
+| # | Claim | Holds when | We expect |
+|---|---|---|---|
+| 1 | They do together what nobody can do alone, and it is theirs | In at least 30 of 60 worlds both: clearly more often enough people at a big thing in the same moment than if each had come up to five moments earlier or later (beyond two spreads, and at least ten opened in the last third); **and** when somebody begins at something, they join in at least 1.5 times as often at a big thing with food inside as where nothing comes of it | **Fails:** the first part holds, the second does not |
+| 2 | It matters who it is | They open big things with people they did so with before, more than if it were just anybody who is around (95% range above zero), and clearly more so than people who cannot tell others apart | **Fails:** the first part holds, the second does not |
+| 3 | They have ways of their own | Customs by all checks of the rough model, in at least 15 of 60 worlds | **Fails:** rare |
+
+The mind has changed since question A, so its three measures are looked at again here, as a check and not as new claims.
+
+```bash
+cargo run --release -p sim_runner -- --suite people --worlds 60 --first 6000 --only Full,Random,Alone,NoCopying,NoTelling,NoKnowingWho,NoFollowing --out people_b1.csv
+cargo run --release -p sim_runner -- --suite people --worlds 60 --first 6000 --only Full,NoFollowing --customs
+```
+

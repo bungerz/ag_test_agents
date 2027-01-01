@@ -230,6 +230,7 @@ impl CrisisFrontierEnv {
             nf[8] = (self.cave_mark_token as f32 / 2.0).clamp(0.0, 1.0);
         }
         out.entities.push(PerceivedEntity {
+                doing: None,
             handle: 2000 + ag.loc,
             identity: 0,
             is_agent: false,
@@ -261,6 +262,7 @@ impl CrisisFrontierEnv {
                 sig[0] = heard as f32 / 4.0;
             }
             out.entities.push(PerceivedEntity {
+                doing: None,
                 handle: j,
                 identity: o.id,
                 is_agent: true,

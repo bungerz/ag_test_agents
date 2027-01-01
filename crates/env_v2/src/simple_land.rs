@@ -42,11 +42,12 @@ pub const DEED_NAMES: [&str; DEEDS] =
 
 /// What people are born with, each as a strength where 1 is usual. The land uses the feelings;
 /// the rest is handed to whatever mind lives in the body.
-pub const BORN_WITH: [&str; 9] =
-    ["company", "care", "resentment", "curiosity", "whim", "patience", "learning", "likeness", "watching"];
+pub const BORN_WITH: [&str; 10] =
+    ["company", "care", "resentment", "curiosity", "whim", "patience", "learning", "likeness", "watching", "following"];
 const COMPANY: usize = 0;
 const CARE: usize = 1;
 const RESENTMENT: usize = 2;
+const FOLLOWING: usize = 9;
 
 /// A kind of thing. Nobody is ever told any of this except the look.
 #[derive(Clone, Debug)]
@@ -114,6 +115,8 @@ pub struct Assumed {
     pub resentment: f32,
     /// How much children differ from their parents.
     pub variation: f32,
+    /// How strongly those who come first are drawn to do what others do.
+    pub following: f32,
 }
 
 impl Assumed {
@@ -137,6 +140,7 @@ impl Assumed {
             care: b(0.1, 1.0),
             resentment: b(0.0, 0.2),
             variation: b(0.03, 0.2),
+            following: 1.0,
         }
     }
 }
@@ -170,9 +174,9 @@ pub struct Event {
     pub kind: Option<u32>,
     /// What came of it, if something did.
     pub became: Option<u32>,
-    /// For opening: how many were at it. For eating: how much it fed.
+    /// For working on something big: how many were at it. For eating: how much it fed.
     pub amount: f32,
-    /// Who made the thing that was used, if anybody did.
+    /// Who made the thing that was used, if anybody did. For working on something big in vain: which.
     pub made_by: u64,
 }
 
@@ -193,6 +197,8 @@ pub struct Person {
     carried_by: Option<usize>,
     last_child: i64,
     pub chose: (usize, Target),
+    /// Has begun with it, for all to see.
+    begun: bool,
     pub did: (usize, Target),
     harmed_by: u64,
     helped_by: u64,
@@ -208,6 +214,7 @@ impl Person {
     }
 }
 
+#[derive(Clone)]
 pub struct SimpleLand {
     pub seed: u64,
     pub tick: u64,
@@ -253,7 +260,8 @@ impl SimpleLand {
     /// As `new`, with the numbers for looks and deeds shuffled by `numbers`.
     pub fn with_numbers(seed: u64, luck: u64, numbers: u64, founders: usize, left_out: LeftOut) -> Self {
         let mut r = SeededRng::from_seed(mix64(seed ^ 0x51a9_1e));
-        let assumed = Assumed::drawn(&mut r);
+        let mut assumed = Assumed::drawn(&mut r);
+        assumed.following = SeededRng::from_seed(mix64(seed ^ 0xf0_110e)).next_range_f32(-1.2, 1.2).exp();
         let shows_as = std::array::from_fn(|_| std::array::from_fn(|_| r.next_normal()));
         let mut n = SeededRng::from_seed(mix64(numbers ^ 0x9a3e));
         let number_of = shuffled::<DEEDS>(&mut n).map(|k| k as u8);
@@ -266,7 +274,8 @@ impl SimpleLand {
         };
         land.make_nature(&mut r);
         for k in 0..founders {
-            let usual = [1.0; BORN_WITH.len()];
+            let mut usual = [1.0; BORN_WITH.len()];
+            usual[FOLLOWING] = land.assumed.following;
             let nature = land.child_nature(&usual, &usual, 0.3);
             let age = land.r.next_range_f32(0.2, 0.5) * land.assumed.lifespan;
             land.add(k % PLACES, (0, 0), 0, nature, -(age as i64));
@@ -382,7 +391,7 @@ impl SimpleLand {
     fn add(&mut self, place: usize, parents: (u64, u64), generation: u32, nature: [f32; BORN_WITH.len()], born: i64) -> usize {
         let p = Person {
             id: self.next_id, alive: true, born, place, parents, generation, energy: 0.8, integrity: 1.0, stamina: 1.0,
-            holds: None, nature, carried_by: None, last_child: self.tick as i64, chose: (REST, Target::None),
+            holds: None, nature, carried_by: None, last_child: self.tick as i64, chose: (REST, Target::None), begun: false,
             did: (DEEDS, Target::None), harmed_by: 0, helped_by: 0, was_well: 0.0, children_were: f32::NAN, feels: [0.0; 4],
         };
         self.next_id += 1;
@@ -539,6 +548,7 @@ impl SimpleLand {
             out.entities.push(PerceivedEntity {
                 handle: j, identity: p.id, is_agent: true, features: self.body_look(j),
                 last_verb: self.number_of.get(deed).copied().unwrap_or(255), last_target: self.visible(target),
+                doing: (p.begun && !self.left_out.seeing_deeds).then(|| (self.number_of[p.chose.0], self.visible(p.chose.1))),
                 apparent_state: if self.left_out.seeing_deeds { 0.5 } else { p.comfort() },
                 ..Default::default()
             });
@@ -605,6 +615,7 @@ impl SimpleLand {
             }
         };
         self.people[i].chose = (deed, target);
+        self.people[i].begun = true;
     }
 
     fn strength(&self, i: usize) -> f32 {
@@ -645,6 +656,7 @@ impl SimpleLand {
             let p = &mut self.people[i];
             (p.harmed_by, p.helped_by) = (0, 0);
             p.did = p.chose;
+            p.begun = false;
         }
         // What several work on in the same moment, they work on together.
         let mut at_it: HashMap<usize, (f32, Vec<usize>)> = HashMap::new();
@@ -663,7 +675,12 @@ impl SimpleLand {
             let Target::Thing(_, kind) = self.people[who[0]].chose.1 else { continue };
             let place = self.people[who[0]].place;
             let Kind { hands, inside, .. } = self.kinds[kind as usize];
-            let Some((inside, many)) = inside.filter(|_| *effort >= hands * 0.999) else { continue };
+            let Some((inside, many)) = inside.filter(|_| *effort >= hands * 0.999) else {
+                if hands > 1.0 {
+                    who.iter().for_each(|&i| self.note(i, WORK_ON, 0, Some(kind), None, who.len() as f32, handle as u64));
+                }
+                continue;
+            };
             let Some(at) = self.things[place].iter().position(|t| t.handle == handle) else { continue };
             let old = self.things[place].remove(at);
             let first = self.people[who[0]].id;

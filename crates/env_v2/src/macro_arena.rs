@@ -242,6 +242,7 @@ impl MacroArenaEnv {
         node_f[6] = (co_located as f32 / 4.0).clamp(0.0, 1.0);
         node_f[7] = if ag.loc == 1 && self.quarry_recent_ttl > 0 { 1.0 } else { 0.0 };
         out.entities.push(PerceivedEntity {
+                doing: None,
             handle: 1000 + ag.loc,
             identity: 0,
             is_agent: false,
@@ -274,6 +275,7 @@ impl MacroArenaEnv {
                 sig[0] = o.last_signal as f32 / 4.0;
             }
             out.entities.push(PerceivedEntity {
+                doing: None,
                 handle: j,
                 identity: o.id,
                 is_agent: true,

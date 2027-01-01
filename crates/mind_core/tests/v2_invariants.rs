@@ -1531,6 +1531,7 @@ fn v2_newness_feeds_curiosity_and_comfort_does_not() {
 /// strikes on that one and on the other, from tick `from` on, over so many lives.
 fn bushes_struck(trait_idx: usize, shown: bool, from: u64, ticks: u64, lives: u64) -> [u32; 2] {
     let thing = |handle, features| PerceivedEntity {
+        doing: None,
         handle,
         identity: 0,
         is_agent: false,

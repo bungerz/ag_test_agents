@@ -156,3 +156,24 @@ fn a_head_holds_only_so_much_and_the_same_life_gives_the_same_mind() {
     assert!(memories <= 2 * 40);
     assert_eq!(a, live().0);
 }
+
+#[test]
+fn is_drawn_to_do_what_somebody_just_begins_but_not_if_it_hurts() {
+    // Somebody always begins to bite the second thing.
+    let bites = |lacks: Lacks, felt: f32| {
+        let (mut m, mut before, mut all) = (mind(lacks), 0.0, 0);
+        for t in 0..300u64 {
+            let mut other = person(5);
+            other.doing = Some((BITE, Some((false, 2))));
+            let mut obs = room(vec![thing(1, 0.9), thing(2, 0.1), other], BITE, before);
+            obs.options.truncate(3);
+            let c = m.decide(&obs, t * 11 + 3);
+            before = if c == 2 { felt } else { 0.0 };
+            all += usize::from(c == 2);
+        }
+        all
+    };
+    let (with, without) = (bites(Lacks::default(), 0.0), bites(Lacks { following: true, ..Lacks::default() }, 0.0));
+    assert!(with > 150 && with > without + 50, "{with} {without}");
+    assert!(bites(Lacks::default(), -0.1) < 40);
+}

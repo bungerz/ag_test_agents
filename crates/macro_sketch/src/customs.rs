@@ -36,8 +36,9 @@ pub struct Custom {
     now: Vec<Option<f32>>,
 }
 
-const SITUATIONS: usize = crate::life::SITUATIONS;
-const WHATS: usize = crate::life::WAYS_TO_ACT;
+/// More of either than anybody has told apart so far.
+pub const SITUATIONS: usize = 16;
+pub const WHATS: usize = 64;
 
 /// How often each thing is done in each situation at each place.
 struct Rates {
@@ -51,6 +52,7 @@ impl Rates {
         let mut did = vec![0.0; places * SITUATIONS * WHATS];
         let mut came_up = vec![0.0; places * SITUATIONS];
         for (place, situation, what, times) in acts {
+            debug_assert!(situation < SITUATIONS && what < WHATS);
             did[(situation * WHATS + what) * places + place] += times;
             came_up[situation * places + place] += times;
         }

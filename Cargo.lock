@@ -23,6 +23,7 @@ name = "sim_runner"
 version = "0.1.0"
 dependencies = [
  "env_v2",
+ "macro_sketch",
  "mind_core",
  "world_core",
 ]

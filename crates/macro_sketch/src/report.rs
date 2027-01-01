@@ -1,9 +1,9 @@
 //! What came of each world, and what that says about the idea.
 
-use crate::customs::Findings;
+use macro_sketch::customs::Findings;
 use crate::life::{Life, Without};
 use crate::nature::{Assumed, PLACES};
-use crate::rng::Rng;
+use macro_sketch::rng::Rng;
 
 /// Everything kept of one world.
 #[derive(Clone, Debug)]

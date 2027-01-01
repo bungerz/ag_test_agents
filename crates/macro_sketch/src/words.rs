@@ -1,6 +1,6 @@
 //! Says in plain words what people do.
 
-use crate::customs::Custom;
+use macro_sketch::customs::Custom;
 use crate::life::{ANYBODY, GIVE, MAKE, MOVE, SAW_TAKING, TAKE, TRY, WATCH, WAS_GIVEN, WAS_TAKEN_FROM, WHOM_IT_HIT, WHO_DID_IT, WORK, COME_ALONG, WAYS_TO_ACT};
 
 pub fn situation(s: u8) -> String {

@@ -33,6 +33,8 @@ pub struct PerceivedEntity {
     pub last_param: u8,
     /// What it visibly did that to, as `(is_agent, handle)`, if to anything.
     pub last_target: Option<(bool, usize)>,
+    /// What it can be seen to be doing right now, if it has begun: verb, and what to.
+    pub doing: Option<(u8, Option<(bool, usize)>)>,
     /// Last observable signal emitted by this entity (zeros if silent).
     pub last_signal: [f32; SIGNAL_DIM],
     /// Observable apparent vitality/comfort in [0.0, 1.0] (0.0 for inanimate).
@@ -117,6 +119,11 @@ pub trait UniversalMind: Send {
     /// How good each option of the last choice seemed, and how well known. Only to look at from outside.
     fn weighed(&self) -> &[(f32, f32)] {
         &[]
+    }
+
+    /// The same mind once more, to see how a life would have gone on with other luck.
+    fn copy(&self) -> Option<Box<dyn UniversalMind>> {
+        None
     }
     /// Read-only diagnostic telemetry.
     fn telemetry(&self) -> UniversalMindTelemetry;

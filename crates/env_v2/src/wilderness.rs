@@ -196,6 +196,7 @@ impl WildernessAdapter {
             feats[14] = c_any;
 
             out.entities.push(PerceivedEntity {
+                doing: None,
                 handle: j,
                 identity: ob.id,
                 is_agent: true,
@@ -228,6 +229,7 @@ impl WildernessAdapter {
             for &oidx in alive.take([4, 2, 1][d.min(2)].min(room)) {
                 room -= 1;
                 out.entities.push(PerceivedEntity {
+                doing: None,
                     handle: oidx,
                     identity: 0,
                     is_agent: false,

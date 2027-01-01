@@ -2,7 +2,7 @@
 //! or materials together. What comes of it is fixed by nature but written down nowhere, and there
 //! is no end to what can be put together.
 
-use crate::rng::{mix, Rng};
+use macro_sketch::rng::{mix, Rng};
 use std::collections::HashMap;
 
 pub const SIDE: usize = 3;

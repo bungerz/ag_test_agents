@@ -1,9 +1,9 @@
 //! People, and one season of their life at a time. Nobody is told whom to follow, what to share or
 //! what is worth doing: each deed is as good as it has felt, in situations like this one.
 
-use crate::customs::Act;
+use macro_sketch::customs::Act;
 use crate::nature::{Assumed, Nature, Way, EASE, FOOD, FORCE, PLACES, SAFETY};
-use crate::rng::{mix, Rng};
+use macro_sketch::rng::{mix, Rng};
 use std::collections::HashMap;
 
 /// Seasons in a year.

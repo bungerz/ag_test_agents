@@ -221,6 +221,7 @@ impl AlienChemistryEnv {
         out.entities.clear();
         for e in &ag.entities {
             out.entities.push(PerceivedEntity {
+                doing: None,
                 handle: e.handle,
                 identity: 0,
                 is_agent: false,

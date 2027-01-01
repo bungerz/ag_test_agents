@@ -9,15 +9,13 @@
 
 #[cfg(test)]
 mod course;
-mod customs;
 mod life;
 mod nature;
 mod report;
-mod rng;
 mod tell;
 mod words;
 
-use customs::{Act, Findings};
+use macro_sketch::customs::{Act, Findings};
 use life::{Life, Without, YEAR};
 use nature::PLACES;
 use report::{print_report, Outcome};
@@ -66,7 +64,7 @@ fn main() {
                     let found = split.map(|(going_on, forgot)| {
                         let mut other = settled(seed, 1, part, years);
                         live_until(&mut other, years);
-                        customs::look(&life.acts, &going_on, &forgot, &other.acts[1], PLACES, seed)
+                        macro_sketch::customs::look(&life.acts, &going_on, &forgot, &other.acts[1], PLACES, seed)
                     });
                     done.lock().unwrap().push((Outcome::of(without, seed, &life, found.as_ref()), found));
                 }

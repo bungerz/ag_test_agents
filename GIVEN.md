@@ -85,13 +85,14 @@ One memory: how things were, what was done to what, how it felt, what one could 
 | `copying` | What is seen in others is remembered as if one had been in their place |
 | `telling` | Who shows something shows one of their own memories, one that stands out to them. Showing is a deed like any other |
 | `imagining` | Goes over old memories again with what one knows by now |
+| `following` | What one sees somebody do right now, or has mostly seen people do in moments like this, draws one a little, whatever comes of it. How strongly differs by world, and is inherited |
 | `knowing_who` | Who it was, and which place, is part of a memory. So is whether someone did one harm or good of late |
 
 Inherited as strengths: `curiosity`, `whim`, `patience` (how much later moments count), `learning`, `likeness` (how alike things must be to count as the same), `watching` (how many people one keeps an eye on).
 
 ### Also given, and easily forgotten
 - One sees what others do, to what, and how well they look.
-- One notices how many others are busy with the same thing.
+- One notices how many others are busy with the same thing, and who is just beginning with something.
 - One puts oneself in another's place: what they hold is felt like what one holds oneself.
 - A head holds 40 memories of each deed, and a deed is judged by how the next four moments go and how life looks from there.
 - The first 40 people come as grown-ups who know nothing, at peace and well fed.

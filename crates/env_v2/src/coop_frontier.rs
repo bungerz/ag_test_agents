@@ -256,6 +256,7 @@ impl CoopFrontierEnv {
             0.0
         };
         out.entities.push(PerceivedEntity {
+                doing: None,
             handle: 3000 + ag.loc,
             identity: 0,
             is_agent: false,
@@ -286,6 +287,7 @@ impl CoopFrontierEnv {
                 sig[0] = o.heard_signal as f32 / 4.0;
             }
             out.entities.push(PerceivedEntity {
+                doing: None,
                 handle: j,
                 identity: o.id,
                 is_agent: true,
