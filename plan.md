@@ -245,18 +245,61 @@ Gates 1 and 2 are required, the rest are reported as PASS, NULL or FAIL. "Signif
 
 #### Honest diagnosis
 1. **Sounds no longer confuse anyone, but nobody uses them either.** `full` and `no_hearing` are now identical in every crisis world: no sound ever proved useful enough to change a choice. What remains is the cost of making sounds, about 8% of all turns (development seeds) in a world where turns are life.
-2. **The wilderness can feed people; they don't go and look.** A hand-written test player (for measuring only, not in the code) lives `1,211t` in the same lands where people lived `564t`. Hungry people have no food in view 87% of the time, and then walk off in only 5% of their turns. About 64% of what they try to eat is not food.
-3. **So the next bottleneck is probably searching.** The likely reason, not tested yet: an action whose reward lies many steps away and out of sight looks worthless to this mind, and skills of at most 4 steps do not change that.
+2. **The wilderness can feed people.** A hand-written test player (for measuring only, not in the code) lives `1,211t` in the same lands where people lived `564t`.
+3. **Correction: the bottleneck is not searching, it is effort.** This ledger first said that hungry people die because they don't go and look for food. That was a guess, and a test showed it wrong. In a scratch copy, one sensible behaviour at a time was forced (100 worlds of wilderness over generations, development seeds):
 
-**Open decision before Phase 3.2:** animals are born with restlessness when hungry. By the "DNA or tinkering" test that could be a body drive like curiosity, but a wrong version would tell people what to do. It needs its own pass marks first. Copying skills (3.2) is unlikely to help while skills do not help in the wilderness.
+| Forced, for measuring only | Worlds that last | Births |
+|---|---|---|
+| Nothing (as now) | 0 | 722 |
+| Search when hungry with no food in view | 0 | 893 |
+| Rest when nothing is lacking | **40** | **9,576** |
+| Both, and go to food and eat it when hungry | 62 | 12,681 |
 
-### Phase 3.2 — Competence & Reliability in Face Models + Multi-Step Youth Imitation
-- **Richer individual `FaceModel`:** extend beyond scalar help/harm valence to track *observed competence* (who consistently gains vitality when watched) and *signal reliability* (whose calls actually predicted windfalls or hazards).
-- **Routine-level social observation:** let young plastic minds observe and re-verify a thriving elder's short multi-step routine (still strictly via visible behavior, zero telepathy) so genuine cultural ratcheting can compound across generations.
+   When activity costs no more energy than rest, people live `935t` instead of `541t`. They wear themselves out while they lack nothing. Resting must be nearly complete to help: with 50, 80, 90 and 95% rest in such moments, 1, 5, 8 and 11 of 50 worlds last.
+4. **Why they don't rest.** When nothing is lacking, 97% of their thought-out choices are something else. They do know that rest is slightly better (`0.014` against `0.006`), but curiosity (`+0.07`) and random noise in the choice (`+0.02`) drown that out. In the body, comfort *raises* curiosity (`feelings.rs`), and effort is not felt at all at full stamina (`need_weights`). **But even without curiosity and noise they rest only 16% of the time,** because small imagined gains still win: in 53% of the other cases they go to something or eat. The mind counts a meal as a full gain even when the body is already full.
+5. **No single change fixes it.** Tried in scratch copies, none made a world last: feeling tiredness more strongly (births `448 → 1,005` at best, shorter lives), no curiosity after childhood, no curiosity or noise while nothing is lacking.
 
-### Phase 3.3 — Cultural Divergence & Civilization Stress Tests
-- **Multi-biome / isolated-cohort experiments:** run the exact same `MacroHumanMind` in isolated populations with identical DNA facing contrasting climates/scarcities, then migrate or merge them to test whether distinct "second nature" cultures emerge and interact.
-- **Long-horizon replay analysis:** export 100+ generation runs via `--export-replay` and inspect live cultural/lineage divergence in `v2_replay_viewer.html`.
+---
+
+### What comes next (agreed 2027-01-01, replaces the old 3.2 and 3.3)
+
+**The test for every part:** it is either something a body is born with (DNA), or how the mind learns in general. Anything else is tinkering and stays out. No forced behaviour, and no trying numbers until one works.
+
+**The wilderness is the main world.** The other worlds only check that nothing is harmed. Phase 3.1 improved the crisis world a lot while the wilderness got slightly worse.
+
+### Phase 3.2 — People Who Last (PROPOSED, no code before approval)
+**Goal:** people spare themselves when nothing is lacking and act when something is, without anyone telling them to. Nowhere may the code say "rest".
+
+**Three parts, in this order, one commit each, each with a failing test first:**
+
+| Part | DNA or model | Today | Change |
+|---|---|---|---|
+| A. A full body gains nothing more | Model | A meal is imagined as the same gain for a full and an empty body | An imagined gain can never be more than what the body still lacks |
+| B. Doubt decides how much one tries | Model | A fixed random wobble (`0.06`), and a curiosity bonus for every untried combination of place, thing and action, which never run out | The wobble shrinks as one gets to know an action. Curiosity follows how much was really learned lately, and fades where trying teaches nothing new. This **removes** hand-set numbers |
+| C. Effort is felt | DNA | At full strength, effort costs nothing in the mind, and comfort raises curiosity | The body feels effort at all times, and a pressing need drowns that feeling, as pain drowns tiredness. Comfort no longer feeds curiosity; newness does |
+
+**Pass marks (fresh seeds `200-219`, run once):**
+
+| # | Gate | Pass when |
+|---|---|---|
+| 1 | Correct | All tests pass, no warnings, replay identical, Phase 1 results unchanged |
+| 2 | Limits | `< 15.0 µs` per person per tick, and at most 5% slower than before on the same machine |
+| 3 | People last | `>= 20%` of 200 wilderness worlds last `3,600t` |
+| 4 | Nobody grows dull | After moving to the changed world, people still learn the new food (the other four parts of old Gate 3 hold) |
+| 5 | Nothing lost | Old Gates 2, 4, 5, 6 pass at unchanged bars, and crisis `full` lives `>= 1.50×` Random |
+| 6 | Every part earns its place | Without it, clearly fewer worlds last or fewer are born in the wilderness. A part that fails this is taken out again |
+
+Gates 1 and 2 are required, the rest are reported as PASS, NULL or FAIL. How often people rest is reported, not a pass mark, so that nobody is tempted to aim at it.
+
+**Against tinkering:** each part is built once from its principle, not tuned on survival. If worlds still die after A, B and C, that is the result: it is reported, and no fourth part is added in this phase.
+
+**Said in advance:** this may fail, because resting has to be nearly complete before worlds last. The body change in C also reaches the Phase 1 minds, so it gets its own field and the old value stays for them. If worlds do last, they get more crowded and may starve together later.
+
+### Phase 3.3 — Add Nothing and Watch
+Let lasting worlds run for many generations. Do people stay together? Does knowledge outlive the person who had it? Do groups differ? Report whatever happens, also if it is nothing.
+
+### After That
+Choose the next step from what is missing there. Kept as ideas, not as a plan: noticing who is good at something, copying whole skills (today's copying makes no clear difference in either world with generations), and separate groups that meet later.
 
 ---
 
@@ -266,6 +309,6 @@ When picking this project back up in a new session:
 1. Read `BIBLE.md` and `plan.md` first.
 2. Run `cargo test --workspace` (expect **78/78 PASS**, zero warnings, First Rule audit & zero-domain-import audit clean).
 3. Run `cargo run --release -p sim_runner -- --suite v2 --seeds 20 --json-out before.json`, and after a change compare with `-- --compare before.json after.json`. Use seeds `0-19` for development and keep `--seed-offset` for the final run (`100-119` are used up). `--export-replay path.json` writes a replay; the viewer `v2_replay_viewer.html` is **not in the repository** yet.
-4. Pick up at the **open decision before Phase 3.2** above — pre-commit exact success gates before editing any code.
+4. Pick up at **Phase 3.2** above — pre-commit exact success gates before editing any code.
 5. Phase 1 baseline commands (`--bench-speed`, `--suite layer1`, `--suite layer5`) remain intact as untouched controls.
 6. Remember to stay honest: never add social rules or domain hacks to `mind_core/src/v2/`, and always report `PASS`/`NULL`/`FAIL` plainly.
