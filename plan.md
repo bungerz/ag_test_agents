@@ -344,14 +344,63 @@ People also became gentler in the arena over generations (strikes `69,154 → 44
 
    Without both, the arena over generations has `+10.6` births but `-86.4t` life. Skills lengthen life there, so the ability is not useless. Why it harms elsewhere is **not known yet**.
 
-### OPEN: what comes before "Add nothing and watch"
-Phase 3.3 assumed worlds that last, and the wilderness has none. Suggested instead, **not yet approved**: put copying and skills through the same test as the new parts. Find out why each one harms, and then repair its cause in how the mind learns, or take it out. No new ability is added.
+---
 
-### Phase 3.3 — Add Nothing and Watch
-Let lasting worlds run for many generations. Do people stay together? Does knowledge outlive the person who had it? Do groups differ? Report whatever happens, also if it is nothing.
+### Step back: the whole project against `BIBLE.md` (2027-01-01)
+
+**In one sentence:** we kept building upper floors (sounds, marks, faces, skills, test worlds) on a ground floor that does not hold.
+
+| The BIBLE asks for | Where we are | Verdict |
+|---|---|---|
+| A rich nature | The wilderness is rich and can carry people. On today's code the Phase 1 mind lasts 25 years (44 generations) in 3 of 10 lands; on the older branch `claude/epic-brahmagupta-x54h68` in 136 of 200 worlds | Good: nature is not the problem |
+| A body | Hunger, cold, pain, fatigue and ageing work. **v2 eyes cannot tell a full plant from a stripped one** (`matter_features`) | **Gap** |
+| Seven feelings | v2 uses closeness, fear and curiosity. **Anger, pride and minding bad treatment reach the mind and are never used.** Care counts a little, through closeness | **Gap** |
+| A mind that can learn anything | Notices, remembers, tries, forgets. Imagines 1-2 steps ahead (Phase 1: up to 4). Copying does harm. Nothing is learned from leftover things | Partly |
+| The Mill Principle | Never tested with v2. In the v2 wilderness nobody counts what people build, shape, burn or mark | **We are not looking** |
+| People living together early, no polishing of one piece | With v2, people last only in small test rooms with 4 places | Not met |
+| Things one person cannot do alone | In the test rooms we placed them ourselves (a quarry for 2, a defence by 3), so they do not count as something people made | Honest, but answers nothing |
+| Honesty | Fixed pass marks, fresh seeds, failures reported | Good |
+| No knob turning | The v2 mind holds about 170 numbers set by hand | New parts should remove numbers |
+
+- **A mistake in how we planned:** the older branch had already measured that seeing how full a plant is brought `+342` births per world and took lasting worlds from 76 to 110 of 200, by far its largest gain. It was approved there as part of the body. Phases 3.1 and 3.2 were planned without looking at that branch.
+- **v2 stays.** The Phase 1 mind rests on senses and actions written by hand (what is food, what is a tool). Its lessons are taken over, not its code, and it serves as a measuring stick.
+
+### Phase 3.3 — The Ground First (APPROVED 2027-01-01, IN PROGRESS)
+> Everything down to "Said in advance" was written and committed **before** any code.
+
+**Steps, one commit each, every change with a failing test first (development seeds `0-19`):**
+
+| Step | What |
+|---|---|
+| 0. Look | No change in behaviour. Count strikes on empty plants, what people shape, bind, burn and place, animals brought down together, gifts, children who grow up, and time spent with the same people. Run the v2 and the Phase 1 mind for 25 years in the same worlds |
+| 1. Eyes (body) | How full a plant is becomes one more unnamed thing to see. Nothing says what it is good for. Arm `no_eyes` |
+| 2. Watching (how the mind learns) | A watched action counts only as far as people do better after it than they usually do. Failures count too, and one's own experience weighs more. Removes hand-set numbers |
+| 3. Skills | Trace first why they harm. One repair if a general flaw in learning shows up. If not, or if they still do harm, they are switched off in every world |
+| 4. Final run | Once, on fresh seeds `300-319` |
+
+**Pass marks:**
+
+| # | Gate | Pass when |
+|---|---|---|
+| 1 | Correct | All tests pass, no warnings, replay identical, Phase 1 results unchanged |
+| 2 | Limits | `< 15.0 µs` per person per tick, and at most 5% slower than before on the same machine |
+| 3 | People last | `>= 20%` of 200 wilderness worlds last `3,600t` (same bar as before) |
+| 4 | Eyes matter | Clearly fewer strikes on empty plants and clearly more births than `no_eyes` |
+| 5 | Nothing we built does harm | In the wilderness over generations and the crisis world, births and lasting worlds are not clearly worse than without copying, or without skills |
+| 6 | Nothing lost | Old Gates 2, 4, 5, 6, the four migration parts, and crisis `>= 1.50×` Random |
+
+Gates 1 and 2 are required, the rest are reported as PASS, NULL or FAIL. "Clearly" means a 95% range that excludes zero, or McNemar `p < 0.05` for lasting worlds. Reported but not pass marks: the 25-year comparison, and what people make. **No tuning:** each part is built once from its principle.
+
+**Said in advance:** eyes may help v2 less than Phase 1, because v2 must first learn what a full plant means. The harshest lands may stay empty. If skills go, the alien world and the arena get worse.
 
 ### After That
-Choose the next step from what is missing there. Kept as ideas, not as a plan: noticing who is good at something, copying whole skills (today's copying makes no clear difference in either world with generations), and separate groups that meet later.
+
+| | If worlds last | If they still don't |
+|---|---|---|
+| 3.4 | **Whole feelings.** Anger, pride, care and minding bad treatment are felt like hunger or cold, never as an instruction | **No more small repairs.** Put both minds in the same worlds and find the general ability v2 lacks. First suspect: planning several steps ahead. Add that as a whole |
+| 3.5 | **Add nothing and watch** for many generations. Do people stay together? Do things and knowledge outlive them? Do groups differ? | Whole feelings, then watch |
+
+**On hold until people last:** new sounds, marks, more test rooms, separate groups.
 
 ---
 
@@ -361,6 +410,6 @@ When picking this project back up in a new session:
 1. Read `BIBLE.md` and `plan.md` first.
 2. Run `cargo test --workspace` (expect **86/86 PASS**, zero warnings, First Rule audit & zero-domain-import audit clean).
 3. Run `cargo run --release -p sim_runner -- --suite v2 --seeds 20 --json-out before.json`, and after a change compare with `-- --compare before.json after.json`. Use seeds `0-19` for development and keep `--seed-offset` for the final run (`100-119` and `200-219` are used up). `--export-replay path.json` writes a replay; the viewer `v2_replay_viewer.html` is **not in the repository** yet.
-4. Pick up at **OPEN** above: agree on the next step first, then pre-commit exact success gates before editing any code.
+4. Pick up at **Phase 3.3** above. Before planning a new phase, compare with `BIBLE.md` and read the ledgers of **both** branches.
 5. Phase 1 baseline commands (`--bench-speed`, `--suite layer1`, `--suite layer5`) remain intact as untouched controls.
 6. Remember to stay honest: never add social rules or domain hacks to `mind_core/src/v2/`, and always report `PASS`/`NULL`/`FAIL` plainly.
