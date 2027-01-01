@@ -81,6 +81,10 @@ pub struct UniversalMindTelemetry {
     pub faces_known: usize,
     pub habit_fires: u64,
     pub deliberate_fires: u64,
+    /// Choices made only to carry on with a skill of several steps.
+    pub routine_fires: u64,
+    /// Skills of several steps ready to be used.
+    pub routines_active: usize,
     pub social_priors_seeded: u64,
     pub surprise_ema: f32,
     pub top_salient_dims: [usize; 3],

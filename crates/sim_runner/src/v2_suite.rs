@@ -66,20 +66,22 @@ fn conditions(bench: &str) -> Vec<Condition> {
     let no_salience = mind("no_salience", MacroMindConfig { enable_salience: false, ..all });
     let no_faces = mind("no_face_models", MacroMindConfig { enable_face_models: false, ..all });
     let no_habits = mind("no_habits", MacroMindConfig { enable_habits: false, ..all });
+    let no_routines = mind("no_routines", MacroMindConfig { enable_routines: false, ..all });
     let no_social = mind("no_social_obs", MacroMindConfig { enable_social_obs: false, ..all });
     match bench {
         "alien" => vec![full, no_salience, random],
         "migration" => vec![full],
         "wilderness" => vec![full, random],
         "arena" => vec![full, no_faces, no_habits, random],
-        "arena_multigen" => vec![full, no_social, no_habits, random],
-        "wilderness_multigen" => vec![full, no_social, random],
+        "arena_multigen" => vec![full, no_social, no_habits, no_routines, random],
+        "wilderness_multigen" => vec![full, no_social, no_routines, random],
         "crisis" => vec![
             full,
             world("no_signals", WorldChange::NoSounds),
             world("no_hearing", WorldChange::NoHearing),
             world("no_marks", WorldChange::NoMarks),
             no_habits,
+            no_routines,
             random,
         ],
         _ => Vec::new(),
@@ -112,7 +114,9 @@ fn common_metrics(t: &LifeTally) -> BTreeMap<String, f64> {
         ("concepts", t.concepts),
         ("habits", t.habits),
         ("habit_fires", t.habit_fires),
-        ("decisions", t.habit_fires + t.deliberate_fires),
+        ("routines", t.routines),
+        ("routine_fires", t.routine_fires),
+        ("decisions", t.habit_fires + t.routine_fires + t.deliberate_fires),
         ("social_priors", t.social_priors),
     ]
     .map(|(k, v)| (k.to_string(), v as f64))
@@ -250,9 +254,15 @@ fn run_migration(seed: u64) -> BTreeMap<String, f64> {
     const GROUP: usize = 16;
     let mut out: BTreeMap<String, f64> = BTreeMap::new();
     let mut add = |key: &str, v: f64| *out.entry(key.to_string()).or_insert(0.0) += v;
-    let fires = |minds: &[MacroHumanMind]| -> (f64, f64) {
-        minds.iter().map(UniversalMind::telemetry).fold((0.0, 0.0), |(h, n), t| {
-            (h + t.habit_fires as f64, n + (t.habit_fires + t.deliberate_fires) as f64)
+    // Choices made by habit, as part of a skill, and in all.
+    let fires = |minds: &[MacroHumanMind]| -> [f64; 3] {
+        minds.iter().map(UniversalMind::telemetry).fold([0.0; 3], |[h, r, n], t| {
+            let automatic = t.habit_fires + t.routine_fires;
+            [
+                h + t.habit_fires as f64,
+                r + t.routine_fires as f64,
+                n + (automatic + t.deliberate_fires) as f64,
+            ]
         })
     };
     let mut obs = UniversalObservation::default();
@@ -272,7 +282,7 @@ fn run_migration(seed: u64) -> BTreeMap<String, f64> {
     let mut env = AlienChemistryEnv::new(GROUP, AlienRegime::RegimeA, seed);
     env.keep_alive_floor = true;
     let mut minds: Vec<MacroHumanMind> = (0..GROUP).map(|_| MacroHumanMind::new()).collect();
-    let mut before = (0.0, 0.0);
+    let mut before = [0.0; 3];
     for t in 0..400 {
         if t == 250 {
             before = fires(&minds);
@@ -280,8 +290,9 @@ fn run_migration(seed: u64) -> BTreeMap<String, f64> {
         step(&mut env, &mut minds, seed, t);
     }
     let after = fires(&minds);
-    add("late_a_habits", after.0 - before.0);
-    add("late_a_decisions", after.1 - before.1);
+    add("late_a_habits", after[0] - before[0]);
+    add("late_a_skills", after[1] - before[1]);
+    add("late_a_decisions", after[2] - before[2]);
     add("people", GROUP as f64);
     add("calm_surprise", minds.iter().map(|m| m.telemetry().surprise_ema as f64).sum());
 
@@ -313,8 +324,9 @@ fn run_migration(seed: u64) -> BTreeMap<String, f64> {
         }
         if t == 60 {
             let now = fires(&minds[..GROUP]);
-            add("early_b_habits", now.0 - start.0);
-            add("early_b_decisions", now.1 - start.1);
+            add("early_b_habits", now[0] - start[0]);
+            add("early_b_skills", now[1] - start[1]);
+            add("early_b_decisions", now[2] - start[2]);
         }
         if t < 150 {
             add("early_b_adult_net", has[0] - had[0]);
@@ -435,11 +447,13 @@ pub fn print_v2_summary(report: &V2Report) {
 fn print_condition(r: &Records, bench: &str, c: &str) {
     let sum = |m: &str| r.sum(bench, c, m);
     print!(
-        "  {c:<15}: life={:.1}t concepts={:.1} habits={:.1} habit_rate={:.1}%",
+        "  {c:<15}: life={:.1}t concepts={:.1} habits={:.1} habit_rate={:.1}% skills={:.1} skill_rate={:.1}%",
         r.ratio(bench, c, "ticks_lived", "lives"),
         r.ratio(bench, c, "concepts", "lives"),
         r.ratio(bench, c, "habits", "lives"),
         100.0 * r.ratio(bench, c, "habit_fires", "decisions"),
+        r.ratio(bench, c, "routines", "lives"),
+        100.0 * r.ratio(bench, c, "routine_fires", "decisions"),
     );
     if sum("births") > 0.0 || sum("end_living") > 0.0 {
         let lasting = r.of(bench, c).filter(|x| x.get("end_living") > 0.0).count();
@@ -493,8 +507,10 @@ fn print_condition(r: &Records, bench: &str, c: &str) {
 
 /// The five parts of the migration test.
 struct Migration {
-    late_a: f64,
-    early_b: f64,
+    /// Share of choices made by single habits and as part of skills, late in the old world
+    /// and early in the new one.
+    late_a: [f64; 2],
+    early_b: [f64; 2],
     shock: f64,
     /// Good minus bad meals per person: adults early, adults late, newborns early, newborns late.
     net: [f64; 4],
@@ -505,17 +521,21 @@ impl Migration {
         r.of("migration", "full").next()?;
         let ratio = |a: &str, b: &str| r.ratio("migration", "full", a, b);
         Some(Self {
-            late_a: ratio("late_a_habits", "late_a_decisions"),
-            early_b: ratio("early_b_habits", "early_b_decisions"),
+            late_a: ["late_a_habits", "late_a_skills"].map(|k| ratio(k, "late_a_decisions")),
+            early_b: ["early_b_habits", "early_b_skills"].map(|k| ratio(k, "early_b_decisions")),
             shock: ratio("shock_surprise", "calm_surprise"),
             net: ["early_b_adult_net", "late_b_adult_net", "early_b_newborn_net", "late_b_newborn_net"]
                 .map(|k| ratio(k, "people")),
         })
     }
 
+    fn second_nature(&self) -> f64 {
+        self.late_a.iter().sum()
+    }
+
     fn other_four_hold(&self) -> bool {
         self.shock >= 2.0
-            && self.early_b < self.late_a
+            && self.early_b.iter().sum::<f64>() < self.second_nature()
             && self.net[1] > self.net[0]
             && self.net[2] > self.net[0]
     }
@@ -524,9 +544,11 @@ impl Migration {
 fn print_migration(r: &Records) {
     let Some(m) = Migration::read(r) else { return };
     println!(
-        "  second nature in old world {:.1}% -> just after moving {:.1}% | surprise x{:.2}",
-        100.0 * m.late_a,
-        100.0 * m.early_b,
+        "  second nature in old world: habits {:.1}% + skills {:.1}% -> just after moving: {:.1}% + {:.1}% | surprise x{:.2}",
+        100.0 * m.late_a[0],
+        100.0 * m.late_a[1],
+        100.0 * m.early_b[0],
+        100.0 * m.early_b[1],
         m.shock
     );
     println!(
@@ -567,9 +589,19 @@ fn print_gates(report: &V2Report) {
     if let Some(m) = Migration::read(r) {
         println!(
             "5. Second nature ({:.1}%, bar 30%; other four parts hold: {}): {}",
-            100.0 * m.late_a,
+            100.0 * m.second_nature(),
             if m.other_four_hold() { "yes" } else { "no" },
-            pass(m.late_a >= 0.30 && m.other_four_hold(), "NULL")
+            pass(m.second_nature() >= 0.30 && m.other_four_hold(), "NULL")
+        );
+    }
+    if let Some(cmp) = Comparison::paired(
+        r.of("wilderness_multigen", "full"),
+        r.of("wilderness_multigen", "no_routines"),
+    ) {
+        println!(
+            "6. Skills matter in the wilderness ({}): {}",
+            cmp.describe(),
+            pass(cmp.better_at_lasting(), "NULL")
         );
     }
     println!("7. Nothing lost (Phase 2 gates at unchanged bars):");

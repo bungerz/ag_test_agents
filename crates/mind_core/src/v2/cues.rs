@@ -33,7 +33,7 @@ const MAX_EVIDENCE: f32 = 512.0;
 /// What an action was done to, and how. The situation is left out: what a cue adds is measured
 /// against what was already expected in that situation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub struct CueAction {
+pub struct ActionKind {
     pub target_concept: u16,
     pub verb: u8,
     pub param_bucket: u8,
@@ -97,7 +97,7 @@ struct Meaning {
 
 #[derive(Clone, Copy, Debug)]
 struct Study {
-    action: CueAction,
+    action: ActionKind,
     total: Tally,
     with: [Tally; CUE_COUNT],
     next_look: f32,
@@ -161,7 +161,7 @@ impl CueSense {
     }
 
     /// Notes how far an outcome was beyond what the mind expected, and which cues were there.
-    pub fn record(&mut self, action: CueAction, cues: u32, beyond: &[f32; 4]) {
+    pub fn record(&mut self, action: ActionKind, cues: u32, beyond: &[f32; 4]) {
         self.clock += 1;
         let at = self.studies.iter().position(|s| s.action == action).unwrap_or_else(|| {
             if self.studies.len() >= MAX_CUE_ACTIONS {
@@ -207,7 +207,7 @@ impl CueSense {
 
     /// How much better or worse than usual this action should turn out, given the cues at hand.
     #[inline]
-    pub fn shift(&self, action: CueAction, cues: u32) -> Option<[f32; 4]> {
+    pub fn shift(&self, action: ActionKind, cues: u32) -> Option<[f32; 4]> {
         if self.meaningful == 0 {
             return None;
         }
@@ -259,7 +259,7 @@ mod tests {
     use super::*;
     use crate::v2::protocol::mix64;
 
-    const EAT: CueAction = CueAction { target_concept: 3, verb: 1, param_bucket: 0 };
+    const EAT: ActionKind = ActionKind { target_concept: 3, verb: 1, param_bucket: 0 };
 
     fn chance(seed: u64) -> f32 {
         (mix64(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0xa5) >> 40) as f32 / (1u64 << 24) as f32
@@ -311,7 +311,7 @@ mod tests {
         assert_eq!(sense.meaningful(), 1);
         assert!(sense.shift(EAT, 1).unwrap()[0] > 0.1);
         assert!(sense.shift(EAT, 2).unwrap()[0] < 0.0);
-        assert!(sense.shift(CueAction { verb: 9, ..EAT }, 1).is_none());
+        assert!(sense.shift(ActionKind { verb: 9, ..EAT }, 1).is_none());
         live(&mut sense, 2, 200, 3000);
         assert!(sense.shift(EAT, 2).unwrap()[0] > sense.shift(EAT, 1).unwrap()[0]);
     }
@@ -320,7 +320,7 @@ mod tests {
     fn memory_is_bounded_and_merged_concepts_share_one_study() {
         let mut sense = CueSense::default();
         for i in 0..500u16 {
-            sense.record(CueAction { target_concept: i, verb: 1, param_bucket: 0 }, 1, &[0.1; 4]);
+            sense.record(ActionKind { target_concept: i, verb: 1, param_bucket: 0 }, 1, &[0.1; 4]);
             assert!(sense.len() <= MAX_CUE_ACTIONS);
         }
         let before = sense.len();

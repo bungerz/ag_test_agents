@@ -179,6 +179,8 @@ pub struct LifeTally {
     pub concepts: u64,
     pub habits: u64,
     pub habit_fires: u64,
+    pub routines: u64,
+    pub routine_fires: u64,
     pub deliberate_fires: u64,
     pub social_priors: u64,
     pub salience: [f64; ENTITY_FEAT_DIM],
@@ -196,6 +198,8 @@ impl LifeTally {
         self.concepts += tel.concepts_active as u64;
         self.habits += tel.habits_active as u64;
         self.habit_fires += tel.habit_fires;
+        self.routines += tel.routines_active as u64;
+        self.routine_fires += tel.routine_fires;
         self.deliberate_fires += tel.deliberate_fires;
         self.social_priors += tel.social_priors_seeded;
         for (sum, w) in self.salience.iter_mut().zip(mind.salience_weights()) {

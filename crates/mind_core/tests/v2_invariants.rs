@@ -1092,3 +1092,126 @@ fn v2_what_is_known_from_elsewhere_counts_in_a_new_situation() {
     let share = useful as f32 / 500.0;
     assert!(share > 0.9, "only {share:.2} of the first choices at a new place were the useful one");
 }
+
+/// One life of `ticks` among four actions without targets, where nothing ever shows how far one
+/// has come. `place(tick)` is where one is, and `outcome(tick, deeds so far)` gives the change of
+/// [energy, integrity].
+/// Returns the mind and, for every tick, whether the choice was made as part of a skill.
+fn life_of_deeds(
+    seed: u64,
+    ticks: usize,
+    enable_routines: bool,
+    place: impl Fn(usize) -> f32,
+    outcome: impl Fn(usize, &[u8]) -> [f32; 2],
+) -> (Vec<u8>, Vec<bool>) {
+    let options: Vec<ActionOption> =
+        (0..4).map(|verb| ActionOption { verb, target_slot: None, param: 0 }).collect();
+    let mut mind =
+        MacroHumanMind::new_with_config(MacroMindConfig { enable_routines, ..Default::default() });
+    let (mut deeds, mut skilled) = (Vec::new(), Vec::new());
+    for t in 0..ticks {
+        let mut obs = UniversalObservation {
+            tick: t as u64,
+            age_ratio: t as f32 / (ticks * 2) as f32,
+            homeostasis: [0.5, 0.8, 0.8, 0.9],
+            feelings: FeelingSignals { comfort: 0.7, curiosity: 0.5, ..Default::default() },
+            options: options.clone(),
+            ..Default::default()
+        };
+        obs.self_features[0] = place(t);
+        let before = mind.telemetry().routine_fires;
+        deeds.push(options[mind.decide(&obs, seed * 7919 + t as u64)].verb);
+        skilled.push(mind.telemetry().routine_fires > before);
+        let change = outcome(t, &deeds);
+        obs.tick += 1;
+        obs.homeostasis[0] += change[0] - 0.01;
+        obs.homeostasis[2] += change[1];
+        mind.observe_outcome(&obs);
+    }
+    (deeds, skilled)
+}
+
+fn ends_with(deeds: &[u8], sequence: &[u8]) -> bool {
+    deeds.ends_with(sequence)
+}
+
+/// Three steps that only feed when done in order, with nothing to show for it in between, must
+/// become one skill. Without skills the same mind cannot keep the order.
+#[test]
+fn v2_a_sequence_that_keeps_paying_becomes_one_skill() {
+    let late_meals = |enable_routines| {
+        let meals: usize = (0..30u64)
+            .map(|seed| {
+                let feeds = |_, d: &[u8]| [if ends_with(d, &[2, 0, 1]) { 0.3 } else { 0.0 }, 0.0];
+                let (deeds, _) = life_of_deeds(seed, 1500, enable_routines, |_| 0.0, feeds);
+                (1000..1500).filter(|&t| ends_with(&deeds[..=t], &[2, 0, 1])).count()
+            })
+            .sum();
+        meals as f32 / 30.0
+    };
+    let (with, without) = (late_meals(true), late_meals(false));
+    // Doing nothing else would bring 166 meals, acting at random about 8.
+    assert!(with > 100.0 && with > 1.5 * without, "with skills {with:.0}, without {without:.0}");
+}
+
+/// A skill is judged by everything that came of it: once it stops paying it must be dropped.
+#[test]
+fn v2_a_skill_that_stops_paying_is_dropped() {
+    let (mut used_before, mut used_after) = (0, 0);
+    for seed in 0..30u64 {
+        let feeds = |t, d: &[u8]| [if t < 1000 && ends_with(d, &[2, 0, 1]) { 0.3 } else { 0.0 }, 0.0];
+        let (_, skilled) = life_of_deeds(seed, 2000, true, |_| 0.0, feeds);
+        used_before += skilled[700..1000].iter().filter(|s| **s).count();
+        used_after += skilled[1700..2000].iter().filter(|s| **s).count();
+    }
+    assert!(used_before > 3000, "skill barely used while it paid: {used_before}");
+    assert!(used_after * 5 < used_before, "before {used_before}, after {used_after}");
+}
+
+/// A skill runs without thinking only while the world behaves: after a sudden blow the next
+/// choice must be made afresh.
+#[test]
+fn v2_a_sudden_blow_interrupts_a_skill() {
+    let (mut blows, mut skilled_after_blow, mut skilled_otherwise) = (0, 0, 0);
+    for seed in 0..30u64 {
+        let blow = |t: usize| t > 700 && t % 23 == 0;
+        let life = |t, d: &[u8]| {
+            [if ends_with(d, &[2, 0, 1]) { 0.3 } else { 0.0 }, if blow(t) { -0.3 } else { 0.0 }]
+        };
+        let (_, skilled) = life_of_deeds(seed, 1200, true, |_| 0.0, life);
+        for t in 701..1199 {
+            if blow(t) {
+                blows += 1;
+                skilled_after_blow += skilled[t + 1] as u32;
+            } else {
+                skilled_otherwise += skilled[t + 1] as u32;
+            }
+        }
+    }
+    assert!(skilled_otherwise > 3000, "skill barely used: {skilled_otherwise}");
+    assert_eq!(skilled_after_blow, 0, "of {blows} blows");
+}
+
+/// Pain that is expected is no surprise, but it must still stop a skill: at a place where one of
+/// its steps is known to hurt, that step must not be taken just because it comes next.
+#[test]
+fn v2_a_skill_is_not_carried_into_a_known_danger() {
+    let harmful_steps = |enable_routines| {
+        let mut steps = 0;
+        for seed in 0..30u64 {
+            let danger = |t: usize| t % 7 == 3;
+            let life = |t: usize, d: &[u8]| {
+                let hurt = danger(t) && d.last() == Some(&0);
+                [if ends_with(d, &[2, 0, 1]) { 0.3 } else { 0.0 }, if hurt { -0.3 } else { 0.0 }]
+            };
+            let place = |t| danger(t) as u32 as f32;
+            let (deeds, _) = life_of_deeds(seed, 1500, enable_routines, place, life);
+            steps += (1000..1500).filter(|&t| danger(t) && deeds[t] == 0).count();
+        }
+        steps
+    };
+    // There are 2140 dangerous moments in all.
+    let (with, without) = (harmful_steps(true), harmful_steps(false));
+    assert!(without < 100, "the danger itself was not learned: {without}");
+    assert!(with < 150, "with skills {with} harmful steps, without {without}");
+}

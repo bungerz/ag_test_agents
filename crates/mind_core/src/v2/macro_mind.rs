@@ -10,7 +10,8 @@
 //! Zero domain predicates, zero macro-action names, zero social rules.
 
 use crate::v2::concepts::{dist_band, ConceptSpace, FeatureSalience, RunningMean};
-use crate::v2::cues::{CueAction, CueSense, CUE_DISLIKED, CUE_LIKED};
+use crate::v2::cues::{ActionKind, CueSense, CUE_DISLIKED, CUE_LIKED};
+use crate::v2::routines::Routines;
 use crate::v2::protocol::{
     mix64, ActionOption, PerceivedEntity, UniversalMind, UniversalMindTelemetry,
     UniversalObservation, ENTITY_FEAT_DIM, SELF_FEAT_DIM,
@@ -25,6 +26,10 @@ const TRACE_LEN: usize = 10;
 const ANYWHERE: u16 = 0;
 /// A remembered person calls up a feeling once their valence is beyond this.
 const FELT: f32 = 0.08;
+/// A tick that turned out this differently from what was expected interrupts a skill.
+const STARTLING: f32 = 0.25;
+/// A step of a skill that is known to go this much worse here than elsewhere stops the skill.
+const MUCH_WORSE: f32 = 0.10;
 /// How much later consequences count next to immediate ones.
 const LATER_WEIGHT: f32 = 0.55;
 const MODEL_HASH_CAP: usize = 512;
@@ -41,6 +46,7 @@ pub struct MacroMindConfig {
     pub enable_social_obs: bool,
     pub enable_face_models: bool,
     pub enable_salience: bool,
+    pub enable_routines: bool,
 }
 
 impl Default for MacroMindConfig {
@@ -50,6 +56,7 @@ impl Default for MacroMindConfig {
             enable_social_obs: true,
             enable_face_models: true,
             enable_salience: true,
+            enable_routines: true,
         }
     }
 }
@@ -77,8 +84,8 @@ impl ModelKey {
     }
 
     #[inline]
-    fn without_situation(&self) -> CueAction {
-        CueAction {
+    fn kind(&self) -> ActionKind {
+        ActionKind {
             target_concept: self.target_concept,
             verb: self.verb,
             param_bucket: self.param_bucket,
@@ -183,6 +190,7 @@ pub struct MacroHumanMind {
     habits: Vec<HabitEntry>,
     faces: [FaceModel; MAX_FACES],
     cues: CueSense,
+    routines: Routines,
     /// Recent visible peer apparent_state snapshots `(identity, state, tick)` for delta-grounded learning.
     peer_prev_state: [(u64, f32, u64); 8],
     peer_prev_pos: usize,
@@ -203,6 +211,8 @@ pub struct MacroHumanMind {
     prev_key: ModelKey,
     /// Cues that were there when the action was chosen.
     prev_cues: u32,
+    /// The action as a step of a skill.
+    prev_step: ActionKind,
     prev_target_feat: Option<[f32; ENTITY_FEAT_DIM]>,
     prev_target_is_agent: bool,
     prev_target_band: u8,
@@ -211,7 +221,9 @@ pub struct MacroHumanMind {
     prev_target_dist: f32,
     // Cognitive state & telemetry
     surprise_ema: f32,
+    last_surprise: f32,
     habit_fires: u64,
+    routine_fires: u64,
     deliberate_fires: u64,
     social_priors_seeded: u64,
     forgotten_models_habits: u64,
@@ -246,6 +258,7 @@ impl MacroHumanMind {
             habits: Vec::with_capacity(MAX_HABITS),
             faces: [FaceModel::default(); MAX_FACES],
             cues: CueSense::default(),
+            routines: Routines::default(),
             peer_prev_state: [(0, 0.0, 0); 8],
             peer_prev_pos: 0,
             episodes: [Episode::default(); MAX_EPISODES],
@@ -262,6 +275,7 @@ impl MacroHumanMind {
             prev_age_ratio: 0.0,
             prev_key: ModelKey::default(),
             prev_cues: 0,
+            prev_step: ActionKind::default(),
             prev_target_feat: None,
             prev_target_is_agent: false,
             prev_target_band: 0,
@@ -269,7 +283,9 @@ impl MacroHumanMind {
             prev_target_identity: 0,
             prev_target_dist: 1.0,
             surprise_ema: 0.12,
+            last_surprise: 0.0,
             habit_fires: 0,
+            routine_fires: 0,
             deliberate_fires: 0,
             social_priors_seeded: 0,
             forgotten_models_habits: 0,
@@ -330,6 +346,22 @@ impl MacroHumanMind {
             v if v > FELT => CUE_LIKED,
             _ => 0,
         }
+    }
+
+    /// What the cues at hand add to or take from the worth of an action.
+    #[inline]
+    fn value_of_cues(
+        &self,
+        kind: ActionKind,
+        cues: u32,
+        target: Option<&PerceivedEntity>,
+        needs: [f32; 5],
+    ) -> f32 {
+        if self.cues.meaningful() == 0 {
+            return 0.0;
+        }
+        let at_hand = cues | target.map_or(0, |e| self.feeling_about(e));
+        self.cues.shift(kind, at_hand).map_or(0.0, |s| Self::value_of_delta(s, 0.0, needs))
     }
 
     fn record_face_contact(&mut self, identity: u64, tick: u64, delta_v: f32, is_harm: bool, is_help: bool) -> f32 {
@@ -889,6 +921,10 @@ impl MacroHumanMind {
                 self.prev_key.target_concept = keep_id;
             }
             self.cues.rename_concept(old_id, keep_id);
+            self.routines.rename_concept(old_id, keep_id);
+            if self.prev_step.target_concept == old_id {
+                self.prev_step.target_concept = keep_id;
+            }
             for step in &mut self.trace {
                 if step.valid && step.key.target_concept == old_id {
                     step.key.target_concept = keep_id;
@@ -985,6 +1021,8 @@ impl MacroHumanMind {
         self.habits.retain(|h| h.freshness > 0.02 && h.strength > 0.02);
         self.forgotten_models_habits += (bh - self.habits.len()) as u64;
 
+        self.forgotten_models_habits += self.routines.fade() as u64;
+
         for f in &mut self.faces {
             if f.identity != 0 {
                 if tick.saturating_sub(f.last_seen_tick) > 480 {
@@ -1008,6 +1046,63 @@ impl MacroHumanMind {
         let n = known.len() as f32;
         let sum = known.iter().fold((0.0, 0.0), |s, v| (s.0 + v.0, s.1 + v.1));
         (n > 0.0).then(|| (sum.0 / n, sum.1 / n))
+    }
+
+    /// What this option is called in the memory of a situation.
+    #[inline]
+    fn key_of(&self, self_proto: u16, opt: ActionOption) -> ModelKey {
+        ModelKey {
+            self_proto,
+            target_concept: opt
+                .target_slot
+                .and_then(|s| self.entity_concepts_buf.get(s as usize).copied())
+                .unwrap_or(0),
+            verb: opt.verb,
+            param_bucket: Self::param_bucket(opt),
+        }
+    }
+
+    /// How much better (or worse) an action is known to go in this situation than elsewhere.
+    fn better_here(&self, self_proto: u16, opt: ActionOption, needs: [f32; 5]) -> f32 {
+        let key = self.key_of(self_proto, opt);
+        let known = |key| self.find_model_exact_idx(key).map(|ci| &self.models[ci]).filter(|m| m.uses > 0);
+        match (known(key), known(key.anywhere())) {
+            (Some(here), Some(anywhere)) => here.value(needs) - anywhere.value(needs),
+            _ => 0.0,
+        }
+    }
+
+    /// An option as a step of a skill. Something far away counts as the same kind of thing as
+    /// it will be within reach, so that coming closer does not change the step.
+    #[inline]
+    fn step_of(&self, opt: ActionOption) -> ActionKind {
+        let target_concept = opt.target_slot.map_or(0, |s| {
+            match self.entity_twin_buf.get(s as usize) {
+                Some(&twin) if twin != 0 => twin,
+                _ => self.entity_concepts_buf.get(s as usize).copied().unwrap_or(0),
+            }
+        });
+        ActionKind { target_concept, verb: opt.verb, param_bucket: Self::param_bucket(opt) }
+    }
+
+    /// The option that carries out `step`, on the thing already being dealt with or else the
+    /// nearest of its kind.
+    fn option_for_step(&self, obs: &UniversalObservation, step: ActionKind) -> Option<usize> {
+        let mut best: Option<(usize, f32)> = None;
+        for (oi, opt) in obs.options.iter().enumerate() {
+            if opt.verb != step.verb || self.step_of(*opt) != step {
+                continue;
+            }
+            let Some(ent) = opt.target_slot.and_then(|s| obs.entities.get(s as usize)) else {
+                return Some(oi);
+            };
+            let same = self.prev_target_handle == Some(ent.handle);
+            let dist = if same { -1.0 } else { ent.dist_norm };
+            if best.map_or(true, |(_, d)| dist < d) {
+                best = Some((oi, dist));
+            }
+        }
+        best.map(|(oi, _)| oi)
     }
 
     #[inline]
@@ -1065,7 +1160,27 @@ impl UniversalMind for MacroHumanMind {
         // When any vital drops below 0.40, only allow habits whose model predicts positive need-aligned relief.
         let mut chosen_idx: Option<usize> = None;
 
-        if self.config.enable_habits
+        // A skill once begun is carried on without a thought, until something startling happens,
+        // something meaningful is noticed, the next step is known to go wrong here, or the body
+        // urgently needs what the skill does not bring.
+        if let Some(expected) = self.routines.expected() {
+            let useless_now =
+                min_vital < 0.40 && Self::value_of_delta(expected, 0.0, needs) <= 0.02;
+            if self.last_surprise > STARTLING || wide_awake || useless_now {
+                self.routines.break_off();
+            } else {
+                let mut routines = std::mem::take(&mut self.routines);
+                chosen_idx = routines.carry_on(
+                    |step| self.option_for_step(obs, step),
+                    |&oi| self.better_here(self_proto, obs.options[oi], needs) > -MUCH_WORSE,
+                );
+                self.routines = routines;
+                self.routine_fires += chosen_idx.is_some() as u64;
+            }
+        }
+
+        if chosen_idx.is_none()
+            && self.config.enable_habits
             && !self.habits.is_empty()
             && self.surprise_ema < 0.18
             && comfort > 0.25
@@ -1223,19 +1338,42 @@ impl UniversalMind for MacroHumanMind {
 
                 h = mix64(h.wrapping_add(oi as u64 + 19));
                 let noise = ((h >> 40) as f32) * (1.0 / (1u64 << 24) as f32) * 0.06;
-                let cued_val = if self.cues.meaningful() != 0 {
-                    let at_hand = cues | target_ent.map_or(0, |e| self.feeling_about(e));
-                    self.cues
-                        .shift(key.without_situation(), at_hand)
-                        .map_or(0.0, |shift| Self::value_of_delta(shift, 0.0, needs))
-                } else {
-                    0.0
-                };
+                let cued_val = self.value_of_cues(key.kind(), cues, target_ent, needs);
                 let total_score =
                     imm_val + cued_val + rollout_val + curios_w * uncertainty + noise;
                 if total_score > best_score {
                     best_score = total_score;
                     best_oi = oi;
+                }
+            }
+
+            // A skill that paid off before competes with every single action.
+            if self.config.enable_routines {
+                let mut skill: Option<usize> = None;
+                for (number, first, result, tried) in self.routines.ready() {
+                    h = mix64(h.wrapping_add(number as u64 + 7));
+                    let noise = ((h >> 40) as f32) * (1.0 / (1u64 << 24) as f32) * 0.06;
+                    let doubt = 0.45 / (1.0 + tried as f32 * 0.25);
+                    let score =
+                        Self::value_of_delta(result, 0.0, needs) + curios_w * doubt + noise;
+                    if score > best_score {
+                        if let Some(oi) = self.option_for_step(obs, first) {
+                            let opt = obs.options[oi];
+                            let target = opt.target_slot.and_then(|s| obs.entities.get(s as usize));
+                            let score = score
+                                + self.better_here(self_proto, opt, needs)
+                                + self.value_of_cues(self.key_of(0, opt).kind(), cues, target, needs);
+                            if score <= best_score {
+                                continue;
+                            }
+                            best_score = score;
+                            best_oi = oi;
+                            skill = Some(number);
+                        }
+                    }
+                }
+                if let Some(number) = skill {
+                    self.routines.start(number);
                 }
             }
             chosen_idx = Some(best_oi);
@@ -1244,22 +1382,14 @@ impl UniversalMind for MacroHumanMind {
         let oi = chosen_idx.unwrap_or(0).min(obs.options.len() - 1);
         let opt = obs.options[oi];
         let target_ent = opt.target_slot.and_then(|s| obs.entities.get(s as usize));
-        let t_cid = opt
-            .target_slot
-            .and_then(|s| self.entity_concepts_buf.get(s as usize).copied())
-            .unwrap_or(0);
 
         self.prev_homeo = obs.homeostasis;
         self.prev_closeness = obs.feelings.closeness;
         self.prev_self_feat = obs.self_features;
         self.prev_self_proto = self_proto;
         self.prev_age_ratio = obs.age_ratio;
-        self.prev_key = ModelKey {
-            self_proto,
-            target_concept: t_cid,
-            verb: opt.verb,
-            param_bucket: Self::param_bucket(opt),
-        };
+        self.prev_key = self.key_of(self_proto, opt);
+        self.prev_step = self.step_of(opt);
         self.prev_cues = cues | target_ent.map_or(0, |e| self.feeling_about(e));
         self.prev_target_feat = target_ent.map(|e| e.features);
         self.prev_target_is_agent = target_ent.map(|e| e.is_agent).unwrap_or(false);
@@ -1351,7 +1481,7 @@ impl UniversalMind for MacroHumanMind {
         if let Some(ci) = self.find_model_exact_idx(self.prev_key).filter(|&ci| self.models[ci].uses > 0) {
             let expected = self.models[ci].pred_homeo_delta;
             let beyond = std::array::from_fn(|k| delta[k] - expected[k]);
-            self.cues.record(self.prev_key.without_situation(), self.prev_cues, &beyond);
+            self.cues.record(self.prev_key.kind(), self.prev_cues, &beyond);
         }
 
         // 4. Update System 2 forward model & surprise EMA (same units: direct model prediction error).
@@ -1403,6 +1533,10 @@ impl UniversalMind for MacroHumanMind {
 
         let realized_val = Self::neutral_net_delta(delta, social_d);
         let step_surprise = model_err.max(face_surprise).min(1.5);
+        self.last_surprise = step_surprise;
+        if self.config.enable_routines {
+            self.routines.live_through(self.prev_step, &delta);
+        }
         // Fast upward spike when expectations break; smooth calm decay when predictions hold.
         if step_surprise > self.surprise_ema {
             self.surprise_ema = (self.surprise_ema * 0.55 + step_surprise * 0.45).min(1.0);
@@ -1454,6 +1588,8 @@ impl UniversalMind for MacroHumanMind {
             faces_known,
             habit_fires: self.habit_fires,
             deliberate_fires: self.deliberate_fires,
+            routine_fires: self.routine_fires,
+            routines_active: self.routines.ready_count(),
             social_priors_seeded: self.social_priors_seeded,
             surprise_ema: self.surprise_ema,
             top_salient_dims: self.salience.top_entity_dims(),
