@@ -8,7 +8,9 @@
 
 **Question:** do they organise themselves? (B)
 
-**Round:** 2 of 2. In round 1 all three claims failed: they work together in 58 of 60 worlds, but only because they are born to go along with others. They have not learned when it is worth it, and could not: who helps to open something gets no more of it than who stands by
+**Round:** 2 of 2
+
+**What round 1 showed:** all three claims failed: they work together in 58 of 60 worlds, but only because they are born to go along with others. They have not learned when it is worth it, and could not: who helps to open something gets no more of it than who stands by
 
 **Stop when:** the two rounds are over, whatever they show.
 
