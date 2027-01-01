@@ -12,12 +12,15 @@
 use crate::v2::concepts::{dist_band, ConceptSpace, FeatureSalience};
 use crate::v2::protocol::{
     mix64, ActionOption, PerceivedEntity, UniversalMind, UniversalMindTelemetry,
-    UniversalObservation, ENTITY_FEAT_DIM, SELF_FEAT_DIM,
+    UniversalObservation, CUE_DIM, ENTITY_FEAT_DIM, SELF_FEAT_DIM,
 };
 
 pub const MAX_MODELS: usize = 192;
 pub const MAX_HABITS: usize = 96;
+pub const MAX_ROUTINES: usize = 32;
+pub const MAX_CUE_ASSOC: usize = 64;
 pub const MAX_FACES: usize = 16;
+const MAX_ROUTINE_STEPS: usize = 4;
 const MAX_EPISODES: usize = 24;
 const TRACE_LEN: usize = 10;
 const MODEL_HASH_CAP: usize = 512;
@@ -31,6 +34,8 @@ const SELF_VAL_CACHE_MASK: usize = SELF_VAL_CACHE_CAP - 1;
 #[derive(Clone, Copy, Debug)]
 pub struct MacroMindConfig {
     pub enable_habits: bool,
+    pub enable_routines: bool,
+    pub enable_cue_stream: bool,
     pub enable_social_obs: bool,
     pub enable_face_models: bool,
     pub enable_salience: bool,
@@ -40,6 +45,8 @@ impl Default for MacroMindConfig {
     fn default() -> Self {
         Self {
             enable_habits: true,
+            enable_routines: true,
+            enable_cue_stream: true,
             enable_social_obs: true,
             enable_face_models: true,
             enable_salience: true,
@@ -88,6 +95,39 @@ struct HabitEntry {
     freshness: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+struct RoutineStep {
+    target_concept: u16,
+    verb: u8,
+    param_bucket: u8,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct RoutineChunk {
+    trigger_self_proto: u16,
+    steps: [RoutineStep; MAX_ROUTINE_STEPS],
+    len: u8,
+    mean_payoff: f32,
+    strength: f32,
+    rigidity: f32,
+    uses: u32,
+    freshness: f32,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct CueActionStat {
+    cue_idx: u8,
+    verb: u8,
+    param_bucket: u8,
+    target_concept: u16,
+    on_mean: f32,
+    on_abs_dev: f32,
+    on_uses: u16,
+    off_mean: f32,
+    off_uses: u16,
+    freshness: f32,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 struct FaceModel {
     identity: u64,
@@ -101,6 +141,7 @@ struct FaceModel {
 #[derive(Clone, Copy, Debug, Default)]
 struct TraceStep {
     key: ModelKey,
+    realized_val: f32,
     valid: bool,
 }
 
@@ -140,6 +181,22 @@ pub struct MacroHumanMind {
     self_val_cache: [(u32, u16, f32); SELF_VAL_CACHE_CAP],
     val_cache_gen: u32,
     habits: Vec<HabitEntry>,
+    routines: Vec<RoutineChunk>,
+    has_ready_routine: bool,
+    active_routine_idx: Option<usize>,
+    active_routine_step: u8,
+    active_routine_start_homeo: [f32; 4],
+    running_routine_this_tick: Option<usize>,
+    routine_completing_this_tick: bool,
+    cue_stats: Vec<CueActionStat>,
+    cue_verb_mask: u32,
+    open_cue_verb_mask: u32,
+    cue_echo: [f32; CUE_DIM],
+    prev_active_cues: [f32; CUE_DIM],
+    prev_any_active_cue: bool,
+    cue_gate: [f32; CUE_DIM],
+    /// Direct-indexed O(1) self-loop counts `[verb & 15][param_bucket & 15]` for targetless actions.
+    self_loop_counts: [[u8; 16]; 16],
     faces: [FaceModel; MAX_FACES],
     /// Recent visible peer apparent_state snapshots `(identity, state, tick)` for delta-grounded learning.
     peer_prev_state: [(u64, f32, u64); 8],
@@ -166,6 +223,7 @@ pub struct MacroHumanMind {
     // Cognitive state & telemetry
     surprise_ema: f32,
     habit_fires: u64,
+    routine_fires: u64,
     deliberate_fires: u64,
     social_priors_seeded: u64,
     forgotten_models_habits: u64,
@@ -199,6 +257,21 @@ impl MacroHumanMind {
             self_val_cache: [(0, 0, 0.0); SELF_VAL_CACHE_CAP],
             val_cache_gen: 0,
             habits: Vec::with_capacity(MAX_HABITS),
+            routines: Vec::with_capacity(MAX_ROUTINES),
+            has_ready_routine: false,
+            active_routine_idx: None,
+            active_routine_step: 0,
+            active_routine_start_homeo: [0.0; 4],
+            running_routine_this_tick: None,
+            routine_completing_this_tick: false,
+            cue_stats: Vec::with_capacity(MAX_CUE_ASSOC),
+            cue_verb_mask: 0,
+            open_cue_verb_mask: 0,
+            cue_echo: [0.0; CUE_DIM],
+            prev_active_cues: [0.0; CUE_DIM],
+            prev_any_active_cue: false,
+            cue_gate: [0.0; CUE_DIM],
+            self_loop_counts: [[0; 16]; 16],
             faces: [FaceModel::default(); MAX_FACES],
             peer_prev_state: [(0, 0.0, 0); 8],
             peer_prev_pos: 0,
@@ -222,6 +295,7 @@ impl MacroHumanMind {
             prev_target_dist: 1.0,
             surprise_ema: 0.12,
             habit_fires: 0,
+            routine_fires: 0,
             deliberate_fires: 0,
             social_priors_seeded: 0,
             forgotten_models_habits: 0,
@@ -566,12 +640,13 @@ impl MacroHumanMind {
         next_self_proto: u16,
         closer_delta: f32,
         plasticity: f32,
-    ) -> (f32, u32) {
+    ) -> (f32, u32, f32) {
         let lr_base = 0.14 + 0.34 * plasticity;
         if let Some(ci) = self.find_model_exact_idx(key) {
-            let (err, prev_uses) = {
+            let (err, prev_uses, prev_base) = {
                 let m = &mut self.models[ci];
                 let prev_uses = m.uses;
+                let prev_base = Self::neutral_net_delta(m.pred_homeo_delta, m.pred_social_delta);
                 let err = (delta[0] - m.pred_homeo_delta[0]).abs() * 2.2
                     + (delta[1] - m.pred_homeo_delta[1]).abs() * 1.6
                     + (delta[2] - m.pred_homeo_delta[2]).abs() * 2.5
@@ -590,10 +665,10 @@ impl MacroHumanMind {
                 m.uncertainty = (m.uncertainty * 0.72 + err.clamp(0.0, 1.0) * 0.28).clamp(0.02, 1.0);
                 m.uses = m.uses.saturating_add(1);
                 m.freshness = (m.freshness + 0.18).min(1.0);
-                (err, prev_uses)
+                (err, prev_uses, prev_base)
             };
             self.refresh_fallback_entry(ci);
-            return (err, prev_uses);
+            return (err, prev_uses, prev_base);
         }
 
         let evicted = if self.models.len() >= MAX_MODELS {
@@ -634,7 +709,7 @@ impl MacroHumanMind {
             self.index_insert_model(new_idx);
         }
         // Novel experience has moderate baseline surprise.
-        (Self::neutral_net_delta(delta, social_d).abs().clamp(0.05, 0.50), 0)
+        (Self::neutral_net_delta(delta, social_d).abs().clamp(0.05, 0.50), 0, 0.0)
     }
 
     fn apply_delayed_credit(&mut self, key: ModelKey, credit: f32, plasticity: f32) {
@@ -706,6 +781,388 @@ impl MacroHumanMind {
                 freshness: 0.90,
             });
         }
+    }
+
+    #[inline]
+    fn cue_entry_gate(st: &CueActionStat) -> f32 {
+        if st.on_uses < 3 || st.off_uses < 2 {
+            return 0.0;
+        }
+        let effect = (st.on_mean - st.off_mean).abs();
+        if effect < 0.08 {
+            return 0.0;
+        }
+        let consistency = effect / (st.on_abs_dev + 0.12);
+        if consistency <= 0.55 {
+            return 0.0;
+        }
+        let c_factor = ((consistency - 0.55) / 0.65).clamp(0.0, 1.0);
+        let u_factor = ((st.on_uses as f32 - 2.0) / 4.0).clamp(0.0, 1.0)
+            * ((st.off_uses as f32 - 1.0) / 3.0).clamp(0.0, 1.0);
+        c_factor * u_factor
+    }
+
+    fn recompute_cue_gates(&mut self) {
+        self.cue_gate = [0.0; CUE_DIM];
+        self.cue_verb_mask = 0;
+        self.open_cue_verb_mask = 0;
+        for st in &self.cue_stats {
+            let vbit = 1u32 << (st.verb & 31);
+            self.cue_verb_mask |= vbit;
+            let c = st.cue_idx as usize;
+            if c < CUE_DIM {
+                let g = Self::cue_entry_gate(st);
+                if g > self.cue_gate[c] {
+                    self.cue_gate[c] = g;
+                }
+                if g > 0.05 {
+                    self.open_cue_verb_mask |= vbit;
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn cue_modifier(&self, verb: u8, pb: u8, tc: u16) -> f32 {
+        if (self.open_cue_verb_mask & (1u32 << (verb & 31))) == 0 {
+            return 0.0;
+        }
+        let mut adj = 0.0f32;
+        for st in &self.cue_stats {
+            if st.verb != verb || st.param_bucket != pb || st.target_concept != tc {
+                continue;
+            }
+            let c = st.cue_idx as usize;
+            if c < CUE_DIM && self.cue_echo[c] >= 0.25 && self.cue_gate[c] > 0.05 {
+                let g = Self::cue_entry_gate(st);
+                if g > 0.05 {
+                    let effect = st.on_mean - st.off_mean;
+                    adj += effect * 0.50 * g * self.cue_echo[c];
+                }
+            }
+        }
+        adj.clamp(-0.55, 0.55)
+    }
+
+    fn update_cue_stats(
+        &mut self,
+        key: ModelKey,
+        realized_val: f32,
+        baseline_pred: f32,
+        baseline_uses: u32,
+        plasticity: f32,
+    ) {
+        if !self.config.enable_cue_stream {
+            return;
+        }
+        let vbit = 1u32 << (key.verb & 31);
+        let has_verb_stats = (self.cue_verb_mask & vbit) != 0;
+        if !has_verb_stats && !self.prev_any_active_cue {
+            return;
+        }
+        let mut need_recompute = false;
+
+        // 1. Update OFF contrast on existing stats for this action whose cue was silent.
+        if has_verb_stats {
+            for st in &mut self.cue_stats {
+                if st.verb == key.verb
+                    && st.param_bucket == key.param_bucket
+                    && st.target_concept == key.target_concept
+                {
+                    let c = st.cue_idx as usize;
+                    if c < CUE_DIM && self.prev_active_cues[c] < 0.25 {
+                        st.off_uses = st.off_uses.saturating_add(1);
+                        let alpha = (1.0 / st.off_uses as f32).clamp(0.08 + 0.14 * plasticity, 0.40);
+                        st.off_mean = st.off_mean * (1.0 - alpha) + realized_val * alpha;
+                        st.freshness = (st.freshness + 0.06).min(1.0);
+                        if st.on_uses >= 3 && st.off_uses >= 2 {
+                            need_recompute = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Update or mint ON stats for each currently active cue.
+        if self.prev_any_active_cue {
+            for c in 0..CUE_DIM {
+                if self.prev_active_cues[c] < 0.25 {
+                    continue;
+                }
+                if let Some(st) = self.cue_stats.iter_mut().find(|s| {
+                    s.cue_idx as usize == c
+                        && s.verb == key.verb
+                        && s.param_bucket == key.param_bucket
+                        && s.target_concept == key.target_concept
+                }) {
+                    let dev = (realized_val - st.on_mean).abs();
+                    st.on_uses = st.on_uses.saturating_add(1);
+                    let alpha = (1.0 / st.on_uses as f32).clamp(0.10 + 0.14 * plasticity, 0.42);
+                    st.on_mean = st.on_mean * (1.0 - alpha) + realized_val * alpha;
+                    st.on_abs_dev = st.on_abs_dev * (1.0 - alpha) + dev * alpha;
+                    st.freshness = (st.freshness + 0.16).min(1.0);
+                    if st.on_uses >= 3 && st.off_uses >= 2 {
+                        need_recompute = true;
+                    }
+                } else {
+                    if self.cue_stats.len() >= MAX_CUE_ASSOC {
+                        if let Some((worst, _)) = self
+                            .cue_stats
+                            .iter()
+                            .enumerate()
+                            .min_by(|(_, a), (_, b)| {
+                                a.freshness
+                                    .partial_cmp(&b.freshness)
+                                    .unwrap_or(std::cmp::Ordering::Equal)
+                            })
+                        {
+                            self.cue_stats.swap_remove(worst);
+                            self.forgotten_models_habits += 1;
+                            need_recompute = true;
+                        }
+                    }
+                    self.cue_stats.push(CueActionStat {
+                        cue_idx: c as u8,
+                        verb: key.verb,
+                        param_bucket: key.param_bucket,
+                        target_concept: key.target_concept,
+                        on_mean: realized_val,
+                        on_abs_dev: 0.12,
+                        on_uses: 1,
+                        off_mean: baseline_pred,
+                        off_uses: baseline_uses.min(2) as u16,
+                        freshness: 0.85,
+                    });
+                    self.cue_verb_mask |= vbit;
+                }
+            }
+        }
+
+        if need_recompute {
+            self.recompute_cue_gates();
+        }
+    }
+
+    #[inline]
+    fn record_self_loop(&mut self, verb: u8, pb: u8) {
+        let v = &mut self.self_loop_counts[(verb & 15) as usize][(pb & 15) as usize];
+        *v = v.saturating_add(1).min(32);
+    }
+
+    #[inline]
+    fn reset_self_loop(&mut self, verb: u8, pb: u8) {
+        self.self_loop_counts[(verb & 15) as usize][(pb & 15) as usize] = 0;
+    }
+
+    #[inline]
+    fn self_loop_count(&self, verb: u8, pb: u8) -> u16 {
+        self.self_loop_counts[(verb & 15) as usize][(pb & 15) as usize] as u16
+    }
+
+    #[inline]
+    fn refresh_ready_routine_flag(&mut self) {
+        self.has_ready_routine = self
+            .routines
+            .iter()
+            .any(|r| r.len >= 2 && r.strength > 0.45 && r.uses >= 2);
+    }
+
+    #[inline]
+    fn routine_step_of(key: ModelKey) -> RoutineStep {
+        RoutineStep {
+            target_concept: key.target_concept,
+            verb: key.verb,
+            param_bucket: key.param_bucket,
+        }
+    }
+
+    fn find_routine_idx(&self, trigger_sp: u16, steps: &[RoutineStep], len: u8) -> Option<usize> {
+        self.routines.iter().position(|r| {
+            r.len == len
+                && r.trigger_self_proto == trigger_sp
+                && r.steps[..len as usize] == steps[..len as usize]
+        })
+    }
+
+    /// Reinforces an existing routine or mints a new bounded routine chunk. Returns true if it already existed.
+    fn reinforce_or_mint_routine(
+        &mut self,
+        trigger_sp: u16,
+        steps: [RoutineStep; MAX_ROUTINE_STEPS],
+        len: u8,
+        payoff: f32,
+        plasticity: f32,
+    ) -> bool {
+        if let Some(idx) = self.find_routine_idx(trigger_sp, &steps, len) {
+            let r = &mut self.routines[idx];
+            let gain = (payoff * 0.48).clamp(0.06, 0.32);
+            r.strength = (r.strength + plasticity * gain).min(1.0);
+            r.rigidity = (r.rigidity + 0.08).min(3.0);
+            r.mean_payoff = r.mean_payoff * 0.75 + payoff * 0.25;
+            r.uses = r.uses.saturating_add(1);
+            r.freshness = (r.freshness + 0.22).min(1.0);
+            if r.len >= 2 && r.strength > 0.45 && r.uses >= 2 {
+                self.has_ready_routine = true;
+            }
+            return true;
+        }
+        if self.routines.len() >= MAX_ROUTINES {
+            if let Some((worst, _)) = self
+                .routines
+                .iter()
+                .enumerate()
+                .min_by(|(_, a), (_, b)| {
+                    (a.freshness * a.strength)
+                        .partial_cmp(&(b.freshness * b.strength))
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+            {
+                self.routines.swap_remove(worst);
+                self.active_routine_idx = None;
+                self.active_routine_step = 0;
+                self.forgotten_models_habits += 1;
+            }
+        }
+        let init_s = (plasticity * 0.30 * (0.65 + payoff.min(1.0))).clamp(0.14, 0.50);
+        self.routines.push(RoutineChunk {
+            trigger_self_proto: trigger_sp,
+            steps,
+            len,
+            mean_payoff: payoff,
+            strength: init_s,
+            rigidity: 0.08,
+            uses: 1,
+            freshness: 0.90,
+        });
+        false
+    }
+
+    /// Progressively compresses recurring rewarded 2 -> 3 -> 4 step sequences into reusable System 1 routines.
+    fn extract_routines_from_trace(&mut self, curr_key: ModelKey, payoff: f32, plasticity: f32) {
+        if !self.config.enable_habits || !self.config.enable_routines || payoff < 0.14 {
+            return;
+        }
+        let p1 = self.trace[(self.trace_pos + TRACE_LEN - 1) % TRACE_LEN];
+        if !p1.valid || p1.realized_val < -0.10 {
+            return;
+        }
+        let s_curr = Self::routine_step_of(curr_key);
+        let s1 = Self::routine_step_of(p1.key);
+        if s1 == s_curr {
+            return;
+        }
+        let trig2 = if s1.target_concept == 0 {
+            p1.key.self_proto
+        } else {
+            0
+        };
+        let mut arr2 = [RoutineStep::default(); MAX_ROUTINE_STEPS];
+        arr2[0] = s1;
+        arr2[1] = s_curr;
+        let existed2 = self.reinforce_or_mint_routine(trig2, arr2, 2, payoff, plasticity);
+
+        if !existed2 {
+            return;
+        }
+        let p2 = self.trace[(self.trace_pos + TRACE_LEN - 2) % TRACE_LEN];
+        if !p2.valid || p2.realized_val < -0.10 {
+            return;
+        }
+        let s2 = Self::routine_step_of(p2.key);
+        if s2 == s1 {
+            return;
+        }
+        let trig3 = if s2.target_concept == 0 {
+            p2.key.self_proto
+        } else {
+            0
+        };
+        let mut arr3 = [RoutineStep::default(); MAX_ROUTINE_STEPS];
+        arr3[0] = s2;
+        arr3[1] = s1;
+        arr3[2] = s_curr;
+        let existed3 = self.reinforce_or_mint_routine(trig3, arr3, 3, payoff, plasticity);
+
+        if !existed3 {
+            return;
+        }
+        let p3 = self.trace[(self.trace_pos + TRACE_LEN - 3) % TRACE_LEN];
+        if !p3.valid || p3.realized_val < -0.10 {
+            return;
+        }
+        let s3 = Self::routine_step_of(p3.key);
+        if s3 == s2 {
+            return;
+        }
+        let trig4 = if s3.target_concept == 0 {
+            p3.key.self_proto
+        } else {
+            0
+        };
+        let mut arr4 = [RoutineStep::default(); MAX_ROUTINE_STEPS];
+        arr4[0] = s3;
+        arr4[1] = s2;
+        arr4[2] = s1;
+        arr4[3] = s_curr;
+        let _ = self.reinforce_or_mint_routine(trig4, arr4, 4, payoff, plasticity);
+    }
+
+    #[inline]
+    fn find_matching_option(&self, step: RoutineStep, obs: &UniversalObservation) -> Option<usize> {
+        for (oi, opt) in obs.options.iter().enumerate() {
+            if opt.verb != step.verb || Self::param_bucket(*opt) != step.param_bucket {
+                continue;
+            }
+            let t_cid = opt
+                .target_slot
+                .and_then(|s| self.entity_concepts_buf.get(s as usize).copied())
+                .unwrap_or(0);
+            if t_cid == step.target_concept {
+                return Some(oi);
+            }
+        }
+        None
+    }
+
+    #[inline]
+    fn routine_terminal_relieves_need(
+        &self,
+        r: &RoutineChunk,
+        self_proto: u16,
+        needs: [f32; 5],
+    ) -> bool {
+        if r.len == 0 {
+            return false;
+        }
+        let last = r.steps[(r.len as usize) - 1];
+        let key = ModelKey {
+            self_proto,
+            target_concept: last.target_concept,
+            verb: last.verb,
+            param_bucket: last.param_bucket,
+        };
+        if let Some((m, _)) = self.lookup_model(key) {
+            if Self::value_of_delta(m.pred_homeo_delta, m.pred_social_delta, needs)
+                + m.delayed_bonus * 0.55
+                > 0.02
+            {
+                return true;
+            }
+        }
+        // Fallback: if terminal step is a targetless self-action in a future self_proto (e.g., PickUp -> Eat),
+        // check any model with matching (verb, param_bucket) for need-aligned relief.
+        if last.target_concept == 0 {
+            for m in &self.models {
+                if m.key.target_concept == 0
+                    && m.key.verb == last.verb
+                    && m.key.param_bucket == last.param_bucket
+                    && Self::value_of_delta(m.pred_homeo_delta, m.pred_social_delta, needs) > 0.02
+                {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     #[inline]
@@ -838,6 +1295,9 @@ impl MacroHumanMind {
     }
 
     fn remap_and_dedup_after_merge(&mut self) {
+        self.active_routine_idx = None;
+        self.active_routine_step = 0;
+
         for i in 0..self.remap_buf.len() {
             let (old_id, keep_id) = self.remap_buf[i];
             for m in &mut self.models {
@@ -848,6 +1308,18 @@ impl MacroHumanMind {
             for h in &mut self.habits {
                 if h.target_concept == old_id {
                     h.target_concept = keep_id;
+                }
+            }
+            for r in &mut self.routines {
+                for s in 0..(r.len as usize).min(MAX_ROUTINE_STEPS) {
+                    if r.steps[s].target_concept == old_id {
+                        r.steps[s].target_concept = keep_id;
+                    }
+                }
+            }
+            for st in &mut self.cue_stats {
+                if st.target_concept == old_id {
+                    st.target_concept = keep_id;
                 }
             }
             if self.prev_key.target_concept == old_id {
@@ -914,6 +1386,52 @@ impl MacroHumanMind {
             }
             i += 1;
         }
+
+        // Deduplicate routines sharing identical step sequence after remap.
+        let mut i = 0usize;
+        while i < self.routines.len() {
+            let mut j = i + 1;
+            while j < self.routines.len() {
+                let ri = self.routines[i];
+                let rj = self.routines[j];
+                let same = ri.len == rj.len
+                    && ri.trigger_self_proto == rj.trigger_self_proto
+                    && ri.steps[..ri.len as usize] == rj.steps[..rj.len as usize];
+                if same {
+                    if rj.strength > ri.strength {
+                        self.routines[i] = rj;
+                    }
+                    self.routines.swap_remove(j);
+                } else {
+                    j += 1;
+                }
+            }
+            i += 1;
+        }
+
+        // Deduplicate cue stats after remap.
+        let mut i = 0usize;
+        while i < self.cue_stats.len() {
+            let mut j = i + 1;
+            while j < self.cue_stats.len() {
+                let si = self.cue_stats[i];
+                let sj = self.cue_stats[j];
+                if si.cue_idx == sj.cue_idx
+                    && si.verb == sj.verb
+                    && si.param_bucket == sj.param_bucket
+                    && si.target_concept == sj.target_concept
+                {
+                    if sj.on_uses > si.on_uses {
+                        self.cue_stats[i] = sj;
+                    }
+                    self.cue_stats.swap_remove(j);
+                } else {
+                    j += 1;
+                }
+            }
+            i += 1;
+        }
+        self.recompute_cue_gates();
     }
 
     fn periodic_decay(&mut self, tick: u64) {
@@ -948,6 +1466,29 @@ impl MacroHumanMind {
         self.habits.retain(|h| h.freshness > 0.02 && h.strength > 0.02);
         self.forgotten_models_habits += (bh - self.habits.len()) as u64;
 
+        for r in &mut self.routines {
+            let rate = 0.013 / (1.0 + r.rigidity * 0.8);
+            r.freshness = (r.freshness - rate).max(0.0);
+        }
+        let br = self.routines.len();
+        self.routines.retain(|r| r.freshness > 0.02 && r.strength > 0.02);
+        if self.routines.len() != br {
+            self.active_routine_idx = None;
+            self.active_routine_step = 0;
+            self.forgotten_models_habits += (br - self.routines.len()) as u64;
+            self.refresh_ready_routine_flag();
+        }
+
+        for st in &mut self.cue_stats {
+            st.freshness = (st.freshness - 0.016).max(0.0);
+        }
+        let bc = self.cue_stats.len();
+        self.cue_stats.retain(|st| st.freshness > 0.02);
+        if self.cue_stats.len() != bc {
+            self.forgotten_models_habits += (bc - self.cue_stats.len()) as u64;
+            self.recompute_cue_gates();
+        }
+
         for f in &mut self.faces {
             if f.identity != 0 {
                 if tick.saturating_sub(f.last_seen_tick) > 480 {
@@ -980,6 +1521,28 @@ impl UniversalMind for MacroHumanMind {
             self.concepts
                 .classify_or_mint_self(&obs.self_features, &self.salience, plasticity);
 
+        // Update decoupled ambient cue working-memory echo (strictly isolated from self_proto).
+        let mut any_active_cue = false;
+        let mut any_open_cue = false;
+        if self.config.enable_cue_stream {
+            for c in 0..CUE_DIM {
+                let v = self.cue_echo[c].max(obs.ambient_cues[c]);
+                self.cue_echo[c] = v;
+                self.prev_active_cues[c] = v;
+                if v >= 0.25 {
+                    any_active_cue = true;
+                    if self.cue_gate[c] > 0.05 {
+                        any_open_cue = true;
+                    }
+                }
+            }
+        } else {
+            self.cue_echo = [0.0; CUE_DIM];
+            self.prev_active_cues = [0.0; CUE_DIM];
+        }
+        self.prev_any_active_cue = any_active_cue;
+        any_open_cue = any_open_cue && self.open_cue_verb_mask != 0;
+
         // Classify all currently visible entities AND resolve contact twins in a single pass.
         self.entity_concepts_buf.clear();
         self.entity_twin_buf.clear();
@@ -1000,18 +1563,70 @@ impl UniversalMind for MacroHumanMind {
         let comfort = obs.feelings.comfort;
         let min_vital = obs.homeostasis[0].min(obs.homeostasis[1]).min(obs.homeostasis[2]);
 
-        // --- SYSTEM 1: "Second Nature" Crystallized Habits ---
-        // Fires automatically when a strong habit matches, surprise is low, and comfort isn't in acute crisis.
-        // When any vital drops below 0.40, only allow habits whose model predicts positive need-aligned relief.
+        // --- SYSTEM 1: "Second Nature" Multi-Step Routines & 1-Step Crystallized Habits ---
         let mut chosen_idx: Option<usize> = None;
+        self.running_routine_this_tick = None;
+        self.routine_completing_this_tick = false;
 
-        if self.config.enable_habits
-            && !self.habits.is_empty()
+        // 1A. Fast O(1) continuation of an active multi-step routine unless interrupted by surprise,
+        // acute deficit without predicted relief, cue warning, or unavailable step.
+        if let Some(ridx) = self.active_routine_idx {
+            let mut keep_running = self.config.enable_habits
+                && self.config.enable_routines
+                && ridx < self.routines.len()
+                && self.surprise_ema < 0.22
+                && comfort > 0.22;
+            if keep_running {
+                let r = self.routines[ridx];
+                let step_i = self.active_routine_step as usize;
+                if step_i >= (r.len as usize) || step_i >= MAX_ROUTINE_STEPS {
+                    keep_running = false;
+                } else {
+                    if min_vital < 0.35
+                        && !self.routine_terminal_relieves_need(&r, self_proto, needs)
+                    {
+                        keep_running = false;
+                    }
+                    if keep_running {
+                        let step = r.steps[step_i];
+                        if let Some(oi) = self.find_matching_option(step, obs) {
+                            let cue_warns = any_open_cue
+                                && self.cue_modifier(step.verb, step.param_bucket, step.target_concept)
+                                    < -0.12;
+                            if !cue_warns {
+                                chosen_idx = Some(oi);
+                                self.habit_fires += 1;
+                                self.routine_fires += 1;
+                                self.running_routine_this_tick = Some(ridx);
+                                self.active_routine_step += 1;
+                                if self.active_routine_step >= r.len {
+                                    self.routine_completing_this_tick = true;
+                                }
+                            } else {
+                                keep_running = false;
+                            }
+                        } else {
+                            keep_running = false;
+                        }
+                    }
+                }
+            }
+            if !keep_running {
+                self.active_routine_idx = None;
+                self.active_routine_step = 0;
+            }
+        }
+
+        // 1B. Trigger either a multi-step routine chunk or a 1-step crystallized habit when calm.
+        if chosen_idx.is_none()
+            && self.config.enable_habits
+            && (!self.habits.is_empty()
+                || (self.config.enable_routines && self.has_ready_routine))
             && self.surprise_ema < 0.18
             && comfort > 0.25
         {
-            let mut best_habit: Option<(usize, f32)> = None;
             let need_check = min_vital < 0.40;
+            let mut best_habit: Option<(usize, f32)> = None;
             for h in &self.habits {
                 if h.strength <= 0.52 {
                     continue;
@@ -1032,6 +1647,9 @@ impl UniversalMind for MacroHumanMind {
                         .and_then(|s| self.entity_concepts_buf.get(s as usize).copied())
                         .unwrap_or(0);
                     if h.target_concept == t_cid {
+                        if any_open_cue && self.cue_modifier(opt.verb, pb, t_cid) < -0.12 {
+                            continue;
+                        }
                         if need_check {
                             let h_key = ModelKey {
                                 self_proto,
@@ -1061,13 +1679,71 @@ impl UniversalMind for MacroHumanMind {
                     }
                 }
             }
-            if let Some((oi, _)) = best_habit {
-                chosen_idx = Some(oi);
-                self.habit_fires += 1;
+
+            let mut best_routine: Option<(usize, usize, f32)> = None;
+            if self.config.enable_routines && self.has_ready_routine {
+                for (ri, r) in self.routines.iter().enumerate() {
+                    if r.len < 2 || r.strength <= 0.45 || r.uses < 2 {
+                        continue;
+                    }
+                    if r.trigger_self_proto != 0 && r.trigger_self_proto != self_proto {
+                        continue;
+                    }
+                    let step0 = r.steps[0];
+                    if let Some(oi) = self.find_matching_option(step0, obs) {
+                        if any_open_cue
+                            && self.cue_modifier(step0.verb, step0.param_bucket, step0.target_concept)
+                                < -0.12
+                        {
+                            continue;
+                        }
+                        if need_check && !self.routine_terminal_relieves_need(r, self_proto, needs) {
+                            continue;
+                        }
+                        let tie = ((mix64(rng_seed ^ (ri as u64).wrapping_mul(53)) >> 48) as f32)
+                            * (1.0 / 65536.0)
+                            * 0.02;
+                        let score = r.strength + r.rigidity * 0.05 + 0.06 + tie;
+                        if best_routine.map(|(_, _, bs)| score > bs).unwrap_or(true) {
+                            best_routine = Some((ri, oi, score));
+                        }
+                    }
+                }
+            }
+
+            match (best_routine, best_habit) {
+                (Some((ri, roi, rscore)), Some((hoi, hscore))) => {
+                    if rscore >= hscore {
+                        chosen_idx = Some(roi);
+                        self.active_routine_idx = Some(ri);
+                        self.active_routine_step = 1;
+                        self.active_routine_start_homeo = obs.homeostasis;
+                        self.running_routine_this_tick = Some(ri);
+                        self.habit_fires += 1;
+                        self.routine_fires += 1;
+                    } else {
+                        chosen_idx = Some(hoi);
+                        self.habit_fires += 1;
+                    }
+                }
+                (Some((ri, roi, _)), None) => {
+                    chosen_idx = Some(roi);
+                    self.active_routine_idx = Some(ri);
+                    self.active_routine_step = 1;
+                    self.active_routine_start_homeo = obs.homeostasis;
+                    self.running_routine_this_tick = Some(ri);
+                    self.habit_fires += 1;
+                    self.routine_fires += 1;
+                }
+                (None, Some((hoi, _))) => {
+                    chosen_idx = Some(hoi);
+                    self.habit_fires += 1;
+                }
+                (None, None) => {}
             }
         }
 
-        // --- SYSTEM 2: Deliberative World Model (Cached 1-2 Step Rollout + Episodic Caution) ---
+        // --- SYSTEM 2: Deliberative World Model (Cached 1-2 Step Rollout + Episodic Caution + Gated Cues) ---
         if chosen_idx.is_none() {
             self.deliberate_fires += 1;
             self.populate_rollout_caches(needs);
@@ -1103,7 +1779,7 @@ impl UniversalMind for MacroHumanMind {
                 };
 
                 let mut pred_closer_opt: Option<f32> = None;
-                let (imm_val, rollout_val, uncertainty) =
+                let (imm_val, rollout_val, mut uncertainty) =
                     if let Some((m, is_exact)) = self.lookup_model(key) {
                         pred_closer_opt = Some(m.pred_closer);
                         let mut imm =
@@ -1168,6 +1844,14 @@ impl UniversalMind for MacroHumanMind {
                         (0.0, 0.0, 0.85)
                     };
 
+                // Attenuate repeated exploration of untried targetless actions proven to be zero-effect self-loops.
+                if t_cid == 0 && uncertainty > 0.50 {
+                    let sl_cnt = self.self_loop_count(opt.verb, pb);
+                    if sl_cnt >= 2 {
+                        uncertainty = (uncertainty / (1.0 + 0.55 * (sl_cnt - 1) as f32)).max(0.15);
+                    }
+                }
+
                 // Individual face expectation adjustment for distinguishable acting entities.
                 let mut face_adj = 0.0f32;
                 if let Some(ent) = target_ent {
@@ -1189,9 +1873,17 @@ impl UniversalMind for MacroHumanMind {
                     }
                 }
 
+                // Gated ambient cue adjustment (zero cost / zero bias when no reliable cue is active).
+                let cue_adj = if any_open_cue {
+                    self.cue_modifier(opt.verb, pb, t_cid)
+                } else {
+                    0.0
+                };
+
                 h = mix64(h.wrapping_add(oi as u64 + 19));
                 let noise = ((h >> 40) as f32) * (1.0 / (1u64 << 24) as f32) * 0.06;
-                let total_score = imm_val + rollout_val + face_adj + curios_w * uncertainty + noise;
+                let total_score =
+                    imm_val + rollout_val + face_adj + cue_adj + curios_w * uncertainty + noise;
                 if total_score > best_score {
                     best_score = total_score;
                     best_oi = oi;
@@ -1306,7 +1998,7 @@ impl UniversalMind for MacroHumanMind {
         }
 
         // 4. Update System 2 forward model & surprise EMA (same units: direct model prediction error).
-        let (model_err, prev_uses) = self.update_model(
+        let (model_err, prev_uses, baseline_pred) = self.update_model(
             self.prev_key,
             delta,
             social_d,
@@ -1351,8 +2043,94 @@ impl UniversalMind for MacroHumanMind {
             self.surprise_ema = (self.surprise_ema * 0.85 + step_surprise * 0.15).max(0.0);
         }
 
-        // 5. Update System 1 "Second Nature" habits from realized value.
+        // Update targetless self-loop tracker.
+        if self.prev_key.target_concept == 0 {
+            if next_self_proto == self.prev_self_proto && realized_val <= 0.01 {
+                self.record_self_loop(self.prev_key.verb, self.prev_key.param_bucket);
+            } else {
+                self.reset_self_loop(self.prev_key.verb, self.prev_key.param_bucket);
+            }
+        }
+
+        // Update decoupled ambient cue statistics and decay/latch working-memory echo.
+        if self.config.enable_cue_stream {
+            self.update_cue_stats(
+                self.prev_key,
+                realized_val,
+                baseline_pred,
+                prev_uses,
+                plasticity,
+            );
+            for c in 0..CUE_DIM {
+                self.cue_echo[c] = (self.cue_echo[c] * 0.60).max(next.ambient_cues[c]);
+            }
+        }
+
+        // 5. Update System 1 "Second Nature" 1-step habits & active multi-step routine outcome.
         self.update_habit(self.prev_key, realized_val, plasticity);
+
+        let ran_r = self.running_routine_this_tick.take();
+        let completing_r = self.routine_completing_this_tick;
+        self.routine_completing_this_tick = false;
+        if let Some(ridx) = ran_r {
+            if ridx < self.routines.len() {
+                if realized_val < -0.10 {
+                    // Unexpected painful shock mid-routine: abort immediately and erode (resisted by rigidity).
+                    self.active_routine_idx = None;
+                    self.active_routine_step = 0;
+                    let r = &mut self.routines[ridx];
+                    let erode =
+                        (plasticity * 0.55 + (-realized_val).min(0.8) * 0.30) / (1.0 + r.rigidity);
+                    r.strength = (r.strength - erode).max(0.0);
+                    r.rigidity = (r.rigidity - plasticity * 0.35).max(0.0);
+                    if r.strength <= 0.02 {
+                        self.routines.swap_remove(ridx);
+                        self.forgotten_models_habits += 1;
+                    }
+                    self.refresh_ready_routine_flag();
+                } else if completing_r {
+                    let cum_delta = [
+                        next.homeostasis[0] - self.active_routine_start_homeo[0],
+                        next.homeostasis[1] - self.active_routine_start_homeo[1],
+                        next.homeostasis[2] - self.active_routine_start_homeo[2],
+                        next.homeostasis[3] - self.active_routine_start_homeo[3],
+                    ];
+                    let cum_val = Self::neutral_net_delta(cum_delta, social_d);
+                    self.active_routine_idx = None;
+                    self.active_routine_step = 0;
+                    let mut eroded = false;
+                    {
+                        let r = &mut self.routines[ridx];
+                        if cum_val > 0.04 {
+                            let gain = (cum_val * 0.38).clamp(0.04, 0.24);
+                            r.strength = (r.strength + plasticity * gain).min(1.0);
+                            r.rigidity = (r.rigidity + 0.07).min(3.0);
+                            r.mean_payoff = r.mean_payoff * 0.75 + cum_val * 0.25;
+                            r.freshness = (r.freshness + 0.20).min(1.0);
+                        } else if cum_val < -0.02 {
+                            let erode =
+                                (plasticity * 0.45 + (-cum_val).min(0.8) * 0.25) / (1.0 + r.rigidity);
+                            r.strength = (r.strength - erode).max(0.0);
+                            r.rigidity = (r.rigidity - plasticity * 0.30).max(0.0);
+                            if r.strength <= 0.02 {
+                                self.routines.swap_remove(ridx);
+                                self.forgotten_models_habits += 1;
+                            }
+                            eroded = true;
+                        }
+                    }
+                    if eroded {
+                        self.refresh_ready_routine_flag();
+                    }
+                }
+            } else {
+                self.active_routine_idx = None;
+                self.active_routine_step = 0;
+            }
+        }
+
+        // 5B. Progressively compress recurring rewarded 2..=4 step sequences into routine chunks.
+        self.extract_routines_from_trace(self.prev_key, realized_val, plasticity);
 
         // 6. Eligibility trace: propagate substantial delayed gains/pains up to 10 steps back
         // without corrupting the 1-step forward prediction of repeated actions.
@@ -1369,6 +2147,9 @@ impl UniversalMind for MacroHumanMind {
                 }
                 if step.key != self.prev_key {
                     self.apply_delayed_credit(step.key, realized_val * disc, plasticity);
+                    if realized_val > 0.08 && step.key.target_concept == 0 {
+                        self.reset_self_loop(step.key.verb, step.key.param_bucket);
+                    }
                     if realized_val > 0.10 && back <= 3 {
                         self.update_habit(step.key, realized_val * disc, plasticity * 0.5);
                     }
@@ -1377,6 +2158,7 @@ impl UniversalMind for MacroHumanMind {
         }
         self.trace[self.trace_pos] = TraceStep {
             key: self.prev_key,
+            realized_val,
             valid: true,
         };
         self.trace_pos = (self.trace_pos + 1) % TRACE_LEN;
@@ -1393,13 +2175,17 @@ impl UniversalMind for MacroHumanMind {
 
     fn telemetry(&self) -> UniversalMindTelemetry {
         let faces_known = self.faces.iter().filter(|f| f.identity != 0).count();
+        let active_gated_cues = self.cue_gate.iter().filter(|&&g| g > 0.10).count();
         UniversalMindTelemetry {
             concepts_active: self.concepts.entities.len(),
             self_protos_active: self.concepts.self_protos.len(),
             models_active: self.models.len(),
             habits_active: self.habits.len(),
+            routines_active: self.routines.len(),
+            active_gated_cues,
             faces_known,
             habit_fires: self.habit_fires,
+            routine_fires: self.routine_fires,
             deliberate_fires: self.deliberate_fires,
             social_priors_seeded: self.social_priors_seeded,
             surprise_ema: self.surprise_ema,

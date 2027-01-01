@@ -3,7 +3,7 @@
 //! zero domain-specific predicates or macro-action names.
 
 use mind_core::v2::{
-    ActionOption, PerceivedEntity, UniversalObservation, ENTITY_FEAT_DIM, SIGNAL_DIM,
+    ActionOption, PerceivedEntity, UniversalObservation, CUE_DIM, ENTITY_FEAT_DIM, SIGNAL_DIM,
 };
 use mind_core::FeelingSignals;
 use world_core::scales::{CHILDHOOD_TICKS, DAY_TICKS, LIFT_RATIO, YEAR_TICKS};
@@ -100,7 +100,8 @@ impl WildernessAdapter {
         let season_phase = ((world.tick % YEAR_TICKS as u64) as f32) / YEAR_TICKS as f32;
         let day_phase = ((world.tick % DAY_TICKS as u64) as f32) / DAY_TICKS as f32;
 
-        let mut heard_any = 0.0f32;
+        let mut heard_tok1 = 0.0f32;
+        let mut heard_tok2 = 0.0f32;
         out.entities.clear();
 
         // 1. Collect nearby living bodies (up to 4 closest within VIEW_RADIUS) and check heard signals.
@@ -112,7 +113,11 @@ impl WildernessAdapter {
             }
             let ob = &world.bodies[j];
             if ob.last_signal.1 > 0 {
-                heard_any = (ob.last_signal.0[0] as f32 / 4.0).clamp(0.25, 1.0);
+                if ob.last_signal.0[0] == 2 {
+                    heard_tok2 = 1.0;
+                } else {
+                    heard_tok1 = 1.0;
+                }
             }
             let dx = (ob.x as i32 - bx as i32).clamp(-127, 127) as i8;
             let dy = (ob.y as i32 - by as i32).clamp(-127, 127) as i8;
@@ -152,7 +157,6 @@ impl WildernessAdapter {
             feats[9] = ob.feelings.comfort;
             feats[13] = if ob.age_ticks < CHILDHOOD_TICKS { 1.0 } else { 0.0 };
             feats[14] = c_any;
-            feats[15] = if ob.last_signal.1 > 0 { 1.0 } else { 0.0 };
 
             out.entities.push(PerceivedEntity {
                 handle: j,
@@ -176,11 +180,21 @@ impl WildernessAdapter {
         let mut n_mat = 0usize;
         let w = world.width;
         let h = world.height;
+        let mut local_mark1 = 0.0f32;
+        let mut local_mark2 = 0.0f32;
 
         // Pass 1a: exact tile (bx, by), up to 4 living objects.
         let mut pushed = 0usize;
         for &oidx in &world.tiles[by * w + bx].objects {
-            if world.objects[oidx].alive {
+            let obj = &world.objects[oidx];
+            if obj.alive {
+                if obj.marks.len > 0 && obj.marks.clarity > 0.01 {
+                    if obj.marks.tokens[0] == 2 {
+                        local_mark2 = local_mark2.max(obj.marks.clarity);
+                    } else {
+                        local_mark1 = local_mark1.max(obj.marks.clarity);
+                    }
+                }
                 matter_candidates[n_mat] = (0, oidx, 0, 0);
                 n_mat += 1;
                 pushed += 1;
@@ -287,8 +301,13 @@ impl WildernessAdapter {
             tile.shelter,
             season_phase,
             day_phase,
-            heard_any,
+            0.0,
         ];
+        out.ambient_cues = [0.0; CUE_DIM];
+        out.ambient_cues[0] = heard_tok1;
+        out.ambient_cues[1] = heard_tok2;
+        out.ambient_cues[2] = local_mark1;
+        out.ambient_cues[3] = local_mark2;
 
         out.options.clear();
         if !build_options {

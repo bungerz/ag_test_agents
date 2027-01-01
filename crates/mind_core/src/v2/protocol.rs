@@ -9,6 +9,8 @@ pub const ENTITY_FEAT_DIM: usize = 16;
 pub const SELF_FEAT_DIM: usize = 12;
 /// Fixed-width continuous signal channel.
 pub const SIGNAL_DIM: usize = 4;
+/// Fixed-width unnamed continuous external/ambient cue channel (decoupled from bodily self_features).
+pub const CUE_DIM: usize = 8;
 
 /// A perceived entity in any environment (inanimate object, resource node, or another agent).
 #[derive(Clone, Copy, Debug, Default)]
@@ -54,8 +56,10 @@ pub struct UniversalObservation {
     pub homeostasis: [f32; 4],
     /// Raw internal feeling intensities (valuation/neuromodulation only, never directives).
     pub feelings: FeelingSignals,
-    /// Unnamed continuous internal/carried/ambient context features in [0.0, 1.0].
+    /// Unnamed continuous internal/carried/local physical context features in [0.0, 1.0].
     pub self_features: [f32; SELF_FEAT_DIM],
+    /// Decoupled unnamed continuous ambient/external cues in [0.0, 1.0] (acoustic signals, marks, etc.).
+    pub ambient_cues: [f32; CUE_DIM],
     /// Identity of adjacent body that physically harmed this body this tick (0 = none).
     pub last_contact_harm_id: u64,
     /// Identity of adjacent body that physically transferred/assisted this body this tick (0 = none).
@@ -73,8 +77,11 @@ pub struct UniversalMindTelemetry {
     pub self_protos_active: usize,
     pub models_active: usize,
     pub habits_active: usize,
+    pub routines_active: usize,
+    pub active_gated_cues: usize,
     pub faces_known: usize,
     pub habit_fires: u64,
+    pub routine_fires: u64,
     pub deliberate_fires: u64,
     pub social_priors_seeded: u64,
     pub surprise_ema: f32,

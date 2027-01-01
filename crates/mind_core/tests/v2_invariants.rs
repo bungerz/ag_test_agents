@@ -1,6 +1,7 @@
 use mind_core::v2::{
     lifespan_plasticity, ActionOption, MacroHumanMind, MacroMindConfig, PerceivedEntity,
-    UniversalMind, UniversalObservation, ENTITY_FEAT_DIM, MAX_CONCEPTS, MAX_HABITS, MAX_MODELS,
+    UniversalMind, UniversalObservation, CUE_DIM, ENTITY_FEAT_DIM, MAX_CONCEPTS, MAX_HABITS,
+    MAX_MODELS, MAX_ROUTINES,
 };
 use mind_core::FeelingSignals;
 
@@ -763,5 +764,432 @@ fn v2_need_aware_habit_yields_in_acute_deficit() {
     assert_eq!(
         c, 1,
         "need-aware System 1 must yield in acute energy deficit and select energy-restoring verb 4"
+    );
+}
+
+#[test]
+fn v2_cue_stream_ignores_random_babbling_and_learns_predictive_cue() {
+    // Part A: Random uncorrelated ambient_cues must NOT fragment self_protos or open cue gates.
+    let mut babble_mind = MacroHumanMind::new();
+    let mut rng = 0x1122_3344_5566_7788u64;
+    let opts = vec![
+        ActionOption {
+            verb: 0,
+            target_slot: None,
+            param: 0,
+        },
+        ActionOption {
+            verb: 0,
+            target_slot: None,
+            param: 1,
+        },
+    ];
+    for t in 0..80u64 {
+        let mut cues = [0.0f32; CUE_DIM];
+        if pseudo_f32(&mut rng) > 0.5 {
+            cues[0] = 1.0;
+        }
+        if pseudo_f32(&mut rng) > 0.5 {
+            cues[1] = 1.0;
+        }
+        let obs = UniversalObservation {
+            tick: t * 2,
+            age_ratio: 0.1,
+            homeostasis: [0.60, 0.80, 0.90, 0.90],
+            feelings: FeelingSignals {
+                comfort: 0.72,
+                curiosity: 0.45,
+                ..Default::default()
+            },
+            self_features: [0.5, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            ambient_cues: cues,
+            options: opts.clone(),
+            ..Default::default()
+        };
+        let _ = babble_mind.decide(&obs, t * 41 + 3);
+        let good = pseudo_f32(&mut rng) > 0.5;
+        babble_mind.observe_outcome(&UniversalObservation {
+            tick: t * 2 + 1,
+            age_ratio: 0.1,
+            homeostasis: [if good { 0.80 } else { 0.55 }, 0.80, if good { 0.90 } else { 0.80 }, 0.90],
+            feelings: FeelingSignals {
+                comfort: 0.72,
+                ..Default::default()
+            },
+            self_features: [0.5, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            ..Default::default()
+        });
+    }
+    let tel_b = babble_mind.telemetry();
+    assert_eq!(
+        tel_b.self_protos_active, 1,
+        "noisy ambient_cues must not fragment bodily self_protos, got {}",
+        tel_b.self_protos_active
+    );
+    assert_eq!(
+        tel_b.active_gated_cues, 0,
+        "uncorrelated random babbling must keep cue gates closed, got {}",
+        tel_b.active_gated_cues
+    );
+
+    // Part B: Predictive cues (cue 0 -> param 0 wins; cue 1 -> param 1 wins) must open gates and steer choice.
+    let mut mind = MacroHumanMind::new();
+    let mut eval_correct = 0usize;
+    for t in 0..100u64 {
+        let which = (t % 2) as usize;
+        let mut cues = [0.0f32; CUE_DIM];
+        cues[which] = 1.0;
+        let obs = UniversalObservation {
+            tick: t * 4,
+            age_ratio: 0.08,
+            homeostasis: [0.55, 0.80, 0.90, 0.90],
+            feelings: FeelingSignals {
+                comfort: 0.72,
+                curiosity: 0.45,
+                ..Default::default()
+            },
+            self_features: [0.3, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            ambient_cues: cues,
+            options: opts.clone(),
+            ..Default::default()
+        };
+        let choice = mind.decide(&obs, t * 79 + 11);
+        let ok = choice == which;
+        if t >= 80 && ok {
+            eval_correct += 1;
+        }
+        let (ne, ni) = if ok { (0.85, 0.90) } else { (0.52, 0.65) };
+        // Clear cues on outcome tick (no echo overlap into next trial).
+        mind.observe_outcome(&UniversalObservation {
+            tick: t * 4 + 1,
+            age_ratio: 0.08,
+            homeostasis: [ne, 0.80, ni, 0.90],
+            feelings: FeelingSignals {
+                comfort: if ok { 0.82 } else { 0.55 },
+                ..Default::default()
+            },
+            self_features: [0.3, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            ..Default::default()
+        });
+        // Two silent ticks so cue_echo decays below 0.25 before the alternating trial.
+        for s in 0..3u64 {
+            let silent = UniversalObservation {
+                tick: t * 4 + 2 + s,
+                age_ratio: 0.08,
+                homeostasis: [0.65, 0.80, 0.90, 0.90],
+                feelings: FeelingSignals {
+                    comfort: 0.75,
+                    ..Default::default()
+                },
+                self_features: [0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+                options: vec![ActionOption {
+                    verb: 6,
+                    target_slot: None,
+                    param: 0,
+                }],
+                ..Default::default()
+            };
+            let _ = mind.decide(&silent, t * 13 + s);
+            mind.observe_outcome(&silent);
+        }
+    }
+    let tel = mind.telemetry();
+    assert!(
+        tel.active_gated_cues >= 1,
+        "predictive ambient cues must open attentional gate, got {}",
+        tel.active_gated_cues
+    );
+    assert!(
+        eval_correct >= 15,
+        "mind should follow predictive ambient cues (>= 15/20), got {}/20",
+        eval_correct
+    );
+}
+
+#[test]
+fn v2_routine_chunk_crystallizes_executes_multistep_and_interrupts_on_shock() {
+    let mut mind = MacroHumanMind::new();
+    let mut feat_raw = [0.1f32; ENTITY_FEAT_DIM];
+    feat_raw[4] = 0.90;
+    feat_raw[11] = 0.90;
+    let mut feat_ready = [0.1f32; ENTITY_FEAT_DIM];
+    feat_ready[4] = 0.90;
+    feat_ready[11] = 0.10;
+
+    let mut tick = 0u64;
+    // Phase A: 40 cycles of a 2-step sequence:
+    //   step 0: verb 1 on raw entity (-0.03 energy, transforms raw -> ready)
+    //   step 1: verb 0 on ready entity (+0.32 energy)
+    for _ in 0..40 {
+        let obs0 = UniversalObservation {
+            tick,
+            age_ratio: 0.10,
+            homeostasis: [0.55, 0.85, 0.92, 0.90],
+            feelings: FeelingSignals {
+                comfort: 0.74,
+                curiosity: 0.40,
+                ..Default::default()
+            },
+            entities: vec![PerceivedEntity {
+                handle: 1,
+                dist_norm: 0.0,
+                features: feat_raw,
+                ..Default::default()
+            }],
+            options: vec![
+                ActionOption {
+                    verb: 1,
+                    target_slot: Some(0),
+                    param: 0,
+                },
+                ActionOption {
+                    verb: 2,
+                    target_slot: None,
+                    param: 0,
+                },
+            ],
+            ..Default::default()
+        };
+        let c0 = mind.decide(&obs0, tick * 37 + 1);
+        tick += 1;
+        let transformed = c0 == 0;
+        let next_feat = if transformed { feat_ready } else { feat_raw };
+        let obs1 = UniversalObservation {
+            tick,
+            age_ratio: 0.10,
+            homeostasis: [if transformed { 0.52 } else { 0.55 }, 0.85, 0.92, 0.86],
+            feelings: FeelingSignals {
+                comfort: 0.72,
+                curiosity: 0.40,
+                ..Default::default()
+            },
+            entities: vec![PerceivedEntity {
+                handle: 1,
+                dist_norm: 0.0,
+                features: next_feat,
+                ..Default::default()
+            }],
+            options: vec![
+                ActionOption {
+                    verb: 0,
+                    target_slot: Some(0),
+                    param: 0,
+                },
+                ActionOption {
+                    verb: 2,
+                    target_slot: None,
+                    param: 0,
+                },
+            ],
+            ..Default::default()
+        };
+        mind.observe_outcome(&obs1);
+        let c1 = mind.decide(&obs1, tick * 37 + 2);
+        tick += 1;
+        let ate = transformed && c1 == 0;
+        mind.observe_outcome(&UniversalObservation {
+            tick,
+            age_ratio: 0.10,
+            homeostasis: [if ate { 0.84 } else { 0.52 }, 0.85, 0.92, 0.88],
+            feelings: FeelingSignals {
+                comfort: if ate { 0.84 } else { 0.70 },
+                curiosity: 0.40,
+                ..Default::default()
+            },
+            entities: vec![PerceivedEntity {
+                handle: 1,
+                dist_norm: 0.0,
+                features: feat_raw,
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+    }
+
+    let tel_a = mind.telemetry();
+    assert!(
+        tel_a.routines_active > 0 && tel_a.routine_fires >= 10,
+        "2-step preparatory+reward sequence must crystallize and execute as System 1 routine (active={}, fires={})",
+        tel_a.routines_active,
+        tel_a.routine_fires
+    );
+
+    // Phase B: Shock on step 0 (-0.30 integrity) must spike surprise and halt routine execution.
+    let fires_before = tel_a.routine_fires;
+    let obs_shock = UniversalObservation {
+        tick,
+        age_ratio: 0.15,
+        homeostasis: [0.55, 0.85, 0.92, 0.90],
+        feelings: FeelingSignals {
+            comfort: 0.74,
+            curiosity: 0.40,
+            ..Default::default()
+        },
+        entities: vec![PerceivedEntity {
+            handle: 1,
+            dist_norm: 0.0,
+            features: feat_raw,
+            ..Default::default()
+        }],
+        options: vec![
+            ActionOption {
+                verb: 1,
+                target_slot: Some(0),
+                param: 0,
+            },
+            ActionOption {
+                verb: 2,
+                target_slot: None,
+                param: 0,
+            },
+        ],
+        ..Default::default()
+    };
+    let _ = mind.decide(&obs_shock, 9001);
+    mind.observe_outcome(&UniversalObservation {
+        tick: tick + 1,
+        age_ratio: 0.15,
+        homeostasis: [0.50, 0.85, 0.58, 0.80],
+        feelings: FeelingSignals {
+            comfort: 0.48,
+            fear: 0.55,
+            ..Default::default()
+        },
+        entities: vec![PerceivedEntity {
+            handle: 1,
+            dist_norm: 0.0,
+            features: feat_ready,
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    assert!(
+        mind.telemetry().surprise_ema >= 0.22,
+        "unexpected pain mid-routine must spike surprise >= 0.22, got {:.3}",
+        mind.telemetry().surprise_ema
+    );
+    // Next tick should NOT continue the aborted routine.
+    let fires_after_shock = mind.telemetry().routine_fires;
+    let next_obs = UniversalObservation {
+        tick: tick + 2,
+        age_ratio: 0.15,
+        homeostasis: [0.50, 0.85, 0.58, 0.80],
+        feelings: FeelingSignals {
+            comfort: 0.48,
+            fear: 0.55,
+            ..Default::default()
+        },
+        entities: vec![PerceivedEntity {
+            handle: 1,
+            dist_norm: 0.0,
+            features: feat_ready,
+            ..Default::default()
+        }],
+        options: vec![
+            ActionOption {
+                verb: 0,
+                target_slot: Some(0),
+                param: 0,
+            },
+            ActionOption {
+                verb: 2,
+                target_slot: None,
+                param: 0,
+            },
+        ],
+        ..Default::default()
+    };
+    let _ = mind.decide(&next_obs, 9002);
+    assert_eq!(
+        mind.telemetry().routine_fires,
+        fires_after_shock,
+        "aborted routine must not continue firing after shock (before={}, after={})",
+        fires_before,
+        fires_after_shock
+    );
+}
+
+#[test]
+fn v2_cue_stream_and_routines_respect_bounds_and_disable_toggles() {
+    let mut bounded = MacroHumanMind::new();
+    let mut no_routines = MacroHumanMind::new_with_config(MacroMindConfig {
+        enable_routines: false,
+        ..MacroMindConfig::default()
+    });
+    let mut no_cues = MacroHumanMind::new_with_config(MacroMindConfig {
+        enable_cue_stream: false,
+        ..MacroMindConfig::default()
+    });
+    let mut rng = 0x9988_7766_5544_3322u64;
+
+    for t in 0..260u64 {
+        let mut f = [0.0f32; ENTITY_FEAT_DIM];
+        for k in 0..ENTITY_FEAT_DIM {
+            f[k] = pseudo_f32(&mut rng);
+        }
+        let mut cues = [0.0f32; CUE_DIM];
+        cues[(t as usize) % CUE_DIM] = 1.0;
+        let obs = UniversalObservation {
+            tick: t * 2,
+            age_ratio: 0.10,
+            homeostasis: [0.55, 0.80, 0.90, 0.90],
+            feelings: FeelingSignals {
+                comfort: 0.72,
+                curiosity: 0.50,
+                ..Default::default()
+            },
+            ambient_cues: cues,
+            entities: vec![PerceivedEntity {
+                handle: 1,
+                dist_norm: 0.0,
+                features: f,
+                ..Default::default()
+            }],
+            options: vec![ActionOption {
+                verb: (t % 5) as u8,
+                target_slot: Some(0),
+                param: 0,
+            }],
+            ..Default::default()
+        };
+        let next = UniversalObservation {
+            tick: t * 2 + 1,
+            age_ratio: 0.10,
+            homeostasis: [if t % 2 == 1 { 0.85 } else { 0.54 }, 0.80, 0.90, 0.90],
+            feelings: FeelingSignals {
+                comfort: 0.78,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let _ = bounded.decide(&obs, t * 17 + 1);
+        bounded.observe_outcome(&next);
+        let _ = no_routines.decide(&obs, t * 17 + 1);
+        no_routines.observe_outcome(&next);
+        let _ = no_cues.decide(&obs, t * 17 + 1);
+        no_cues.observe_outcome(&next);
+
+        let tel = bounded.telemetry();
+        assert!(tel.routines_active <= MAX_ROUTINES);
+        assert!(tel.models_active <= MAX_MODELS);
+        assert!(tel.habits_active <= MAX_HABITS);
+        assert!(tel.concepts_active <= MAX_CONCEPTS);
+    }
+
+    assert!(bounded.telemetry().forgotten_total > 0);
+    assert_eq!(
+        no_routines.telemetry().routines_active,
+        0,
+        "enable_routines=false must keep routines_active == 0"
+    );
+    assert_eq!(
+        no_routines.telemetry().routine_fires,
+        0,
+        "enable_routines=false must keep routine_fires == 0"
+    );
+    assert_eq!(
+        no_cues.telemetry().active_gated_cues,
+        0,
+        "enable_cue_stream=false must keep active_gated_cues == 0"
     );
 }

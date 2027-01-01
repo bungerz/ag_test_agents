@@ -104,6 +104,7 @@ pub struct WildernessMultiGenSummary {
     pub social_priors_seeded: u64,
     pub mean_habits: f64,
     pub habit_fire_frac: f64,
+    pub routine_fires: u64,
     pub us_per_agent_tick: f64,
 }
 
@@ -117,6 +118,8 @@ pub struct CrisisCondSummary {
     pub marks_placed: u64,
     pub signal_mi_bits: f64,
     pub habit_fire_frac: f64,
+    pub routine_fires: u64,
+    pub active_gated_cues: u64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -790,8 +793,15 @@ fn run_arena_multigen_suite(n_seeds: usize) -> Vec<ArenaMultiGenSummary> {
 }
 
 fn run_wilderness_multigen_suite() -> Vec<WildernessMultiGenSummary> {
-    let conditions: [(&'static str, Option<MacroMindConfig>); 3] = [
+    let conditions: [(&'static str, Option<MacroMindConfig>); 4] = [
         ("full", Some(MacroMindConfig::default())),
+        (
+            "no_routines",
+            Some(MacroMindConfig {
+                enable_routines: false,
+                ..MacroMindConfig::default()
+            }),
+        ),
         (
             "no_social_obs",
             Some(MacroMindConfig {
@@ -814,6 +824,7 @@ fn run_wilderness_multigen_suite() -> Vec<WildernessMultiGenSummary> {
         let mut habits_sum = 0.0f64;
         let mut minds_harvested = 0u64;
         let mut h_fires = 0u64;
+        let mut r_fires = 0u64;
         let mut d_fires = 0u64;
         let mut elapsed_secs = 0.0f64;
         let mut agent_ticks = 0u64;
@@ -890,6 +901,7 @@ fn run_wilderness_multigen_suite() -> Vec<WildernessMultiGenSummary> {
                         social_priors += tel.social_priors_seeded;
                         habits_sum += tel.habits_active as f64;
                         h_fires += tel.habit_fires;
+                        r_fires += tel.routine_fires;
                         d_fires += tel.deliberate_fires;
                         minds_harvested += 1;
                     }
@@ -911,6 +923,7 @@ fn run_wilderness_multigen_suite() -> Vec<WildernessMultiGenSummary> {
                         social_priors += tel.social_priors_seeded;
                         habits_sum += tel.habits_active as f64;
                         h_fires += tel.habit_fires;
+                        r_fires += tel.routine_fires;
                         d_fires += tel.deliberate_fires;
                         minds_harvested += 1;
                         slot_alive_prev[i] = false;
@@ -933,6 +946,7 @@ fn run_wilderness_multigen_suite() -> Vec<WildernessMultiGenSummary> {
                     social_priors += tel.social_priors_seeded;
                     habits_sum += tel.habits_active as f64;
                     h_fires += tel.habit_fires;
+                    r_fires += tel.routine_fires;
                     d_fires += tel.deliberate_fires;
                     minds_harvested += 1;
                 }
@@ -951,6 +965,7 @@ fn run_wilderness_multigen_suite() -> Vec<WildernessMultiGenSummary> {
             } else {
                 0.0
             },
+            routine_fires: r_fires,
             us_per_agent_tick: if agent_ticks > 0 {
                 (elapsed_secs * 1e6) / agent_ticks as f64
             } else {
@@ -962,8 +977,17 @@ fn run_wilderness_multigen_suite() -> Vec<WildernessMultiGenSummary> {
 }
 
 fn run_crisis_suite(n_seeds: usize) -> Vec<CrisisCondSummary> {
-    let conditions: [(&'static str, Option<MacroMindConfig>, bool, bool); 5] = [
+    let conditions: [(&'static str, Option<MacroMindConfig>, bool, bool); 6] = [
         ("full", Some(MacroMindConfig::default()), true, true),
+        (
+            "no_cue_stream",
+            Some(MacroMindConfig {
+                enable_cue_stream: false,
+                ..MacroMindConfig::default()
+            }),
+            true,
+            true,
+        ),
         ("no_signals", Some(MacroMindConfig::default()), false, true),
         ("no_marks", Some(MacroMindConfig::default()), true, false),
         (
@@ -990,7 +1014,9 @@ fn run_crisis_suite(n_seeds: usize) -> Vec<CrisisCondSummary> {
         let mut hazard_hits = 0u64;
         let mut marks = 0u64;
         let mut h_fires = 0u64;
+        let mut r_fires = 0u64;
         let mut d_fires = 0u64;
+        let mut gated_cues = 0u64;
         let mut agg_ct = [[0u64; 2]; 4];
 
         let make_mind = |cfg_opt: Option<MacroMindConfig>| -> Box<dyn UniversalMind> {
@@ -1049,7 +1075,9 @@ fn run_crisis_suite(n_seeds: usize) -> Vec<CrisisCondSummary> {
                     if slot_alive_prev[si] {
                         let tel = minds[si].telemetry();
                         h_fires += tel.habit_fires;
+                        r_fires += tel.routine_fires;
                         d_fires += tel.deliberate_fires;
+                        gated_cues += tel.active_gated_cues as u64;
                         surv_sum += slot_surv[si] as f64;
                         total_agents += 1;
                     }
@@ -1070,7 +1098,9 @@ fn run_crisis_suite(n_seeds: usize) -> Vec<CrisisCondSummary> {
                     } else if slot_alive_prev[i] {
                         let tel = minds[i].telemetry();
                         h_fires += tel.habit_fires;
+                        r_fires += tel.routine_fires;
                         d_fires += tel.deliberate_fires;
+                        gated_cues += tel.active_gated_cues as u64;
                         surv_sum += slot_surv[i] as f64;
                         total_agents += 1;
                         slot_alive_prev[i] = false;
@@ -1082,7 +1112,9 @@ fn run_crisis_suite(n_seeds: usize) -> Vec<CrisisCondSummary> {
                 if slot_alive_prev[i] {
                     let tel = minds[i].telemetry();
                     h_fires += tel.habit_fires;
+                    r_fires += tel.routine_fires;
                     d_fires += tel.deliberate_fires;
+                    gated_cues += tel.active_gated_cues as u64;
                     surv_sum += env.agents[i].survival_ticks as f64;
                     total_agents += 1;
                 }
@@ -1110,6 +1142,8 @@ fn run_crisis_suite(n_seeds: usize) -> Vec<CrisisCondSummary> {
             } else {
                 0.0
             },
+            routine_fires: r_fires,
+            active_gated_cues: gated_cues,
         });
     }
     out
@@ -1200,7 +1234,7 @@ pub fn print_v2_multigen_summary(
     println!("\n--- PHASE 2.2: WORLD 1 MULTI-GEN WILDERNESS (10 presets, 3600t) ---");
     for c in wild_mg {
         println!(
-            "  {:<15}: persisted={}/10 | births={} max_gen={} | priors={} | habits={:.1} habit_rate={:.1}% | speed={:.2} us/at",
+            "  {:<15}: persisted={}/10 | births={} max_gen={} | priors={} | habits={:.1} habit_rate={:.1}% rout={} | speed={:.2} us/at",
             c.name,
             c.persisted_worlds,
             c.total_births,
@@ -1208,6 +1242,7 @@ pub fn print_v2_multigen_summary(
             c.social_priors_seeded,
             c.mean_habits,
             c.habit_fire_frac * 100.0,
+            c.routine_fires,
             c.us_per_agent_tick
         );
     }
@@ -1387,7 +1422,7 @@ pub fn print_v2_summary(r: &V2SuiteReport) {
     );
     for c in &r.crisis {
         println!(
-            "  {:<15}: surv={:.1}t | births={} | windfalls={} hazard_hits={} marks={} | signal_MI={:.5} bits | habit_rate={:.1}%",
+            "  {:<15}: surv={:.1}t | births={} | windfalls={} hazard_hits={} marks={} | signal_MI={:.5} bits | habit_rate={:.1}% rout={} cues={}",
             c.name,
             c.mean_surv,
             c.births,
@@ -1395,7 +1430,9 @@ pub fn print_v2_summary(r: &V2SuiteReport) {
             c.hazard_hits,
             c.marks_placed,
             c.signal_mi_bits,
-            c.habit_fire_frac * 100.0
+            c.habit_fire_frac * 100.0,
+            c.routine_fires,
+            c.active_gated_cues
         );
     }
     let cr_full = r.crisis.iter().find(|c| c.name == "full");

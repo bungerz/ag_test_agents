@@ -5,7 +5,7 @@
 //! inside the shelter cave — zero social rules.
 
 use mind_core::v2::{
-    ActionOption, PerceivedEntity, UniversalObservation, ENTITY_FEAT_DIM, SELF_FEAT_DIM,
+    ActionOption, PerceivedEntity, UniversalObservation, CUE_DIM, ENTITY_FEAT_DIM, SELF_FEAT_DIM,
     SIGNAL_DIM,
 };
 use mind_core::FeelingSignals;
@@ -205,11 +205,16 @@ impl CrisisFrontierEnv {
         out.self_features[3] = if hazard_here { 1.0 } else { 0.0 };
         out.self_features[4] = if windfall_here { 1.0 } else { 0.0 };
         out.self_features[5] = (co_located as f32 / 6.0).clamp(0.0, 1.0);
-        out.self_features[6] = heard_a;
-        out.self_features[7] = heard_b;
+
+        out.ambient_cues = [0.0; CUE_DIM];
+        out.ambient_cues[0] = heard_a;
+        out.ambient_cues[1] = heard_b;
         if ag.loc == 0 && self.cave_mark_clarity > 0.01 {
-            out.self_features[8] = self.cave_mark_clarity;
-            out.self_features[9] = (self.cave_mark_token as f32 / 2.0).clamp(0.0, 1.0);
+            if self.cave_mark_token == 1 {
+                out.ambient_cues[2] = self.cave_mark_clarity;
+            } else if self.cave_mark_token == 2 {
+                out.ambient_cues[3] = self.cave_mark_clarity;
+            }
         }
 
         out.last_contact_harm_id = ag.last_harmed_by;
@@ -222,10 +227,6 @@ impl CrisisFrontierEnv {
         nf[4] = if windfall_here { 1.0 } else if ag.loc == 0 { 0.0 } else { 0.30 };
         nf[5] = if hazard_here { 1.0 } else { 0.0 };
         nf[6] = (co_located as f32 / 4.0).clamp(0.0, 1.0);
-        if ag.loc == 0 {
-            nf[7] = self.cave_mark_clarity;
-            nf[8] = (self.cave_mark_token as f32 / 2.0).clamp(0.0, 1.0);
-        }
         out.entities.push(PerceivedEntity {
             handle: 2000 + ag.loc,
             identity: 0,
@@ -251,8 +252,6 @@ impl CrisisFrontierEnv {
             af[0] = if o.carrying_food > 0 { 1.0 } else { 0.0 };
             af[1] = (o.carrying_food as f32 / 3.0).clamp(0.0, 1.0);
             af[2] = oc;
-            af[3] = if o.last_signal == 1 { 1.0 } else { 0.0 };
-            af[4] = if o.last_signal == 2 { 1.0 } else { 0.0 };
             let mut sig = [0.0f32; SIGNAL_DIM];
             if o.last_signal > 0 {
                 sig[0] = o.last_signal as f32 / 4.0;
