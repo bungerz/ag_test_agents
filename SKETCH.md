@@ -120,3 +120,38 @@ Fresh worlds 2000-2059, 600 years, run once. "Clearly" as above.
 ```bash
 cargo run --release -p macro_sketch -- --worlds 60 --first 2000 --years 600 --out sketch2.csv
 ```
+
+## Result of the second round (fresh worlds 2000-2059, run once on `465739c`)
+
+**In one sentence:** people now work together for a purpose, and they do so because they need each other, but it stays below the mark, and nothing like rules of their own appears.
+
+50 of 60 worlds last 600 years. Ranges are 95%.
+
+| # | Claim | Result | |
+|---|---|---|---|
+| 11 | At least 20% of work is for something that takes several | **FAILS, narrowly** | 17.7%. Very uneven: half of the worlds are below 14%, 18 of 50 are above 20%, the best is at 65% |
+| 12 | It is worth it | **HOLDS** | Each gets 1.18 times as much as alone (`+0.17` [+0.09, +0.26] as a power of e) |
+| 13 | Needing each other brings people together | **HOLDS** | 46% of work is done together, 40% where nothing takes several (`+5.8` points [+3.7, +7.8]). Most of being together is still company |
+| 14 | Living together grows along with know-how | Holds by the letter, **half of it means it** | 2.5 to 5.4 people at each big thing, and clearly more growth than where know-how stands still (`+1.5` [+0.5, +2.6]). The share of work (11% to 18%) grows just as much where know-how stands still, so that part has another cause |
+| 15 | It takes imagining, seeing what others do, and talking | **HOLDS** | 1.9%, 7.8% and 7.0% without them, instead of 17.7% |
+| 16 | It takes putting oneself in the other's place | **FAILS** | No difference (`+1.3` points [-1.4, +4.0]) |
+| 17 | People follow those who know more | **HOLDS** | `+0.21` [+0.16, +0.26] |
+| 18 | Some become known and are followed for it | Holds by the letter, **tiny** | `+0.016` [+0.005, +0.029] |
+| 19 | People come to do different work | Holds by the letter, **but says little** | It is the same in every comparison, also where nobody can watch or needs anybody. So it is personal habit and not a division of work |
+| 20 | Groups have ways of their own | **FAILS** | `+0.008` [-0.002, +0.016] |
+| 21 | The first half still stands | **HOLDS** | Claims 1, 2, 4 and 10 hold again. 46 of 60 worlds still snowball at the end |
+
+Also seen: **knowing each other matters** for work on big things (11.7% without, `+7.4` points [+5.1, +9.8]), which was not the case for know-how. Feelings again make no difference to it. Things that outlast people even make know-how *less* deep here (`-1.6` steps [-2.8, -0.7]), for reasons not looked into.
+
+## What both rounds say for the way down
+
+| A real mind needs | It does not need, as far as this model can tell |
+|---|---|
+| To copy | To imagine that others think alike |
+| To put things together | Things left behind by the dead |
+| To imagine what a deed would bring | |
+| To see what others are doing | |
+| To say what one is up to | |
+| To know people apart | |
+
+**Still open at this level:** rules of their own. Sharing is the only thing here that could become one, and it does not. There is also little to want: once fed, people have no use for more.
