@@ -604,3 +604,17 @@ How strong curiosity is, how alike things must be and how far one looks ahead wa
 cargo run --release -p sim_runner -- --suite people --worlds 60 --first 5000 --moments 3000 --out people_a.csv
 ```
 
+**Result (run once on `2ab9784`; everything measured is in `crates/sim_runner/results/people_a_5000-5059.csv`): all three hold.**
+
+**In one sentence:** people with one simple mind and nothing ready-made learn to live in any of these worlds, and pass on how.
+
+| # | Result | |
+|---|---|---|
+| 1 | **HOLDS** | They live clearly longer than random minds in **60 of 60** worlds (245 moments against 86). People are still there after 3000 moments in 52 worlds; with the v2 mind in 17, with random minds in none |
+| 2 | **HOLDS** | In **44 of 60** worlds |
+| 3 | **HOLDS** | In **42** worlds, against 22 where nobody sees or tells. Clearly more of it is eaten (`+16.3` [+10.9, +22.9] a moment in hundredths), by more people and by each of them |
+
+**What matters most is each other.** People last in 52 worlds; if they cannot copy, in 45; if they cannot tell, in 46; if neither, in 23. Seeing and telling can stand in for each other. Going over memories again helps a little (49 without). Telling people apart does not help yet (55 without).
+
+**What they hardly do:** open big things together (0.04 of 2.14 food), and put things together (2% of what they do). The first is question B, the second belongs to question C.
+

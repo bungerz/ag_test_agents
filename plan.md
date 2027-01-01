@@ -6,11 +6,11 @@
 
 **Level:** real minds (`crates/mind_core/src/one.rs`) in simple worlds that are all different (`crates/env_v2/src/simple_land.rs`). Rich nature comes later.
 
-**Question:** do the simple steps work in any world, with nothing ready-made?
+**Question:** do they organise themselves? (B)
 
 **Round:** 1 of 2
 
-**Stop when:** the two rounds are over, whatever they show. If it fails, we do not go on to groups.
+**Stop when:** the two rounds are over, whatever they show.
 
 ## What the rough model told us
 
@@ -24,7 +24,7 @@ In the rough model all these abilities were *given*. Now one real mind has to ma
 
 | | Question | Claims (committed before each run) |
 |---|---|---|
-| **A** | Do the simple steps work in any world? | They clearly live longer than random minds in 48 of 60 worlds. They find the food that takes two steps in half of them. It outlives those who found it, and less so if nobody can see or tell |
+| **A** | Do the simple steps work in any world? | **Done, all three hold (round 1).** They live longer than random minds in 60 of 60 worlds, find the food that takes two steps in 44, and it outlives those who found it in 42, against 22 if nobody sees or tells |
 | **B** | Do they organise themselves? | They open together what nobody can open alone. They work with the same people again. They have customs |
 | **C** | Does it snowball? | What they make still goes deeper at the end. Most use things they could not make. They fall back if all made things vanish |
 
@@ -32,4 +32,4 @@ Who decides what: what a body can do and what feels good is ours, like DNA. What
 
 ## Used up seeds
 
-Simple worlds: 0-23 for development; 5000-5059 (A), 6000-6059 (B), 7000-7059 (C) are kept for the final runs. Rough model: 0-23, 1000-1059, 2000-2059, 3000-3059. Detailed worlds: see `HISTORY.md`.
+Simple worlds: 0-23 for development; 5000-5059 are used up (A); 6000-6059 (B) and 7000-7059 (C) are kept for the final runs. Rough model: 0-23, 1000-1059, 2000-2059, 3000-3059. Detailed worlds: see `HISTORY.md`.
