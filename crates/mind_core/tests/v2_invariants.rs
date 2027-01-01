@@ -1,7 +1,7 @@
 use mind_core::v2::{
     lifespan_plasticity, ActionOption, MacroHumanMind, MacroMindConfig, PerceivedEntity,
     UniversalMind, UniversalObservation, CUE_DIM, ENTITY_FEAT_DIM, MAX_CONCEPTS, MAX_HABITS,
-    MAX_MODELS, MAX_ROUTINES,
+    MAX_MODELS, MAX_ROUTINES, SELF_FEAT_DIM,
 };
 use mind_core::FeelingSignals;
 
@@ -1846,4 +1846,534 @@ fn v2_incompetent_peer_is_discounted_in_social_observation() {
         "visibly competent peer must seed a social prior on positive action"
     );
 }
+
+#[test]
+fn v2_object_transformation_causality_plans_three_step_harvest_chain() {
+    let mut mind = MacroHumanMind::new_with_config(MacroMindConfig {
+        enable_habits: false,
+        ..MacroMindConfig::default()
+    });
+    let mut no_spawn = MacroHumanMind::new_with_config(MacroMindConfig {
+        enable_habits: false,
+        enable_spawn_causality: false,
+        ..MacroMindConfig::default()
+    });
+
+    let mut feat_plant = [0.05f32; ENTITY_FEAT_DIM];
+    feat_plant[10] = 1.0; // LivingPlant-like distinct axis
+    let mut feat_fruit = [0.05f32; ENTITY_FEAT_DIM];
+    feat_fruit[5] = 0.95; // Nutritious dropped entity
+    let mut feat_rock = [0.05f32; ENTITY_FEAT_DIM];
+    feat_rock[1] = 0.95; // Inert distractor
+
+    let mut tick = 0u64;
+    for m in [&mut mind, &mut no_spawn] {
+        // 1. Learn directly that verb 4 on contact fruit gives +0.30 energy.
+        for _ in 0..4 {
+            let obs = UniversalObservation {
+                tick,
+                age_ratio: 0.05,
+                homeostasis: [0.45, 0.85, 0.92, 0.90],
+                feelings: FeelingSignals {
+                    comfort: 0.70,
+                    curiosity: 0.35,
+                    ..Default::default()
+                },
+                entities: vec![PerceivedEntity {
+                    handle: 50,
+                    dist_norm: 0.0,
+                    features: feat_fruit,
+                    ..Default::default()
+                }],
+                options: vec![ActionOption {
+                    verb: 4,
+                    target_slot: Some(0),
+                    param: 0,
+                }],
+                ..Default::default()
+            };
+            let _ = m.decide(&obs, tick * 13 + 1);
+            tick += 1;
+            m.observe_outcome(&UniversalObservation {
+                tick,
+                age_ratio: 0.05,
+                homeostasis: [0.75, 0.85, 0.92, 0.90],
+                feelings: FeelingSignals {
+                    comfort: 0.85,
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+            tick += 1;
+        }
+
+        // 2. Learn directly that verb 8 on contact plant has zero immediate delta,
+        //    but spawns a new contact fruit handle (99) on the next tick.
+        for r in 0..4usize {
+            let obs = UniversalObservation {
+                tick,
+                age_ratio: 0.05,
+                homeostasis: [0.45, 0.85, 0.92, 0.90],
+                feelings: FeelingSignals {
+                    comfort: 0.70,
+                    curiosity: 0.35,
+                    ..Default::default()
+                },
+                entities: vec![PerceivedEntity {
+                    handle: 10,
+                    dist_norm: 0.0,
+                    features: feat_plant,
+                    ..Default::default()
+                }],
+                options: vec![ActionOption {
+                    verb: 8,
+                    target_slot: Some(0),
+                    param: 0,
+                }],
+                ..Default::default()
+            };
+            let _ = m.decide(&obs, tick * 17 + 2);
+            tick += 1;
+            m.observe_outcome(&UniversalObservation {
+                tick,
+                age_ratio: 0.05,
+                homeostasis: [0.45, 0.85, 0.92, 0.88],
+                feelings: FeelingSignals {
+                    comfort: 0.70,
+                    ..Default::default()
+                },
+                entities: vec![
+                    PerceivedEntity {
+                        handle: 10,
+                        dist_norm: 0.0,
+                        features: feat_plant,
+                        ..Default::default()
+                    },
+                    PerceivedEntity {
+                        handle: 100 + r,
+                        dist_norm: 0.0,
+                        features: feat_fruit,
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            });
+            tick += 1;
+        }
+
+        // 3. Learn that verb 8 on contact rock yields nothing and spawns nothing,
+        //    and verb 2 approaches both distant plant and distant rock equally (closer_delta = +0.5).
+        for _ in 0..4 {
+            let obs_r = UniversalObservation {
+                tick,
+                age_ratio: 0.05,
+                homeostasis: [0.45, 0.85, 0.92, 0.90],
+                feelings: FeelingSignals {
+                    comfort: 0.70,
+                    curiosity: 0.35,
+                    ..Default::default()
+                },
+                entities: vec![PerceivedEntity {
+                    handle: 20,
+                    dist_norm: 0.0,
+                    features: feat_rock,
+                    ..Default::default()
+                }],
+                options: vec![ActionOption {
+                    verb: 8,
+                    target_slot: Some(0),
+                    param: 0,
+                }],
+                ..Default::default()
+            };
+            let _ = m.decide(&obs_r, tick * 19 + 3);
+            tick += 1;
+            m.observe_outcome(&UniversalObservation {
+                tick,
+                age_ratio: 0.05,
+                homeostasis: [0.45, 0.85, 0.92, 0.88],
+                feelings: FeelingSignals {
+                    comfort: 0.70,
+                    ..Default::default()
+                },
+                entities: vec![PerceivedEntity {
+                    handle: 20,
+                    dist_norm: 0.0,
+                    features: feat_rock,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+            tick += 1;
+
+            for (handle, feat) in [(10usize, feat_plant), (20usize, feat_rock)] {
+                let obs_app = UniversalObservation {
+                    tick,
+                    age_ratio: 0.05,
+                    homeostasis: [0.45, 0.85, 0.92, 0.90],
+                    feelings: FeelingSignals {
+                        comfort: 0.70,
+                        curiosity: 0.35,
+                        ..Default::default()
+                    },
+                    entities: vec![PerceivedEntity {
+                        handle,
+                        dist_norm: 0.75,
+                        features: feat,
+                        ..Default::default()
+                    }],
+                    options: vec![ActionOption {
+                        verb: 2,
+                        target_slot: Some(0),
+                        param: 0,
+                    }],
+                    ..Default::default()
+                };
+                let _ = m.decide(&obs_app, tick * 23 + 4);
+                tick += 1;
+                m.observe_outcome(&UniversalObservation {
+                    tick,
+                    age_ratio: 0.05,
+                    homeostasis: [0.45, 0.85, 0.92, 0.89],
+                    feelings: FeelingSignals {
+                        comfort: 0.70,
+                        ..Default::default()
+                    },
+                    entities: vec![PerceivedEntity {
+                        handle,
+                        dist_norm: 0.25,
+                        features: feat,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                });
+                tick += 1;
+            }
+        }
+    }
+
+    assert!(
+        mind.telemetry().spawn_links_active >= 1,
+        "object-transformation causality must record >= 1 active spawn link, got {}",
+        mind.telemetry().spawn_links_active
+    );
+    assert_eq!(
+        no_spawn.telemetry().spawn_links_active,
+        0,
+        "enable_spawn_causality=false must keep spawn_links_active == 0"
+    );
+
+    // 4. Now offer distant rock (slot 0) vs distant plant (slot 1) to a hungry mind:
+    //    3-step chain Approach(plant) -> ApplyForce(plant) -> Eat(fruit) must prefer plant consistently.
+    let mut chose_plant = 0usize;
+    for trial in 0..10u64 {
+        let probe = UniversalObservation {
+            tick: tick + trial,
+            age_ratio: 0.10,
+            homeostasis: [0.30, 0.85, 0.92, 0.90],
+            feelings: FeelingSignals {
+                comfort: 0.62,
+                curiosity: 0.20,
+                ..Default::default()
+            },
+            entities: vec![
+                PerceivedEntity {
+                    handle: 20,
+                    dist_norm: 0.75,
+                    features: feat_rock,
+                    ..Default::default()
+                },
+                PerceivedEntity {
+                    handle: 10,
+                    dist_norm: 0.75,
+                    features: feat_plant,
+                    ..Default::default()
+                },
+            ],
+            options: vec![
+                ActionOption {
+                    verb: 2,
+                    target_slot: Some(0),
+                    param: 0,
+                },
+                ActionOption {
+                    verb: 2,
+                    target_slot: Some(1),
+                    param: 0,
+                },
+            ],
+            ..Default::default()
+        };
+        if mind.decide(&probe, 7000 + trial) == 1 {
+            chose_plant += 1;
+        }
+    }
+    assert_eq!(
+        chose_plant, 10,
+        "3-step object-transformation rollout must prefer approaching distant plant over rock (10/10), got {}/10",
+        chose_plant
+    );
+}
+
+#[test]
+fn v2_multihop_self_proto_rollout_chains_three_state_transitions() {
+    let mut mind = MacroHumanMind::new_with_config(MacroMindConfig {
+        enable_habits: false,
+        ..MacroMindConfig::default()
+    });
+    let s0 = [0.0f32; SELF_FEAT_DIM];
+    let mut s1 = [0.0f32; SELF_FEAT_DIM];
+    s1[0] = 1.0;
+    let mut s2 = [0.0f32; SELF_FEAT_DIM];
+    s2[0] = 1.0;
+    s2[1] = 1.0;
+    let mut s_dead = [0.0f32; SELF_FEAT_DIM];
+    s_dead[2] = 1.0;
+
+    let mut tick = 0u64;
+    // Teach individual transitions in isolation (no eligibility trace connecting S0 -> S2!):
+    //   S0 --verb 1--> S1 (neutral)
+    //   S0 --verb 2--> S_dead (neutral)
+    //   S1 --verb 3--> S2 (neutral)
+    //   S2 --verb 4--> S0 (+0.32 energy)
+    for _ in 0..4 {
+        // S2 -> S0 (+0.32 energy)
+        let _ = mind.decide(
+            &UniversalObservation {
+                tick,
+                age_ratio: 0.10,
+                homeostasis: [0.40, 0.85, 0.92, 0.90],
+                feelings: FeelingSignals {
+                    comfort: 0.68,
+                    ..Default::default()
+                },
+                self_features: s2,
+                options: vec![ActionOption {
+                    verb: 4,
+                    target_slot: None,
+                    param: 0,
+                }],
+                ..Default::default()
+            },
+            tick * 11 + 1,
+        );
+        tick += 1;
+        mind.observe_outcome(&UniversalObservation {
+            tick,
+            age_ratio: 0.10,
+            homeostasis: [0.72, 0.85, 0.92, 0.90],
+            feelings: FeelingSignals {
+                comfort: 0.84,
+                ..Default::default()
+            },
+            self_features: s0,
+            ..Default::default()
+        });
+        tick += 1;
+
+        // S1 -> S2 (neutral)
+        let _ = mind.decide(
+            &UniversalObservation {
+                tick,
+                age_ratio: 0.10,
+                homeostasis: [0.40, 0.85, 0.92, 0.90],
+                feelings: FeelingSignals {
+                    comfort: 0.68,
+                    ..Default::default()
+                },
+                self_features: s1,
+                options: vec![ActionOption {
+                    verb: 3,
+                    target_slot: None,
+                    param: 0,
+                }],
+                ..Default::default()
+            },
+            tick * 11 + 2,
+        );
+        tick += 1;
+        mind.observe_outcome(&UniversalObservation {
+            tick,
+            age_ratio: 0.10,
+            homeostasis: [0.40, 0.85, 0.92, 0.90],
+            feelings: FeelingSignals {
+                comfort: 0.68,
+                ..Default::default()
+            },
+            self_features: s2,
+            ..Default::default()
+        });
+        tick += 1;
+
+        // S0 -> S1 (verb 1, neutral) & S0 -> S_dead (verb 2, neutral)
+        for (verb, next_sf) in [(1u8, s1), (2u8, s_dead)] {
+            let _ = mind.decide(
+                &UniversalObservation {
+                    tick,
+                    age_ratio: 0.10,
+                    homeostasis: [0.40, 0.85, 0.92, 0.90],
+                    feelings: FeelingSignals {
+                        comfort: 0.68,
+                        ..Default::default()
+                    },
+                    self_features: s0,
+                    options: vec![ActionOption {
+                        verb,
+                        target_slot: None,
+                        param: 0,
+                    }],
+                    ..Default::default()
+                },
+                tick * 11 + 3,
+            );
+            tick += 1;
+            mind.observe_outcome(&UniversalObservation {
+                tick,
+                age_ratio: 0.10,
+                homeostasis: [0.40, 0.85, 0.92, 0.90],
+                feelings: FeelingSignals {
+                    comfort: 0.68,
+                    ..Default::default()
+                },
+                self_features: next_sf,
+                ..Default::default()
+            });
+            tick += 1;
+        }
+    }
+
+    // From S0, System 2 must chain S0 -> S1 -> S2 -> +energy (verb 1, option 1) over dead-end verb 2 (option 0).
+    let mut picked_chain = 0usize;
+    for trial in 0..10u64 {
+        let obs = UniversalObservation {
+            tick: tick + trial,
+            age_ratio: 0.10,
+            homeostasis: [0.30, 0.85, 0.92, 0.90],
+            feelings: FeelingSignals {
+                comfort: 0.60,
+                curiosity: 0.20,
+                ..Default::default()
+            },
+            self_features: s0,
+            options: vec![
+                ActionOption {
+                    verb: 2,
+                    target_slot: None,
+                    param: 0,
+                },
+                ActionOption {
+                    verb: 1,
+                    target_slot: None,
+                    param: 0,
+                },
+            ],
+            ..Default::default()
+        };
+        if mind.decide(&obs, 8800 + trial) == 1 {
+            picked_chain += 1;
+        }
+    }
+    assert_eq!(
+        picked_chain, 10,
+        "3-hop self_proto relaxation must select S0->S1->S2->Reward over dead-end (10/10), got {}/10",
+        picked_chain
+    );
+}
+
+#[test]
+fn v2_bucketed_concepts_match_exact_lookup_and_remap_spawn_links() {
+    let mut mind = MacroHumanMind::new();
+    let mut rng = 0x55aa_1234_9988_7766u64;
+
+    // Stress bucket invariants across minting, contact-twin lookup, splitting, merging, and decay eviction.
+    for t in 0..220u64 {
+        let mut f = [0.0f32; ENTITY_FEAT_DIM];
+        for k in 0..ENTITY_FEAT_DIM {
+            f[k] = pseudo_f32(&mut rng);
+        }
+        let is_agent = (t % 5) == 0;
+        let dist_norm = match t % 3 {
+            0 => 0.0,
+            1 => 0.25,
+            _ => 0.75,
+        };
+        let ent = PerceivedEntity {
+            handle: (t as usize) + 1,
+            identity: if is_agent { t + 10 } else { 0 },
+            is_agent,
+            dist_norm,
+            features: f,
+            ..Default::default()
+        };
+        let obs = UniversalObservation {
+            tick: t * 2,
+            age_ratio: 0.10,
+            homeostasis: [0.55, 0.80, 0.90, 0.90],
+            feelings: FeelingSignals {
+                comfort: 0.74,
+                curiosity: 0.40,
+                ..Default::default()
+            },
+            entities: vec![ent],
+            options: vec![ActionOption {
+                verb: 1,
+                target_slot: Some(0),
+                param: 0,
+            }],
+            ..Default::default()
+        };
+        let _ = mind.decide(&obs, t * 29 + 7);
+
+        let mut f_spawn = [0.1f32; ENTITY_FEAT_DIM];
+        f_spawn[5] = 0.92;
+        let next = UniversalObservation {
+            tick: t * 2 + 1,
+            age_ratio: 0.10,
+            homeostasis: [0.58, 0.80, 0.90, 0.90],
+            feelings: FeelingSignals {
+                comfort: 0.76,
+                ..Default::default()
+            },
+            entities: vec![
+                ent,
+                PerceivedEntity {
+                    handle: 1000 + (t as usize),
+                    dist_norm: 0.0,
+                    features: f_spawn,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        mind.observe_outcome(&next);
+
+        // Verify bucketed lookup_entity always agrees with brute-force nearest scan in concepts.entities.
+        let got = mind.concepts.lookup_entity(&ent, &mind.salience);
+        let band = mind_core::v2::concepts::dist_band(ent.dist_norm);
+        let mut expected_id = 0u16;
+        let mut expected_d2 = f32::INFINITY;
+        for c in &mind.concepts.entities {
+            if c.is_agent == ent.is_agent && c.dist_band == band {
+                let d2 = mind.salience.entity_dist_sq(&ent.features, &c.center);
+                if d2 < expected_d2 {
+                    expected_d2 = d2;
+                    expected_id = c.id;
+                }
+            }
+        }
+        let expected = if expected_id != 0 && expected_d2 < 0.1156 {
+            Some(expected_id)
+        } else {
+            None
+        };
+        assert_eq!(
+            got, expected,
+            "bucketed lookup_entity must exactly match brute-force scan at tick {}",
+            t
+        );
+    }
+
+    assert!(mind.telemetry().concepts_active <= MAX_CONCEPTS);
+}
+
 

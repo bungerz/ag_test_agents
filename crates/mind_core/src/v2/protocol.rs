@@ -78,6 +78,7 @@ pub struct UniversalMindTelemetry {
     pub models_active: usize,
     pub habits_active: usize,
     pub routines_active: usize,
+    pub spawn_links_active: usize,
     pub active_gated_cues: usize,
     pub faces_known: usize,
     pub habit_fires: u64,

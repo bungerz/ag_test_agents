@@ -1,7 +1,7 @@
 # plan.md — Living Master Roadmap & Honest Ledger
 
 > See [BIBLE.md](BIBLE.md) for the non-negotiable First Rule, Mill Principle, architecture boundaries, and scientific honesty contract.
-> **Repository:** `https://github.com/bungerz/ag_test_agents.git` (`origin/main`) — Phase 1 (Layers 0–5, `2e92c7d`), Phase 2 (Macro-Human v2: 2.0–2.4, `ba1e66b`), Phase 3.1 (`04d0b20`), and Phase 3.2 (Competence & Signal-Reliability Face Models, Multi-Step Youth Imitation & Hot-Path Tightening) complete.
+> **Repository:** `https://github.com/bungerz/ag_test_agents.git` (`origin/main`) — Phase 1 (Layers 0–5, `2e92c7d`), Phase 2 (Macro-Human v2: 2.0–2.4, `ba1e66b`), Phase 3.1 (`04d0b20`), Phase 3.2 (`26510ed`), and Phase 3.3 (Object-Transformation Causality, Cycle-Free Multi-Hop Rollout & Bucketed/Ring-Ordered Speedups) complete.
 
 ---
 
@@ -201,32 +201,53 @@
     - `full`: **`80.2t`** | **`births=12`** | **`windfalls=1,254`** | `marks=764` | `MI=0.00149 bits` *(still `NULL` < 0.01)* | `habit_rate=18.0%` | `rout=102` | `cues=77`.
     - Beats `no_cue_stream` (`72.8t`, `6` births, `1,103` windfalls), `no_marks` (`77.7t`, `7` births), and `no_habits` (`73.0t`, `3` births); still trails `no_signals` (`141.8t`, `60` births, `3,602` windfalls).
 
+### Phase 3.3 — Object-Transformation Causality, Cycle-Free Multi-Hop Rollout & Bucketed/Ring-Ordered Speedups (COMPLETE)
+- **Built (zero domain hacks, zero social rules, zero behavioral knob tinkering):**
+  - **Stack-Allocated Bucketed Concept Lookup (`crates/mind_core/src/v2/concepts.rs`):** 6-bucket `(is_agent, dist_band)` fixed stack index arrays inside `ConceptSpace` (`entity_buckets: [[u8; MAX_CONCEPTS]; 6]`, `entity_bucket_lens: [u8; 6]`), eliminating cross-band and agent/inanimate scans with bit-exact nearest-prototype equivalence.
+  - **Object-Transformation Causality & Cycle-Free Multi-Hop Rollout (`crates/mind_core/src/v2/macro_mind.rs`, `protocol.rs`):** added `pred_spawned_concept: u16` and `spawn_conf: f32` on `CausalEntry`, `MacroMindConfig::enable_spawn_causality`, read-only `spawn_links_active` telemetry, stationary object-transformation detection (`closer_delta.abs() < 0.05` on novel handles or `d_sq > 0.04` same-handle shifts), concept-merge remapping, sparse object-transformation rollout propagation (`Approach(A) -> Act(A) -> Use(B)`), and cycle-free 2-hop uphill `self_proto` relaxation (excluding edges looping back through `cur_self_proto`).
+  - **Ring-Ordered Zero-Sort Wilderness Perception (`crates/env_v2/src/wilderness.rs`):** perimeter ring-by-ring scan (`d = 0, 1, 2..=VIEW_RADIUS`) stopping immediately at `10` objects (zero sort, 27% faster adapter: `random` dropped `5.53 → 4.04 µs/at`), and removed fast-churning `day_phase`/`season_phase` from `self_features[9..11]` while keeping felt `tile.temp` & `tile.shelter`.
+  - **Tests & Ablations (`crates/mind_core/tests/v2_invariants.rs`, `crates/sim_runner/src/v2_suite.rs`):** 3 new Phase 3.3 invariant tests (`57/57` total) + `no_spawn_caus` ablation and `spawns={:.1}` telemetry in Wilderness Multi-Gen.
+  - *(Transparent note on initial draft run: first Phase 3.3 run hit `6/8` [`Gate 4: 16.13 µs/at`, `Arena` births `519`] and caught 3 structural bugs — cyclic `Good -> Bad -> Good` 2-hop leakage + 3 full 192-model scans/tick, continuous `0..1` clocks in `ambient_cues[4..6]` triggering `CueStream` on 94% of ticks, and slow linear `eval_cache` scan + noisy same-handle spawn links. Fixing only those 3 structural bugs yielded the verified scorecard below.)*
+- **Verified Phase 3.3 Scorecard (`--bench-speed --suite v2 --seeds 10`, single clean release run):**
+  - **Gate 1 — Architecture, Tests & First Rule Audit: PASS** — **`57/57 PASS`**, **0 compiler warnings**, both static audits clean; Phase 1 Speed Gate **`10.06 µs/at` (`120.7 s < 180.0 s`) — PASS**.
+  - **Gate 2 — World 2 Alien Chemistry: PASS** — `9.29×` (`214.6t`, `energy=19.60`, `toxic=7.7` vs `77.2t` `no_salience` vs `23.1t` Random; salience `f[4]=2.79, f[11]=1.23, f[9]=1.10, f[14]=2.88` vs `0.67` distractors — honestly dipped from 3.2's `12.00×`).
+  - **Gate 3 — Test 4 Cross-World "Second Nature" Migration (`A -> B`): PASS (5/5 sub-criteria)** — late-A habit `58.3% → 8.9%` early-B, peak surprise **`5.50×`** (`0.108 → 0.593`), Adults **`-9.21 → +3.92`**, Newborns `+18.11 → +52.62`.
+  - **Gate 4 — World 1 Wilderness Zero-Domain Transfer: PASS** — `548.2t` (**`4,818` eats**, `14.1%` habits, `1.73× >= 1.50×`), speed **`13.50 µs/at < 15.0`** *(down `-1.49 µs/at` from Phase 3.2's `14.99`!)*.
+  - **Gate 5 — World 3 Macro Social Arena (Exploratory): PASS** — `full` `757.8t` (`11.8×` Random), **`coop=4,227`** *(up from `3,936`)*, **`give=5,340`**, `recip=678`, `strikes=5,755` *(down from `6,358`)*, `MI=0.00017 bits`.
+  - **Gate 6 — World 3 Multi-Gen Culture & Turnover (`2,400t`, `10` seeds): PASS** — `10/10` persisted, `18.0` pop, `637` births, `max_gen=6`, `coop=13,996 (gen1+=11,520)`, `s_rout=8,200` *(honestly trailed `no_social_obs` `737` births / `13,833` gen1+ coop in this run)*.
+  - **Gate 7 — World 1 Multi-Gen Wilderness (`10` presets, `3,600t`): FAIL (persistence only; speed NOW PASSES!)** — `full` `0/10` persisted, `83` births (`max_gen=2`, `spawns=21.5`, `rout=3,868`, `habit_rate=13.2%`, **`speed=14.81 µs/at < 15.0`**) vs `no_spawn_caus` `0/10`, `82` births (`spawns=0.0`, `rout=3,415`, `13.61 µs/at`) vs `no_routines` `80` births vs `no_social_obs` `91` births (`12.97 µs/at`) vs `random` `55` births (`4.04 µs/at`).
+  - **Gate 8 — World 4 Asymmetric Crisis Frontier (`1,200t`, `10` seeds): PASS (`1.59× >= 1.50×`)** — `full` `73.2t` (`4` births, `993` windfalls, `MI=0.00081` `NULL`, beats `no_cue_stream` `71.3t` & `no_habits` `71.3t`; still trails `no_signals` `121.0t` & `no_marks` `91.6t`).
+
 ---
 
-## 2. Honest Diagnosis: What Phase 2 & Phase 3.1–3.2 Proved
+## 2. Honest Diagnosis: What Phase 2 & Phase 3.1–3.3 Proved
 
-1. **One blank-at-birth, zero-domain mind now passes 7/8 pre-committed multi-world gates (up from 5/8 in Phase 2.4 and 6/8 in Phase 3.1):** Alien Chemistry **`12.00×`**, Migration **`5/5` PASS (`63.3% → 8.8%`, `5.45×` shock)**, Wilderness 3-Yr **`1.73×` & `14.99 µs/at` PASS**, Macro Arena **`12.2×`**, Macro Arena Multi-Gen **`10/10` persisted (`794` births, `13,846` gen1+ coop, `9,603` socially scaffolded routines)**, and Crisis Frontier **`1.74×` PASS (`80.2t`, beating `no_cue_stream`, `no_marks`, and `no_habits`)**.
-2. **Routine tiebreaker fix & hot-path vectorization restored Wilderness forward progress:** Removing the arbitrary `+ 0.06` System 1B routine bias over 1-step habits boosted Wilderness 3-Yr survival (`521.1t → 549.5t`, `4,660` eats) and flipped Wilderness Multi-Gen `full` back above `no_routines` in both births (`86 vs 84`) and speed (`15.79 vs 16.46 µs/at`).
-3. **Two clean, honest bottlenecks remain:**
-   - *Wilderness Multi-Gen Persistence & Speed Margin (`Gate 7: 0/10`, `15.79 µs/at`; `Gate 4: 14.99 µs/at` tight):* Agents survive ~550t on average (~1.15 seasonal years) without sustaining multi-winter survival over 3,600 ticks, and Wilderness CPU speed still needs ~2–3 µs/at headroom below `15.0`.
-   - *Grounded Communication (`Crisis MI = 0.00149 bits`, `NULL`; `full` `80.2t` vs `no_signals` `141.8t`):* `full` cleanly outperforms `no_cue_stream`, `no_marks`, and `no_habits`, yet the 3 vocalization options still carry a large action-space exploration tax when speakers have no grounded reciprocal incentive.
+1. **Both Wilderness speed gates now clear `< 15.0 µs/at` (`13.50 µs/at` Gate 4, `14.81 µs/at` Gate 7, `4.04 µs/at` adapter):** Ring-ordered zero-sort perception (`-27%` adapter cost) + 6-bucket concept indexing restored comfortable speed headroom while keeping **7/8 v2 gates PASS**.
+2. **Object-transformation causality works cleanly in isolation (`57/57` tests) and raises Wilderness routine firing (`3,868 vs 3,415`), yet Wilderness Multi-Gen STILL dies out (`0/10`):** That is a decisive scientific diagnostic! Even with 3-step `Approach -> Harvest -> Eat` planning and `548t` survival (91% of Phase 1's `600t`), v2 populations still cannot sustain multi-winter turnover (`83` births, `max_gen=2`), pointing directly to **infancy wandering / early-life & winter survival dynamics** (newborns facing 35–48 raw options wander away from nursing parents before learning to eat or stay warm) rather than shallow rollout alone.
+3. **Grounded communication remains `NULL` (`Crisis MI = 0.00081 bits`, `full` `73.2t` vs `no_signals` `121.0t`):** `CrisisFrontierEnv`'s acoustic channel currently strips source location, making calls information-theoretically ungroundable across 3 rotating ridges while the 2 vocalization options impose a heavy exploration tax.
 
 ---
 
-## 3. Forward Roadmap — Phase 3: Temporal Skills, Grounded Communication & Cultural Divergence
+## 3. Forward Roadmap — Closing the Gap to `BIBLE.md`
 
-> Phases 3.1 & 3.2 are **complete & verified**; Phase 3.3 remains **roadmap only**. Every step obeys [BIBLE.md](BIBLE.md): zero social rules, zero domain hacks in `mind_core/src/v2/`, pre-committed gates, matched-seed ablations, honest reporting.
+> Phases 3.1–3.3 are **complete & verified**; Phases 3.4 & 4 remain **roadmap only**. Every step obeys [BIBLE.md](BIBLE.md): zero social rules, zero domain hacks in `mind_core/src/v2/`, pre-committed gates, matched-seed ablations, honest reporting.
 
 ### Phase 3.1 — Decoupled Communication Stream & Multi-Step Routine Chunks *(COMPLETE — `04d0b20`)*
 - Delivered decoupled `ambient_cues[8]`, gated ON/OFF contrast `CueStream`, direct-indexed self-loop attenuation, and progressive `2..=4` step System 1 `RoutineChunk`s (`51/51` tests PASS, `6/8` gates PASS).
 
-### Phase 3.2 — Competence & Reliability in Face Models + Multi-Step Youth Imitation *(COMPLETE — see Section 1 ledger)*
-- Delivered `FaceModel` observed competence & speaker signal reliability, competence-gated 2-step youth routine scaffolding with mandatory self-verification, hot-path vectorization & bitmask gating, and routine tiebreaker fix (`54/54` tests PASS, **`7/8` gates PASS**: Gates 1, 2, 3, 4, 5, 6, 8 PASS; Gate 7 FAIL).
+### Phase 3.2 — Competence & Reliability in Face Models + Multi-Step Youth Imitation *(COMPLETE — `26510ed`)*
+- Delivered `FaceModel` observed competence & speaker signal reliability, competence-gated 2-step youth routine scaffolding with mandatory self-verification, hot-path vectorization & bitmask gating, and routine tiebreaker fix (`54/54` tests PASS, `7/8` gates PASS).
 
-### Phase 3.3 — Cultural Divergence, Wilderness Persistence & Long-Horizon Stress Tests
-- **Multi-biome / isolated-cohort experiments:** run the exact same `MacroHumanMind` in isolated populations with identical DNA facing contrasting climates/scarcities, then migrate or merge them to test whether distinct "second nature" cultures emerge and interact.
-- **Wilderness speed headroom & multi-winter diagnosis:** recover `2–3 µs/at` headroom below `15.0` on Gate 4 & Gate 7 and diagnose why Wilderness Multi-Gen populations still die out across 7.5 winters.
-- **Long-horizon replay analysis:** export 100+ generation runs via `--export-replay` and inspect live cultural/lineage divergence in `v2_replay_viewer.html`.
+### Phase 3.3 — Object-Transformation Causality, Multi-Hop Rollout & Wilderness Speed *(COMPLETE — see Section 1 ledger)*
+- Delivered 6-bucket concept lookup, stationary object-transformation causality (`pred_spawned_concept`), cycle-free multi-hop `self_proto` rollout, and ring-ordered zero-sort Wilderness perception (`57/57` tests PASS, `7/8` gates PASS, Gate 4 `13.50 µs/at` & Gate 7 speed `14.81 µs/at < 15.0`).
+
+### Phase 3.4 (Milestone B) — Two-Ear Acoustic Directionality, Infancy/Winter Diagnosis & Grounded Communication
+- **Nature (`crisis_world.rs`, `macro_arena.rs`, `wilderness.rs`):** Pure two-ear acoustic directionality (encode sound source location/sector in `ambient_cues` — e.g. `CrisisFrontierEnv` `ambient_cues[0..6]` = 2 tokens × 3 exposed ridges + `ambient_cues[6..8]` = 2 cave marks; zero social rules).
+- **Mind (`macro_mind.rs`):** Survival-deficit self-loop guard (prevent proven zero-effect targetless self-loops from outscoring movement when energy/integrity is declining) + diagnose/fix Wilderness infancy wandering & multi-winter collapse (targeting Gate 7 persistence `>= 2/10` → 8/8 gates).
+
+### Phase 4 (Milestone C) — Cultural Divergence, 50–100 Gen Worlds & Emergent Social Audit
+- **Gate 9 (`--suite v2-culture`):** Isolated cohorts with identical DNA and `MacroHumanMind` in contrasting ecological niches, measuring behavioral Jensen-Shannon divergence of verb/routine distributions and learned salience vectors, followed by migration/merge shock & hybrid tradition tracking.
+- **Long-horizon replay analysis:** Export 50–100+ generation Wilderness & Arena runs via `--export-replay` and inspect live lineage, craft-chain, and cultural divergence in `v2_replay_viewer.html`.
 
 ---
 
@@ -234,8 +255,8 @@
 
 When picking this project back up in a new session:
 1. Read `BIBLE.md` and `plan.md` first.
-2. Run `cargo test --workspace` (expect **54/54 PASS**, zero warnings, First Rule audit & zero-domain-import audit clean).
+2. Run `cargo test --workspace` (expect **57/57 PASS**, zero warnings, First Rule audit & zero-domain-import audit clean).
 3. Run `cargo run --release -p sim_runner -- --bench-speed --suite v2 --seeds 10` (or add `--export-replay path.json` to load fresh runs in `v2_replay_viewer.html`).
-4. Pick up at **Phase 3.3** above — pre-commit exact success gates before editing any code.
+4. Pick up at **Phase 3.4 (Milestone B)** above — pre-commit exact success gates before editing any code.
 5. Phase 1 baseline commands (`--bench-speed`, `--suite layer1`, `--suite layer5`) remain intact as untouched controls.
 6. Remember to stay honest: never add social rules or domain hacks to `mind_core/src/v2/`, and always report `PASS`/`NULL`/`FAIL` plainly.

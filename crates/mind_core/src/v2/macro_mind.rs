@@ -39,6 +39,7 @@ pub struct MacroMindConfig {
     pub enable_social_obs: bool,
     pub enable_face_models: bool,
     pub enable_salience: bool,
+    pub enable_spawn_causality: bool,
 }
 
 impl Default for MacroMindConfig {
@@ -50,6 +51,7 @@ impl Default for MacroMindConfig {
             enable_social_obs: true,
             enable_face_models: true,
             enable_salience: true,
+            enable_spawn_causality: true,
         }
     }
 }
@@ -79,6 +81,10 @@ struct CausalEntry {
     pred_next_self_proto: u16,
     /// Positive when this action moved closer to the target entity, negative when farther.
     pred_closer: f32,
+    /// Contact/near entity concept newly spawned or transformed by this action (0 = none).
+    pred_spawned_concept: u16,
+    /// Confidence EMA in [0.0, 1.0] that this action reliably yields `pred_spawned_concept`.
+    spawn_conf: f32,
     uncertainty: f32,
     uses: u32,
     freshness: f32,
@@ -240,6 +246,9 @@ pub struct MacroHumanMind {
     prev_target_handle: Option<usize>,
     prev_target_identity: u64,
     prev_target_dist: f32,
+    /// Pre-action nearby inanimate entity handles (`dist_band <= 1`) for object-transformation detection.
+    prev_near_handles: [usize; 12],
+    prev_near_len: u8,
     // Cognitive state & telemetry
     surprise_ema: f32,
     habit_fires: u64,
@@ -318,6 +327,8 @@ impl MacroHumanMind {
             prev_target_handle: None,
             prev_target_identity: 0,
             prev_target_dist: 1.0,
+            prev_near_handles: [0; 12],
+            prev_near_len: 0,
             surprise_ema: 0.12,
             habit_fires: 0,
             routine_fires: 0,
@@ -597,8 +608,56 @@ impl MacroHumanMind {
         None
     }
 
-    /// Populates both rollout value caches in a single linear pass over `self.models` per decision.
-    fn populate_rollout_caches(&mut self, needs: [f32; 5]) {
+    #[inline]
+    fn cache_concept_val(&mut self, gen: u32, tc: u16, v: f32) {
+        if tc == 0 {
+            return;
+        }
+        let mut slot = (tc as usize).wrapping_mul(31) & VAL_CACHE_MASK;
+        for _ in 0..VAL_CACHE_CAP {
+            let entry = &mut self.concept_val_cache[slot];
+            if entry.0 != gen {
+                *entry = (gen, tc, v.max(0.0), v.min(0.0));
+                return;
+            }
+            if entry.1 == tc {
+                if v > entry.2 {
+                    entry.2 = v;
+                }
+                if v < entry.3 {
+                    entry.3 = v;
+                }
+                return;
+            }
+            slot = (slot + 1) & VAL_CACHE_MASK;
+        }
+    }
+
+    #[inline]
+    fn cache_self_val(&mut self, gen: u32, sp: u16, v: f32) {
+        if sp == 0 || v <= 0.0 {
+            return;
+        }
+        let mut slot = (sp as usize).wrapping_mul(17) & SELF_VAL_CACHE_MASK;
+        for _ in 0..SELF_VAL_CACHE_CAP {
+            let entry = &mut self.self_val_cache[slot];
+            if entry.0 != gen {
+                *entry = (gen, sp, v);
+                return;
+            }
+            if entry.1 == sp {
+                if v > entry.2 {
+                    entry.2 = v;
+                }
+                return;
+            }
+            slot = (slot + 1) & SELF_VAL_CACHE_MASK;
+        }
+    }
+
+    /// Populates rollout value caches with 1-step values, object-transformation propagation
+    /// (`pred_spawned_concept`), and cycle-free multi-hop `self_proto` value relaxation.
+    fn populate_rollout_caches(&mut self, cur_self_proto: u16, needs: [f32; 5]) {
         self.val_cache_gen = self.val_cache_gen.wrapping_add(1);
         if self.val_cache_gen == 0 {
             self.concept_val_cache.fill((0, 0, 0.0, 0.0));
@@ -606,46 +665,86 @@ impl MacroHumanMind {
             self.val_cache_gen = 1;
         }
         let gen = self.val_cache_gen;
-        for m in &self.models {
+        let n_models = self.models.len();
+
+        // Pass 1: 1-step immediate + delayed credit values; collect only sparse spawn/transition indices.
+        let mut spawn_idxs = [0u16; 64];
+        let mut n_spawn = 0usize;
+        let mut trans_idxs = [0u16; 64];
+        let mut n_trans = 0usize;
+        for idx in 0..n_models {
+            let m = self.models[idx];
             let v = Self::value_of_delta(m.pred_homeo_delta, m.pred_social_delta, needs)
                 + m.delayed_bonus * 0.55;
-            let tc = m.key.target_concept;
-            if tc != 0 {
-                let mut slot = (tc as usize).wrapping_mul(31) & VAL_CACHE_MASK;
-                for _ in 0..VAL_CACHE_CAP {
-                    let entry = &mut self.concept_val_cache[slot];
-                    if entry.0 != gen {
-                        *entry = (gen, tc, v.max(0.0), v.min(0.0));
-                        break;
+            if m.key.target_concept != 0 {
+                self.cache_concept_val(gen, m.key.target_concept, v);
+            }
+            if m.key.self_proto != 0 && v > 0.0 {
+                self.cache_self_val(gen, m.key.self_proto, v);
+            }
+            if self.config.enable_spawn_causality
+                && m.pred_spawned_concept != 0
+                && m.spawn_conf >= 0.30
+                && n_spawn < spawn_idxs.len()
+            {
+                spawn_idxs[n_spawn] = idx as u16;
+                n_spawn += 1;
+            }
+            // Only collect non-cyclic transitions that do not loop back into `cur_self_proto`.
+            if m.pred_next_self_proto != 0
+                && m.pred_next_self_proto != m.key.self_proto
+                && m.pred_next_self_proto != cur_self_proto
+                && m.key.self_proto != cur_self_proto
+                && n_trans < trans_idxs.len()
+            {
+                trans_idxs[n_trans] = idx as u16;
+                n_trans += 1;
+            }
+        }
+
+        // Pass 2: Object-transformation causality propagation (e.g., Approach(A) -> Act(A) -> Use(B)).
+        for &raw_idx in &spawn_idxs[..n_spawn] {
+            let m = self.models[raw_idx as usize];
+            let (sp_pos, _) = self.best_value_at_concept_cached(m.pred_spawned_concept);
+            if sp_pos > 0.02 {
+                let imm = Self::value_of_delta(m.pred_homeo_delta, m.pred_social_delta, needs)
+                    + m.delayed_bonus * 0.55;
+                let eff = imm + 0.62 * m.spawn_conf * sp_pos;
+                if eff > 0.02 {
+                    if m.key.target_concept != 0 {
+                        self.cache_concept_val(gen, m.key.target_concept, eff);
                     }
-                    if entry.1 == tc {
-                        if v > entry.2 {
-                            entry.2 = v;
-                        }
-                        if v < entry.3 {
-                            entry.3 = v;
-                        }
-                        break;
+                    if m.key.self_proto != 0 {
+                        self.cache_self_val(gen, m.key.self_proto, eff);
                     }
-                    slot = (slot + 1) & VAL_CACHE_MASK;
                 }
             }
-            let sp = m.key.self_proto;
-            if sp != 0 {
-                let mut slot = (sp as usize).wrapping_mul(17) & SELF_VAL_CACHE_MASK;
-                for _ in 0..SELF_VAL_CACHE_CAP {
-                    let entry = &mut self.self_val_cache[slot];
-                    if entry.0 != gen {
-                        *entry = (gen, sp, v.max(0.0));
-                        break;
+        }
+
+        // Pass 3: Cycle-free uphill `self_proto` relaxation (2 hops max, never routing back through cur_self_proto).
+        if n_trans > 0 {
+            for _hop in 0..2 {
+                let mut changed = false;
+                for &raw_idx in &trans_idxs[..n_trans] {
+                    let m = self.models[raw_idx as usize];
+                    let next_v = self.best_value_at_self_proto_cached(m.pred_next_self_proto);
+                    if next_v <= 0.02 {
+                        continue;
                     }
-                    if entry.1 == sp {
-                        if v > entry.2 {
-                            entry.2 = v;
+                    let imm = Self::value_of_delta(m.pred_homeo_delta, m.pred_social_delta, needs)
+                        + m.delayed_bonus * 0.55;
+                    let cand = imm + 0.58 * next_v;
+                    let prev = self.best_value_at_self_proto_cached(m.key.self_proto);
+                    if cand > prev + 0.04 {
+                        self.cache_self_val(gen, m.key.self_proto, cand);
+                        if m.key.target_concept != 0 {
+                            self.cache_concept_val(gen, m.key.target_concept, cand);
                         }
-                        break;
+                        changed = true;
                     }
-                    slot = (slot + 1) & SELF_VAL_CACHE_MASK;
+                }
+                if !changed {
+                    break;
                 }
             }
         }
@@ -745,6 +844,7 @@ impl MacroHumanMind {
         social_d: f32,
         next_self_proto: u16,
         closer_delta: f32,
+        spawned_concept: u16,
         plasticity: f32,
     ) -> (f32, u32, f32) {
         let lr_base = 0.14 + 0.34 * plasticity;
@@ -768,6 +868,23 @@ impl MacroHumanMind {
                 m.pred_social_delta = m.pred_social_delta * (1.0 - lr) + social_d * lr;
                 m.pred_next_self_proto = next_self_proto;
                 m.pred_closer = m.pred_closer * (1.0 - lr) + closer_delta * lr;
+                if spawned_concept != 0 && spawned_concept != key.target_concept {
+                    if m.pred_spawned_concept == spawned_concept || m.pred_spawned_concept == 0 {
+                        m.pred_spawned_concept = spawned_concept;
+                        m.spawn_conf = (m.spawn_conf * 0.65 + 0.35).clamp(0.0, 1.0);
+                    } else if m.spawn_conf < 0.35 {
+                        m.pred_spawned_concept = spawned_concept;
+                        m.spawn_conf = 0.35;
+                    } else {
+                        m.spawn_conf = (m.spawn_conf * 0.80).max(0.0);
+                    }
+                } else if m.pred_spawned_concept != 0 {
+                    m.spawn_conf *= 0.84;
+                    if m.spawn_conf < 0.10 {
+                        m.pred_spawned_concept = 0;
+                        m.spawn_conf = 0.0;
+                    }
+                }
                 m.uncertainty = (m.uncertainty * 0.72 + err.clamp(0.0, 1.0) * 0.28).clamp(0.02, 1.0);
                 m.uses = m.uses.saturating_add(1);
                 m.freshness = (m.freshness + 0.18).min(1.0);
@@ -797,6 +914,11 @@ impl MacroHumanMind {
         } else {
             false
         };
+        let valid_spawn = if spawned_concept != 0 && spawned_concept != key.target_concept {
+            spawned_concept
+        } else {
+            0
+        };
         let new_idx = self.models.len();
         self.models.push(CausalEntry {
             key,
@@ -805,6 +927,8 @@ impl MacroHumanMind {
             delayed_bonus: 0.0,
             pred_next_self_proto: next_self_proto,
             pred_closer: closer_delta,
+            pred_spawned_concept: valid_spawn,
+            spawn_conf: if valid_spawn != 0 { 0.45 } else { 0.0 },
             uncertainty: 0.45,
             uses: 1,
             freshness: 0.85,
@@ -1469,6 +1593,8 @@ impl MacroHumanMind {
                                     delayed_bonus: 0.0,
                                     pred_next_self_proto: next_self_proto,
                                     pred_closer: 0.0,
+                                    pred_spawned_concept: 0,
+                                    spawn_conf: 0.0,
                                     uncertainty: 0.82,
                                     uses: 0,
                                     freshness: 0.45 + 0.25 * plasticity,
@@ -1512,6 +1638,8 @@ impl MacroHumanMind {
                                                 delayed_bonus: (prior_boost * 0.8).clamp(0.02, 0.12),
                                                 pred_next_self_proto: next_self_proto,
                                                 pred_closer: 0.0,
+                                                pred_spawned_concept: 0,
+                                                spawn_conf: 0.0,
                                                 uncertainty: 0.82,
                                                 uses: 0,
                                                 freshness: 0.45 + 0.20 * plasticity,
@@ -1571,6 +1699,14 @@ impl MacroHumanMind {
                 if m.key.target_concept == old_id {
                     m.key.target_concept = keep_id;
                 }
+                if m.pred_spawned_concept == old_id {
+                    if keep_id == m.key.target_concept {
+                        m.pred_spawned_concept = 0;
+                        m.spawn_conf = 0.0;
+                    } else {
+                        m.pred_spawned_concept = keep_id;
+                    }
+                }
             }
             for h in &mut self.habits {
                 if h.target_concept == old_id {
@@ -1625,6 +1761,13 @@ impl MacroHumanMind {
                     keep.delayed_bonus =
                         (keep.delayed_bonus * wa + other.delayed_bonus * wb) * inv;
                     keep.pred_closer = (keep.pred_closer * wa + other.pred_closer * wb) * inv;
+                    if other.pred_spawned_concept != 0
+                        && other.pred_spawned_concept != keep.key.target_concept
+                        && (keep.pred_spawned_concept == 0 || other.spawn_conf > keep.spawn_conf)
+                    {
+                        keep.pred_spawned_concept = other.pred_spawned_concept;
+                        keep.spawn_conf = other.spawn_conf;
+                    }
                     keep.uses = keep.uses.saturating_add(other.uses);
                     keep.freshness = keep.freshness.max(other.freshness);
                     self.models[i] = keep;
@@ -2041,10 +2184,10 @@ impl UniversalMind for MacroHumanMind {
             }
         }
 
-        // --- SYSTEM 2: Deliberative World Model (Cached 1-2 Step Rollout + Episodic Caution + Gated Cues) ---
+        // --- SYSTEM 2: Deliberative World Model (Cached Multi-Hop Rollout + Episodic Caution + Gated Cues) ---
         if chosen_idx.is_none() {
             self.deliberate_fires += 1;
-            self.populate_rollout_caches(needs);
+            self.populate_rollout_caches(self_proto, needs);
 
             // Exploration bonus rises with curiosity, surprise, and youth plasticity; drops with acute fear/injury.
             let injury_caution = (1.0 - (0.85 - obs.homeostasis[2]).max(0.0) * 1.4).clamp(0.22, 1.0);
@@ -2068,6 +2211,9 @@ impl UniversalMind for MacroHumanMind {
                 let t_cid = target_slot_usize
                     .and_then(|s| self.entity_concepts_buf.get(s).copied())
                     .unwrap_or(0);
+                let twin_id = target_slot_usize
+                    .and_then(|s| self.entity_twin_buf.get(s).copied())
+                    .unwrap_or(0);
                 let pb = Self::param_bucket(*opt);
                 let key = ModelKey {
                     self_proto,
@@ -2085,25 +2231,33 @@ impl UniversalMind for MacroHumanMind {
                                 + m.delayed_bonus * 0.55;
                         let mut roll = 0.0f32;
 
-                        // 2-step rollout A: self-state transition (O(1) cached).
+                        // Multi-hop rollout A: self-state transition (O(1) cached, cycle-free).
                         if m.pred_next_self_proto != 0 && m.pred_next_self_proto != self_proto {
                             let next_v =
                                 self.best_value_at_self_proto_cached(m.pred_next_self_proto);
                             roll = roll.max(0.55 * next_v);
                         }
 
-                        // 2-step rollout B: distance transition toward/away from an entity concept (O(1) cached).
-                        if let Some(slot_u) = target_slot_usize {
-                            let twin_id = self.entity_twin_buf.get(slot_u).copied().unwrap_or(0);
-                            if twin_id != 0 {
-                                if m.pred_closer > 0.04 {
-                                    let (best_pos, _) = self.best_value_at_concept_cached(twin_id);
-                                    roll = roll.max(0.68 * best_pos);
-                                } else if m.pred_closer < -0.04 {
-                                    let (_, worst_neg) =
-                                        self.best_value_at_concept_cached(twin_id);
-                                    roll = roll.max(0.55 * (-worst_neg));
-                                }
+                        // Multi-hop rollout B: distance transition toward/away from an entity concept (O(1) cached).
+                        if twin_id != 0 {
+                            if m.pred_closer > 0.04 {
+                                let (best_pos, _) = self.best_value_at_concept_cached(twin_id);
+                                roll = roll.max(0.68 * best_pos);
+                            } else if m.pred_closer < -0.04 {
+                                let (_, worst_neg) = self.best_value_at_concept_cached(twin_id);
+                                roll = roll.max(0.55 * (-worst_neg));
+                            }
+                        }
+
+                        // Multi-hop rollout C: object-transformation causality (O(1) cached).
+                        if self.config.enable_spawn_causality
+                            && m.pred_spawned_concept != 0
+                            && m.spawn_conf >= 0.30
+                        {
+                            let (sp_pos, _) =
+                                self.best_value_at_concept_cached(m.pred_spawned_concept);
+                            if sp_pos > 0.02 {
+                                roll = roll.max(0.62 * m.spawn_conf * sp_pos);
                             }
                         }
 
@@ -2233,6 +2387,17 @@ impl UniversalMind for MacroHumanMind {
         self.prev_target_handle = target_ent.map(|e| e.handle);
         self.prev_target_identity = target_ent.map(|e| e.identity).unwrap_or(0);
         self.prev_target_dist = target_ent.map(|e| e.dist_norm).unwrap_or(1.0);
+        self.prev_near_len = 0;
+        if self.config.enable_spawn_causality && t_cid != 0 && !self.prev_target_is_agent {
+            let mut n = 0usize;
+            for e in &obs.entities {
+                if !e.is_agent && dist_band(e.dist_norm) <= 1 && n < self.prev_near_handles.len() {
+                    self.prev_near_handles[n] = e.handle;
+                    n += 1;
+                }
+            }
+            self.prev_near_len = n as u8;
+        }
         self.has_prev = true;
 
         oi
@@ -2288,6 +2453,68 @@ impl UniversalMind for MacroHumanMind {
             }
         }
 
+        // 2B. Object-transformation causality: detect newly spawned inanimate entity (novel handle)
+        // or genuine same-handle physical transformation (feature shift > 0.04) after stationary action.
+        let mut spawned_concept = 0u16;
+        if self.config.enable_spawn_causality
+            && self.prev_key.target_concept != 0
+            && !self.prev_target_is_agent
+            && closer_delta.abs() < 0.05
+        {
+            let prev_len = self.prev_near_len as usize;
+            let prev_slice = &self.prev_near_handles[..prev_len];
+            let mut best_band = 2u8;
+            let mut best_idx: Option<usize> = None;
+            for (ei, e) in next.entities.iter().enumerate() {
+                if e.is_agent {
+                    continue;
+                }
+                let band = dist_band(e.dist_norm);
+                if band > 1 {
+                    continue;
+                }
+                if !prev_slice.contains(&e.handle) && band < best_band {
+                    best_band = band;
+                    best_idx = Some(ei);
+                    if band == 0 {
+                        break;
+                    }
+                }
+            }
+            if let Some(ei) = best_idx {
+                let ent = &next.entities[ei];
+                let cid = if best_band == 0 {
+                    self.concepts
+                        .classify_or_mint_entity(ent, &self.salience, plasticity)
+                } else {
+                    self.concepts
+                        .lookup_contact_twin(ent, &self.salience)
+                        .unwrap_or_else(|| {
+                            self.concepts
+                                .classify_or_mint_entity(ent, &self.salience, plasticity)
+                        })
+                };
+                if cid != self.prev_key.target_concept {
+                    spawned_concept = cid;
+                }
+            } else if let (Some(th), Some(ref prev_f)) =
+                (self.prev_target_handle, self.prev_target_feat)
+            {
+                if let Some(ent) = next.entities.iter().find(|e| e.handle == th && !e.is_agent) {
+                    if dist_band(ent.dist_norm) <= 1
+                        && self.salience.entity_dist_sq(prev_f, &ent.features) > 0.04
+                    {
+                        let cid = self
+                            .concepts
+                            .classify_or_mint_entity(ent, &self.salience, plasticity);
+                        if cid != self.prev_key.target_concept {
+                            spawned_concept = cid;
+                        }
+                    }
+                }
+            }
+        }
+
         // 3. Update face expectation models & detect social expectation violation.
         let mut face_surprise = 0.0f32;
         if next.last_contact_harm_id != 0 {
@@ -2321,6 +2548,7 @@ impl UniversalMind for MacroHumanMind {
             social_d,
             next_self_proto,
             closer_delta,
+            spawned_concept,
             plasticity,
         );
         // Outcome-driven concept splitting when a subtype near a cluster edge yields sharply conflicting outcome.
@@ -2345,6 +2573,7 @@ impl UniversalMind for MacroHumanMind {
                         social_d,
                         next_self_proto,
                         closer_delta,
+                        spawned_concept,
                         plasticity,
                     );
                 }
@@ -2503,12 +2732,18 @@ impl UniversalMind for MacroHumanMind {
     fn telemetry(&self) -> UniversalMindTelemetry {
         let faces_known = self.faces.iter().filter(|f| f.identity != 0).count();
         let active_gated_cues = self.cue_gate.iter().filter(|&&g| g > 0.10).count();
+        let spawn_links_active = self
+            .models
+            .iter()
+            .filter(|m| m.pred_spawned_concept != 0 && m.spawn_conf >= 0.25)
+            .count();
         UniversalMindTelemetry {
             concepts_active: self.concepts.entities.len(),
             self_protos_active: self.concepts.self_protos.len(),
             models_active: self.models.len(),
             habits_active: self.habits.len(),
             routines_active: self.routines.len(),
+            spawn_links_active,
             active_gated_cues,
             faces_known,
             habit_fires: self.habit_fires,

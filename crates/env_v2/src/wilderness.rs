@@ -6,7 +6,7 @@ use mind_core::v2::{
     ActionOption, PerceivedEntity, UniversalObservation, CUE_DIM, ENTITY_FEAT_DIM, SIGNAL_DIM,
 };
 use mind_core::FeelingSignals;
-use world_core::scales::{CHILDHOOD_TICKS, DAY_TICKS, LIFT_RATIO, YEAR_TICKS};
+use world_core::scales::{CHILDHOOD_TICKS, LIFT_RATIO};
 use world_core::{MatterKind, MatterObject, World, WorldAction};
 
 pub const VIEW_RADIUS: usize = 4;
@@ -97,8 +97,6 @@ impl WildernessAdapter {
                     None
                 }
             });
-        let season_phase = ((world.tick % YEAR_TICKS as u64) as f32) / YEAR_TICKS as f32;
-        let day_phase = ((world.tick % DAY_TICKS as u64) as f32) / DAY_TICKS as f32;
 
         let mut heard_tok1 = 0.0f32;
         let mut heard_tok2 = 0.0f32;
@@ -175,16 +173,17 @@ impl WildernessAdapter {
             });
         }
 
-        // 2. Two-pass concentric scan for nearby matter (guarantees own + adjacent tiles are always visible).
-        let mut matter_candidates = [(0usize, 0usize, 0i8, 0i8); 32];
+        // 2. Ring-ordered early-stop scan for nearby matter (d = 0, 1, 2..=VIEW_RADIUS, cap 10, zero sort).
+        const MAX_MATTER: usize = 10;
+        let mut matter_candidates = [(0usize, 0usize, 0i8, 0i8); MAX_MATTER];
         let mut n_mat = 0usize;
         let w = world.width;
         let h = world.height;
         let mut local_mark1 = 0.0f32;
         let mut local_mark2 = 0.0f32;
 
-        // Pass 1a: exact tile (bx, by), up to 4 living objects.
-        let mut pushed = 0usize;
+        // Ring 0: exact tile (bx, by), up to 4 living objects.
+        let mut pushed0 = 0usize;
         for &oidx in &world.tiles[by * w + bx].objects {
             let obj = &world.objects[oidx];
             if obj.alive {
@@ -195,82 +194,108 @@ impl WildernessAdapter {
                         local_mark1 = local_mark1.max(obj.marks.clarity);
                     }
                 }
-                matter_candidates[n_mat] = (0, oidx, 0, 0);
-                n_mat += 1;
-                pushed += 1;
-                if pushed >= 4 || n_mat >= 32 {
-                    break;
+                if n_mat < MAX_MATTER && pushed0 < 4 {
+                    matter_candidates[n_mat] = (0, oidx, 0, 0);
+                    n_mat += 1;
+                    pushed0 += 1;
                 }
             }
         }
-        // Pass 1b: adjacent ring d == 1, up to 2 objects per tile.
-        let i_min_x = bx.saturating_sub(1);
-        let i_max_x = (bx + 1).min(w - 1);
-        let i_min_y = by.saturating_sub(1);
-        let i_max_y = (by + 1).min(h - 1);
-        'inner: for ty in i_min_y..=i_max_y {
-            let row = ty * w;
-            for tx in i_min_x..=i_max_x {
-                if tx == bx && ty == by {
-                    continue;
-                }
-                let mut tp = 0usize;
-                for &oidx in &world.tiles[row + tx].objects {
-                    if world.objects[oidx].alive {
-                        matter_candidates[n_mat] = (
-                            1,
-                            oidx,
-                            (tx as i32 - bx as i32) as i8,
-                            (ty as i32 - by as i32) as i8,
-                        );
-                        n_mat += 1;
-                        tp += 1;
-                        if n_mat >= 32 {
-                            break 'inner;
-                        }
-                        if tp >= 2 {
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        // Pass 2: outer rings d = 2..=VIEW_RADIUS (1 object per tile until n_mat == 32 or 24 on outcome pass).
-        let outer_cap = if build_options { 32 } else { 24 };
-        if n_mat < outer_cap {
-            let o_min_x = bx.saturating_sub(VIEW_RADIUS);
-            let o_max_x = (bx + VIEW_RADIUS).min(w - 1);
-            let o_min_y = by.saturating_sub(VIEW_RADIUS);
-            let o_max_y = (by + VIEW_RADIUS).min(h - 1);
-            'outer: for ty in o_min_y..=o_max_y {
+
+        // Ring 1: adjacent 8 neighbors (up to 2 objects per tile), breaking immediately at MAX_MATTER.
+        if n_mat < MAX_MATTER {
+            let i_min_x = bx.saturating_sub(1);
+            let i_max_x = (bx + 1).min(w - 1);
+            let i_min_y = by.saturating_sub(1);
+            let i_max_y = (by + 1).min(h - 1);
+            'ring1: for ty in i_min_y..=i_max_y {
                 let row = ty * w;
-                let dy_abs = ty.abs_diff(by);
-                for tx in o_min_x..=o_max_x {
-                    let d = tx.abs_diff(bx).max(dy_abs);
-                    if d < 2 {
+                let dy = (ty as i32 - by as i32) as i8;
+                for tx in i_min_x..=i_max_x {
+                    if tx == bx && ty == by {
                         continue;
                     }
+                    let dx = (tx as i32 - bx as i32) as i8;
+                    let mut tp = 0usize;
                     for &oidx in &world.tiles[row + tx].objects {
                         if world.objects[oidx].alive {
-                            matter_candidates[n_mat] = (
-                                d,
-                                oidx,
-                                (tx as i32 - bx as i32) as i8,
-                                (ty as i32 - by as i32) as i8,
-                            );
+                            matter_candidates[n_mat] = (1, oidx, dx, dy);
                             n_mat += 1;
-                            if n_mat >= outer_cap {
-                                break 'outer;
+                            tp += 1;
+                            if n_mat >= MAX_MATTER {
+                                break 'ring1;
                             }
-                            break;
+                            if tp >= 2 {
+                                break;
+                            }
                         }
                     }
                 }
             }
         }
-        let mat_slice = &mut matter_candidates[..n_mat];
-        mat_slice.sort_unstable_by_key(|&(d, _, _, _)| d);
-        for &(d, oidx, dx, dy) in mat_slice.iter().take(10) {
+
+        // Outer perimeter rings r = 2..=VIEW_RADIUS: walk only the Chebyshev ring perimeter,
+        // taking at most 1 living object per tile and stopping as soon as MAX_MATTER is reached.
+        if n_mat < MAX_MATTER {
+            let bx_i = bx as i32;
+            let by_i = by as i32;
+            let w_i = w as i32;
+            let h_i = h as i32;
+            'rings: for r in 2..=(VIEW_RADIUS as i32) {
+                let r_u = r as usize;
+                let min_x = (bx_i - r).max(0);
+                let max_x = (bx_i + r).min(w_i - 1);
+                let min_y = (by_i - r).max(0);
+                let max_y = (by_i + r).min(h_i - 1);
+                // Top and bottom edges of ring r
+                for &ty_i in &[by_i - r, by_i + r] {
+                    if ty_i < 0 || ty_i >= h_i {
+                        continue;
+                    }
+                    let row = (ty_i as usize) * w;
+                    let dy = (ty_i - by_i) as i8;
+                    for tx_i in min_x..=max_x {
+                        for &oidx in &world.tiles[row + (tx_i as usize)].objects {
+                            if world.objects[oidx].alive {
+                                matter_candidates[n_mat] = (r_u, oidx, (tx_i - bx_i) as i8, dy);
+                                n_mat += 1;
+                                if n_mat >= MAX_MATTER {
+                                    break 'rings;
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }
+                // Left and right edges of ring r (excluding corners already scanned)
+                let inner_min_y = min_y.max(by_i - r + 1);
+                let inner_max_y = max_y.min(by_i + r - 1);
+                if inner_min_y <= inner_max_y {
+                    for &tx_i in &[bx_i - r, bx_i + r] {
+                        if tx_i < 0 || tx_i >= w_i {
+                            continue;
+                        }
+                        let tx_u = tx_i as usize;
+                        let dx = (tx_i - bx_i) as i8;
+                        for ty_i in inner_min_y..=inner_max_y {
+                            let row = (ty_i as usize) * w;
+                            for &oidx in &world.tiles[row + tx_u].objects {
+                                if world.objects[oidx].alive {
+                                    matter_candidates[n_mat] = (r_u, oidx, dx, (ty_i - by_i) as i8);
+                                    n_mat += 1;
+                                    if n_mat >= MAX_MATTER {
+                                        break 'rings;
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        for &(d, oidx, dx, dy) in &matter_candidates[..n_mat] {
             let obj = &world.objects[oidx];
             out.entities.push(PerceivedEntity {
                 handle: oidx,
@@ -299,8 +324,8 @@ impl WildernessAdapter {
             carry_feats.map(|p| p.temperature).unwrap_or(0.0),
             tile.temp,
             tile.shelter,
-            season_phase,
-            day_phase,
+            0.0,
+            0.0,
             0.0,
         ];
         out.ambient_cues = [0.0; CUE_DIM];
