@@ -1,7 +1,7 @@
 # plan.md — Living Master Roadmap & Honest Ledger
 
 > See [BIBLE.md](BIBLE.md) for the non-negotiable First Rule, Mill Principle, architecture boundaries, and scientific honesty contract.
-> **Repository:** `https://github.com/bungerz/ag_test_agents.git` (`origin/main`) — Phase 1 (Layers 0–5, `2e92c7d`) and Phase 2 (Macro-Human v2: 2.0 + 2.1 + 2.2 + 2.3 + 2.4) complete. Phase 3.1 finished: 4 gates PASS, 1 NULL, 2 FAIL.
+> **Repository:** `https://github.com/bungerz/ag_test_agents.git` (`origin/main`) — Phase 1 (Layers 0–5, `2e92c7d`) and Phase 2 (Macro-Human v2: 2.0 + 2.1 + 2.2 + 2.3 + 2.4) complete. Phase 3.1 finished: 4 gates PASS, 1 NULL, 2 FAIL. Phase 3.2 finished: 5 gates PASS, 1 FAIL (worlds still do not last).
 
 ---
 
@@ -267,7 +267,9 @@ Gates 1 and 2 are required, the rest are reported as PASS, NULL or FAIL. "Signif
 
 **The wilderness is the main world.** The other worlds only check that nothing is harmed. Phase 3.1 improved the crisis world a lot while the wilderness got slightly worse.
 
-### Phase 3.2 — People Who Last (APPROVED 2027-01-01, IN PROGRESS)
+### Phase 3.2 — People Who Last (FINISHED: 5 PASS, 1 FAIL)
+> Everything down to "Said in advance" was written and approved **before** any code.
+
 **Goal:** people spare themselves when nothing is lacking and act when something is, without anyone telling them to. Nowhere may the code say "rest".
 
 **Three parts, in this order, one commit each, each with a failing test first:**
@@ -295,6 +297,56 @@ Gates 1 and 2 are required, the rest are reported as PASS, NULL or FAIL. How oft
 
 **Said in advance:** this may fail, because resting has to be nearly complete before worlds last. The body change in C also reaches the Phase 1 minds, so it gets its own field and the old value stays for them. If worlds do last, they get more crowded and may starve together later.
 
+#### Result (fresh seeds `200-219`, run once on `a46a106`)
+
+| # | Gate | Verdict | Measured |
+|---|---|---|---|
+| 1 | Correct | **PASS** | `86/86` tests, no warnings, replay identical, Phase 1 `layer1` and `layer5` unchanged |
+| 2 | Limits | **PASS** | `7.22` and `8.06 µs` per person per tick; before, alternating on the same machine: `7.78` and `8.11` (middle of three runs each) |
+| 3 | People last | **FAIL** | 0 of 200 wilderness worlds over generations, as before |
+| 4 | Nobody grows dull | **PASS** | All four parts hold |
+| 5 | Nothing lost | **PASS** | Alien `20.18×`, wilderness `1.89×`, arena `15.10×`, arena over generations holds, crisis `4.59×` Random |
+| 6 | Every part earns its place | **PASS** | Births per wilderness world: A `+0.9` [+0.0, +1.7], B `+12.4` [+11.5, +13.4], C `+1.0` [+0.3, +1.8]. A and C only just, B clearly |
+
+**Before and after, same fresh worlds (mean difference, 95% range):**
+
+| World | Life | Births per world | Worlds that last | |
+|---|---|---|---|---|
+| Wilderness over generations | `-68.2t` [-76, -60] | `+13.3` [+12.3, +14.3] (`1,475 → 4,135` in all) | 0 → 0 of 200 | mixed: 2.8× the births, longest line 3 → 7 generations, shorter lives |
+| Wilderness | `+12.2t` [+2, +23] | none possible | 6 → 9 of 200 | slightly better |
+| Alien | `+161.9t` [+112, +211] | none possible | 20 → 20 of 20 | better |
+| Crisis | `+23.2t` [+3, +43] | `+8.2` [+2.6, +14.1] | 5 → 9 of 20 | better |
+| Arena over generations | `+28.5t` [+2, +58] | `-3.1` [-5.8, -0.6] | 20 → 20 of 20 | mixed |
+| Arena | `-60.9t` [-105, -16] | none possible | 20 → 20 of 20 | **worse** |
+
+People also became gentler in the arena over generations (strikes `69,154 → 44,659`), but gifts fell too (`44,700 → 26,413`).
+
+#### What was built
+- **A. A full body gains nothing more** (`Body::lacks`). Someone who often ate when full used to unlearn the meal, and did not choose it when hungry again (0 of 200 in the test, now over 170).
+- **B. Doubt decides how much one tries.** A new thing is interesting only as far as getting to know such things makes one less wrong. Where nothing comes of it, or where all is luck, interest fades; it returns when there is something to learn. The wobble shrinks with doubt.
+- **C. Effort is felt.** Losing strength always counts, at the usual inborn weight, and a pressing need drowns it. Curiosity follows the new feeling `newness`, no longer comfort. The Phase 1 minds keep their old `curiosity`.
+
+**Said plainly:**
+- **B was corrected twice before its commit.** The first version followed how *wrong* one is instead of how much one *learns*, so pure luck stayed interesting for ever. It also counted repeated tries as first tries. Tests showed both. The effect in the wilderness was similar before and after the correction (births `+11.7` and `+12.7` per world against part A, development seeds).
+- **B removed fewer hand-set numbers than planned.** The fixed pull of untried things and the fixed wobble are gone for known actions. How strongly curiosity counts at all is still set by hand, and so is what a newborn expects of new things.
+- **Two older tests were rewritten.** The caution test now counts 600 choices instead of 12, at the same bar (83%). The full-body meal test now offers something useful next to the meal, because the mind no longer wobbles between equal options.
+
+#### Honest diagnosis
+1. **People still wear themselves out.** When nothing is lacking they rest `6%` of the time (after part A `4%`, development seeds). The mind now knows more clearly that resting is better, and it does so more often with age: 5% in childhood, 11-19% in the second half of life. But 80% of all calm moments are in the first third of life, and there the pull of curiosity is several times stronger (`0.02` to `0.04`, against `0.003` to `0.006` for resting, development seeds). As the plan demands, nothing was added or tuned after this.
+2. **More births do not make a world last.** There are 2.8× as many, but the newborn die young: 99% of all deaths are still starvation.
+3. **Copying and skills do harm in the wilderness.** Neither was part of this phase. On these same worlds, the mind from before this phase lost nothing clear by copying (`-0.5t` life), nor by skills in the crisis world (`-19.1t` [-43, +5]). Both harms became clear in this phase. A guess, not tested: a copied action looks good until one tries it, and that promise now wins more often.
+
+| Compared with the full mind | Wilderness over generations | Crisis |
+|---|---|---|
+| Without copying (fresh seeds) | births `+3.0`, life `+35.6t` | not tested |
+| Without skills (fresh seeds) | births `+2.2`, life `+14.0t` | births `+26.8`, life `+87.7t`, 19 instead of 9 of 20 worlds last |
+| Without both (development seeds) | births `+5.8`, life `+64.2t`, still 0 worlds last | births `+27.1`, life `+81.0t`, 19 instead of 9 of 20 worlds last |
+
+   Without both, the arena over generations has `+10.6` births but `-86.4t` life. Skills lengthen life there, so the ability is not useless. Why it harms elsewhere is **not known yet**.
+
+### OPEN: what comes before "Add nothing and watch"
+Phase 3.3 assumed worlds that last, and the wilderness has none. Suggested instead, **not yet approved**: put copying and skills through the same test as the new parts. Find out why each one harms, and then repair its cause in how the mind learns, or take it out. No new ability is added.
+
 ### Phase 3.3 — Add Nothing and Watch
 Let lasting worlds run for many generations. Do people stay together? Does knowledge outlive the person who had it? Do groups differ? Report whatever happens, also if it is nothing.
 
@@ -307,8 +359,8 @@ Choose the next step from what is missing there. Kept as ideas, not as a plan: n
 
 When picking this project back up in a new session:
 1. Read `BIBLE.md` and `plan.md` first.
-2. Run `cargo test --workspace` (expect **78/78 PASS**, zero warnings, First Rule audit & zero-domain-import audit clean).
-3. Run `cargo run --release -p sim_runner -- --suite v2 --seeds 20 --json-out before.json`, and after a change compare with `-- --compare before.json after.json`. Use seeds `0-19` for development and keep `--seed-offset` for the final run (`100-119` are used up). `--export-replay path.json` writes a replay; the viewer `v2_replay_viewer.html` is **not in the repository** yet.
-4. Pick up at **Phase 3.2** above — pre-commit exact success gates before editing any code.
+2. Run `cargo test --workspace` (expect **86/86 PASS**, zero warnings, First Rule audit & zero-domain-import audit clean).
+3. Run `cargo run --release -p sim_runner -- --suite v2 --seeds 20 --json-out before.json`, and after a change compare with `-- --compare before.json after.json`. Use seeds `0-19` for development and keep `--seed-offset` for the final run (`100-119` and `200-219` are used up). `--export-replay path.json` writes a replay; the viewer `v2_replay_viewer.html` is **not in the repository** yet.
+4. Pick up at **OPEN** above: agree on the next step first, then pre-commit exact success gates before editing any code.
 5. Phase 1 baseline commands (`--bench-speed`, `--suite layer1`, `--suite layer5`) remain intact as untouched controls.
 6. Remember to stay honest: never add social rules or domain hacks to `mind_core/src/v2/`, and always report `PASS`/`NULL`/`FAIL` plainly.
