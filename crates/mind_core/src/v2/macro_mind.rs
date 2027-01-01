@@ -88,11 +88,12 @@ struct HabitEntry {
     freshness: f32,
 }
 
+/// What one remembered person has brought so far. Only a memory and a feeling:
+/// what to do about that person is never decided here.
 #[derive(Clone, Copy, Debug, Default)]
 struct FaceModel {
     identity: u64,
     valence: f32,
-    expected_harm_prob: f32,
     expected_help_prob: f32,
     encounters: u16,
     last_seen_tick: u64,
@@ -277,18 +278,12 @@ impl MacroHumanMind {
         }
         let mut expectation_violation = 0.0f32;
         if let Some(f) = self.faces.iter_mut().find(|f| f.identity == identity) {
-            // Expectation violation: harmed by someone with positive valence / expected help,
-            // or helped by someone expected to harm.
+            // Expectation violation: harmed by someone with positive valence / expected help.
             if is_harm && (f.valence > 0.05 || f.expected_help_prob > 0.25) {
                 expectation_violation = (f.valence.max(0.0) + f.expected_help_prob).min(1.0);
             }
             let alpha = if is_harm || is_help { 0.45 } else { 0.16 };
             f.valence = (f.valence * (1.0 - alpha) + delta_v * alpha).clamp(-1.0, 1.0);
-            if is_harm {
-                f.expected_harm_prob = (f.expected_harm_prob * 0.65 + 0.35).clamp(0.0, 1.0);
-            } else {
-                f.expected_harm_prob *= 0.96;
-            }
             if is_help {
                 f.expected_help_prob = (f.expected_help_prob * 0.65 + 0.35).clamp(0.0, 1.0);
             } else {
@@ -314,7 +309,6 @@ impl MacroHumanMind {
         self.faces[slot] = FaceModel {
             identity,
             valence: (delta_v * 0.5).clamp(-1.0, 1.0),
-            expected_harm_prob: if is_harm { 0.45 } else { 0.0 },
             expected_help_prob: if is_help { 0.45 } else { 0.0 },
             encounters: 1,
             last_seen_tick: tick,
@@ -1102,10 +1096,8 @@ impl UniversalMind for MacroHumanMind {
                     param_bucket: pb,
                 };
 
-                let mut pred_closer_opt: Option<f32> = None;
                 let (imm_val, rollout_val, uncertainty) =
                     if let Some((m, is_exact)) = self.lookup_model(key) {
-                        pred_closer_opt = Some(m.pred_closer);
                         let mut imm =
                             Self::value_of_delta(m.pred_homeo_delta, m.pred_social_delta, needs)
                                 + m.delayed_bonus * 0.55;
@@ -1168,30 +1160,9 @@ impl UniversalMind for MacroHumanMind {
                         (0.0, 0.0, 0.85)
                     };
 
-                // Individual face expectation adjustment for distinguishable acting entities.
-                let mut face_adj = 0.0f32;
-                if let Some(ent) = target_ent {
-                    if ent.is_agent && ent.identity != 0 {
-                        if let Some(fm) = self.face_model(ent.identity) {
-                            if let Some(pc) = pred_closer_opt {
-                                if pc > 0.04 {
-                                    face_adj = fm.valence * 0.35 - fm.expected_harm_prob * 0.45
-                                        + fm.expected_help_prob * 0.30;
-                                } else if pc < -0.04 {
-                                    face_adj = -fm.valence * 0.35 + fm.expected_harm_prob * 0.55;
-                                } else {
-                                    face_adj = fm.valence * 0.15 - fm.expected_harm_prob * 0.25;
-                                }
-                            } else {
-                                face_adj = fm.valence * 0.12 - fm.expected_harm_prob * 0.20;
-                            }
-                        }
-                    }
-                }
-
                 h = mix64(h.wrapping_add(oi as u64 + 19));
                 let noise = ((h >> 40) as f32) * (1.0 / (1u64 << 24) as f32) * 0.06;
-                let total_score = imm_val + rollout_val + face_adj + curios_w * uncertainty + noise;
+                let total_score = imm_val + rollout_val + curios_w * uncertainty + noise;
                 if total_score > best_score {
                     best_score = total_score;
                     best_oi = oi;

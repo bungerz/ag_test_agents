@@ -765,3 +765,52 @@ fn v2_need_aware_habit_yields_in_acute_deficit() {
         "need-aware System 1 must yield in acute energy deficit and select energy-restoring verb 4"
     );
 }
+
+/// A person standing two steps away, with options to come closer, go away, or rest.
+fn meeting(tick: u64, identity: u64) -> UniversalObservation {
+    let option = |verb, target_slot| ActionOption { verb, target_slot, param: 0 };
+    UniversalObservation {
+        tick,
+        age_ratio: 0.3,
+        homeostasis: [0.7, 0.8, 0.9, 0.9],
+        feelings: FeelingSignals { comfort: 0.75, curiosity: 0.5, ..Default::default() },
+        entities: vec![PerceivedEntity {
+            handle: 1,
+            identity,
+            is_agent: true,
+            dist_norm: 0.5,
+            ..Default::default()
+        }],
+        options: vec![option(2, Some(0)), option(3, Some(0)), option(0, None)],
+        ..Default::default()
+    }
+}
+
+/// First Rule: liking or disliking someone must never be turned into an action by us.
+/// Two minds live exactly the same bodily life; one was hurt by person 42, the other helped.
+#[test]
+fn v2_liking_or_disliking_someone_never_picks_the_action() {
+    for seed in 0..200u64 {
+        let choice_after = |harmed: bool| {
+            let mut mind = MacroHumanMind::new();
+            for t in 0..6 {
+                let mut obs = meeting(t * 2, 0);
+                obs.entities.clear();
+                obs.options.truncate(3);
+                obs.options.drain(..2);
+                let _ = mind.decide(&obs, seed + t);
+                obs.tick += 1;
+                if harmed {
+                    obs.last_contact_harm_id = 42;
+                } else {
+                    obs.last_contact_help_id = 42;
+                }
+                mind.observe_outcome(&obs);
+            }
+            let felt = mind.audit_face_valence(42).unwrap();
+            assert!(if harmed { felt < -0.2 } else { felt > 0.2 });
+            mind.decide(&meeting(20, 42), seed)
+        };
+        assert_eq!(choice_after(true), choice_after(false), "seed {seed}");
+    }
+}
