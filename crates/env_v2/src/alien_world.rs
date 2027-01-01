@@ -201,6 +201,7 @@ impl AlienChemistryEnv {
             closeness: 0.0,
             fear,
             curiosity: (0.45 + comfort * 0.35).clamp(0.0, 1.0),
+            newness: 0.45,
             anger: (1.0 - ag.integrity).clamp(0.0, 1.0),
             pride: 0.0,
             care: 0.0,
@@ -208,12 +209,12 @@ impl AlienChemistryEnv {
             comfort,
             homeostatic_delta: 0.0,
         };
+        out.cues = [0.0; CUE_DIM];
         out.self_features = [0.0; SELF_FEAT_DIM];
         out.self_features[0] = ambient_cold;
         out.self_features[1] = ag.energy;
         out.self_features[2] = ag.warmth;
         out.self_features[3] = ag.integrity;
-        out.ambient_cues = [0.0; CUE_DIM];
         out.last_contact_harm_id = 0;
         out.last_contact_help_id = 0;
 
@@ -228,6 +229,7 @@ impl AlienChemistryEnv {
                 features: e.features,
                 last_verb: 255,
                 last_param: 0,
+                last_target: None,
                 last_signal: [0.0; 4],
                 apparent_state: 0.0,
             });

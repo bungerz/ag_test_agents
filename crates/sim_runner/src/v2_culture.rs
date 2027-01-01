@@ -7,21 +7,15 @@
 //!
 //! Strictly isolated scientific audit: ZERO cohort/culture/biome tags ever enter `UniversalObservation`.
 
+use crate::parallel::run_parallel;
+use crate::stats::bootstrap_mean_ci;
+use crate::v2_life::agent_seed;
 use env_v2::WildernessAdapter;
 use mind_core::v2::{MacroHumanMind, UniversalMind, UniversalObservation, ENTITY_FEAT_DIM};
 use world_core::scales::MAX_LIVING_BODIES;
 use world_core::{Dna, World, WorldPreset};
 
 pub const NUM_WILDERNESS_VERBS: usize = 14;
-
-#[inline]
-fn agent_seed(world_seed: u64, tick: u64, idx: usize) -> u64 {
-    let mut z = world_seed
-        ^ tick.wrapping_mul(0x9e3779b97f4a7c15)
-        ^ (idx as u64).wrapping_mul(0xbf58476d1ce4e5b9);
-    z = (z ^ (z >> 30)).wrapping_mul(0x94d049bb133111eb);
-    z ^ (z >> 31)
-}
 
 /// Jensen-Shannon Divergence in bits (`[0.0, 1.0]`) between two discrete count histograms.
 pub fn jensen_shannon_divergence(a: &[u64], b: &[u64]) -> f64 {
@@ -120,7 +114,7 @@ fn run_isolated_cohort(preset: WorldPreset, seed: u64, ticks: u64) -> CohortOutc
             WildernessAdapter::fill_observation(&world, i, &mut obs[i]);
             let c = minds[i].decide(&obs[i], agent_seed(seed, t, i));
             let (wact, verb) = WildernessAdapter::to_world_action(&obs[i], c);
-            world.bodies[i].last_visible_schema = verb;
+            WildernessAdapter::let_it_be_seen(&mut world, i, &obs[i], c);
             if t >= mature_start && (verb as usize) < NUM_WILDERNESS_VERBS {
                 verb_counts[verb as usize] += 1;
             }
@@ -185,13 +179,13 @@ fn run_isolated_cohort(preset: WorldPreset, seed: u64, ticks: u64) -> CohortOutc
     }
 }
 
-#[derive(Clone, Debug, Default)]
-pub struct CultureDivergenceReport {
-    pub seeds: usize,
-    pub biome_a: &'static str,
-    pub biome_b: &'static str,
+/// What one set of separated groups showed.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CultureOutcome {
+    /// How differently the two lands' people act, and two groups in the same land (the control).
     pub between_verb_jsd: f64,
     pub within_control_verb_jsd: f64,
+    /// The same for what they pay attention to.
     pub between_salience_cos_dist: f64,
     pub within_control_salience_cos_dist: f64,
     pub pre_mig_migrant_surprise: f64,
@@ -205,235 +199,194 @@ pub struct CultureDivergenceReport {
     pub births_b: u64,
 }
 
-/// Runs isolated-biome divergence (`ColdSteppe` vs `LushRiver` + `LushRiver` control)
-/// followed by cross-biome adult contact migration.
-pub fn run_v2_culture_suite(n_seeds: usize) -> CultureDivergenceReport {
-    let seeds = n_seeds.max(1);
+/// Groups grow up apart (`ColdSteppe`, `LushRiver`, and a second `LushRiver` as control), then
+/// adults of the first two meet in a land that is new to both.
+pub fn run_v2_culture_suite(seed_offset: usize, n_seeds: usize) -> Vec<CultureOutcome> {
+    let seeds: Vec<usize> = (seed_offset..seed_offset + n_seeds.max(1)).collect();
+    run_parallel(&seeds, |&s| run_one_meeting(s))
+}
+
+fn run_one_meeting(s: usize) -> CultureOutcome {
     let isolate_ticks = 480u64; // 1 full seasonal year in isolation
     let contact_ticks = 360u64;
+    let base_seed = 0x7c11_0000_0000_0000u64.wrapping_add((s as u64).wrapping_mul(3137));
+    let coh_a = run_isolated_cohort(WorldPreset::ColdSteppe, base_seed ^ 0x1111, isolate_ticks);
+    let coh_b = run_isolated_cohort(WorldPreset::LushRiver, base_seed ^ 0x2222, isolate_ticks);
+    let coh_b2 = run_isolated_cohort(WorldPreset::LushRiver, base_seed ^ 0x3333, isolate_ticks);
 
-    let mut between_jsd_sum = 0.0f64;
-    let mut within_jsd_sum = 0.0f64;
-    let mut between_sal_sum = 0.0f64;
-    let mut within_sal_sum = 0.0f64;
-    let mut pre_surp_sum = 0.0f64;
-    let mut post_mig_peak_sum = 0.0f64;
-    let mut post_nat_peak_sum = 0.0f64;
-    let mut early_jsd_sum = 0.0f64;
-    let mut late_jsd_sum = 0.0f64;
-    let mut mig_surv_sum = 0.0f64;
-    let mut nat_surv_sum = 0.0f64;
-    let mut births_a = 0u64;
-    let mut births_b = 0u64;
 
-    for s in 0..seeds {
-        let base_seed = 0x7c11_0000_0000_0000u64.wrapping_add((s as u64).wrapping_mul(3137));
-        let coh_a = run_isolated_cohort(WorldPreset::ColdSteppe, base_seed ^ 0x1111, isolate_ticks);
-        let coh_b = run_isolated_cohort(WorldPreset::LushRiver, base_seed ^ 0x2222, isolate_ticks);
-        let coh_b2 = run_isolated_cohort(WorldPreset::LushRiver, base_seed ^ 0x3333, isolate_ticks);
+    // Contact Phase: transplant up to 10 living Cohort A (ColdSteppe) adults alongside
+    // up to 10 living Cohort B (LushRiver) native adults into Biome B (`LushRiver`).
+    let n_mig = coh_a.living_minds.len().min(10);
+    let n_nat = coh_b.living_minds.len().min(10);
+    let contact_seed = base_seed ^ 0x9999;
+    let mut world = World::new(48, 48, WorldPreset::LushRiver, contact_seed);
+    world.enable_reproduction = false;
+    let cx = world.width / 2;
+    let cy = world.height / 2;
 
-        births_a += coh_a.births;
-        births_b += coh_b.births;
-        between_jsd_sum += jensen_shannon_divergence(&coh_a.verb_counts, &coh_b.verb_counts);
-        within_jsd_sum += jensen_shannon_divergence(&coh_b.verb_counts, &coh_b2.verb_counts);
-        between_sal_sum += cosine_distance(&coh_a.mean_salience, &coh_b.mean_salience);
-        within_sal_sum += cosine_distance(&coh_b.mean_salience, &coh_b2.mean_salience);
-        pre_surp_sum += coh_a.pre_mig_surprise;
+    let total = n_mig + n_nat;
+    let mut minds: Vec<MacroHumanMind> = Vec::with_capacity(total);
+    let mut is_migrant: Vec<bool> = Vec::with_capacity(total);
+    for m in coh_a.living_minds.iter().take(n_mig) {
+        minds.push(m.clone());
+        is_migrant.push(true);
+    }
+    for m in coh_b.living_minds.iter().take(n_nat) {
+        minds.push(m.clone());
+        is_migrant.push(false);
+    }
 
-        // Contact Phase: transplant up to 10 living Cohort A (ColdSteppe) adults alongside
-        // up to 10 living Cohort B (LushRiver) native adults into Biome B (`LushRiver`).
-        let n_mig = coh_a.living_minds.len().min(10);
-        let n_nat = coh_b.living_minds.len().min(10);
-        let contact_seed = base_seed ^ 0x9999;
-        let mut world = World::new(48, 48, WorldPreset::LushRiver, contact_seed);
-        world.enable_reproduction = false;
-        let cx = world.width / 2;
-        let cy = world.height / 2;
+    for _ in 0..total {
+        let dna = Dna::sample_baseline(&mut world.rng);
+        let x = (cx as i32 + world.rng.next_range_usize(15) as i32 - 7)
+            .clamp(0, world.width as i32 - 1) as usize;
+        let y = (cy as i32 + world.rng.next_range_usize(15) as i32 - 7)
+            .clamp(0, world.height as i32 - 1) as usize;
+        let slot = world.spawn_body(x, y, dna, true);
+        world.bodies[slot].age_ticks = 480; // Experienced adults entering contact
+    }
 
-        let total = n_mig + n_nat;
-        let mut minds: Vec<MacroHumanMind> = Vec::with_capacity(total);
-        let mut is_migrant: Vec<bool> = Vec::with_capacity(total);
-        for m in coh_a.living_minds.iter().take(n_mig) {
-            minds.push(m.clone());
-            is_migrant.push(true);
-        }
-        for m in coh_b.living_minds.iter().take(n_nat) {
-            minds.push(m.clone());
-            is_migrant.push(false);
-        }
+    let mut obs: Vec<UniversalObservation> = (0..total)
+        .map(|_| UniversalObservation {
+            entities: Vec::with_capacity(20),
+            options: Vec::with_capacity(48),
+            ..Default::default()
+        })
+        .collect();
+    let mut mig_early = [0u64; NUM_WILDERNESS_VERBS];
+    let mut nat_early = [0u64; NUM_WILDERNESS_VERBS];
+    let mut mig_late = [0u64; NUM_WILDERNESS_VERBS];
+    let mut nat_late = [0u64; NUM_WILDERNESS_VERBS];
+    let mut mig_peak_s = 0.0f64;
+    let mut nat_peak_s = 0.0f64;
+    let mut surv_ticks = vec![0u64; total];
 
-        for _ in 0..total {
-            let dna = Dna::sample_baseline(&mut world.rng);
-            let x = (cx as i32 + world.rng.next_range_usize(15) as i32 - 7)
-                .clamp(0, world.width as i32 - 1) as usize;
-            let y = (cy as i32 + world.rng.next_range_usize(15) as i32 - 7)
-                .clamp(0, world.height as i32 - 1) as usize;
-            let slot = world.spawn_body(x, y, dna, true);
-            world.bodies[slot].age_ticks = 480; // Experienced adults entering contact
-        }
-
-        let mut obs: Vec<UniversalObservation> = (0..total)
-            .map(|_| UniversalObservation {
-                entities: Vec::with_capacity(20),
-                options: Vec::with_capacity(48),
-                ..Default::default()
-            })
-            .collect();
-        let mut mig_early = [0u64; NUM_WILDERNESS_VERBS];
-        let mut nat_early = [0u64; NUM_WILDERNESS_VERBS];
-        let mut mig_late = [0u64; NUM_WILDERNESS_VERBS];
-        let mut nat_late = [0u64; NUM_WILDERNESS_VERBS];
-        let mut mig_peak_s = 0.0f64;
-        let mut nat_peak_s = 0.0f64;
-        let mut surv_ticks = vec![0u64; total];
-
-        for t in 0..contact_ticks {
-            world.begin_tick();
-            let mut living = 0usize;
-            for i in 0..total {
-                if !world.bodies[i].alive {
-                    continue;
-                }
-                living += 1;
-                surv_ticks[i] += 1;
-                WildernessAdapter::fill_observation(&world, i, &mut obs[i]);
-                let c = minds[i].decide(&obs[i], agent_seed(contact_seed, t, i));
-                let (wact, verb) = WildernessAdapter::to_world_action(&obs[i], c);
-                world.bodies[i].last_visible_schema = verb;
-                if (verb as usize) < NUM_WILDERNESS_VERBS {
-                    if t < 120 {
-                        if is_migrant[i] {
-                            mig_early[verb as usize] += 1;
-                        } else {
-                            nat_early[verb as usize] += 1;
-                        }
-                    } else if t >= 240 {
-                        if is_migrant[i] {
-                            mig_late[verb as usize] += 1;
-                        } else {
-                            nat_late[verb as usize] += 1;
-                        }
-                    }
-                }
-                world.apply_agent_action(i, wact);
+    for t in 0..contact_ticks {
+        world.begin_tick();
+        let mut living = 0usize;
+        for i in 0..total {
+            if !world.bodies[i].alive {
+                continue;
             }
-            if living == 0 {
-                break;
-            }
-            world.finish_tick();
-
-            let mut m_sum = 0.0f64;
-            let mut m_cnt = 0usize;
-            let mut n_sum = 0.0f64;
-            let mut n_cnt = 0usize;
-            for i in 0..total {
-                if !world.bodies[i].alive {
-                    continue;
-                }
-                WildernessAdapter::fill_outcome_observation(&world, i, &mut obs[i]);
-                minds[i].observe_outcome(&obs[i]);
-                if t < 80 {
-                    let sr = minds[i].telemetry().surprise_ema as f64;
+            living += 1;
+            surv_ticks[i] += 1;
+            WildernessAdapter::fill_observation(&world, i, &mut obs[i]);
+            let c = minds[i].decide(&obs[i], agent_seed(contact_seed, t, i));
+            let (wact, verb) = WildernessAdapter::to_world_action(&obs[i], c);
+            WildernessAdapter::let_it_be_seen(&mut world, i, &obs[i], c);
+            if (verb as usize) < NUM_WILDERNESS_VERBS {
+                if t < 120 {
                     if is_migrant[i] {
-                        m_sum += sr;
-                        m_cnt += 1;
+                        mig_early[verb as usize] += 1;
                     } else {
-                        n_sum += sr;
-                        n_cnt += 1;
+                        nat_early[verb as usize] += 1;
+                    }
+                } else if t >= 240 {
+                    if is_migrant[i] {
+                        mig_late[verb as usize] += 1;
+                    } else {
+                        nat_late[verb as usize] += 1;
                     }
                 }
             }
-            if m_cnt > 0 {
-                mig_peak_s = mig_peak_s.max(m_sum / m_cnt as f64);
-            }
-            if n_cnt > 0 {
-                nat_peak_s = nat_peak_s.max(n_sum / n_cnt as f64);
-            }
+            world.apply_agent_action(i, wact);
         }
+        if living == 0 {
+            break;
+        }
+        world.finish_tick();
 
-        post_mig_peak_sum += mig_peak_s;
-        post_nat_peak_sum += nat_peak_s;
-        early_jsd_sum += jensen_shannon_divergence(&mig_early, &nat_early);
-        late_jsd_sum += jensen_shannon_divergence(&mig_late, &nat_late);
-        if n_mig > 0 {
-            mig_surv_sum += surv_ticks[..n_mig].iter().sum::<u64>() as f64 / n_mig as f64;
+        let mut m_sum = 0.0f64;
+        let mut m_cnt = 0usize;
+        let mut n_sum = 0.0f64;
+        let mut n_cnt = 0usize;
+        for i in 0..total {
+            if !world.bodies[i].alive {
+                continue;
+            }
+            WildernessAdapter::fill_outcome_observation(&world, i, &mut obs[i]);
+            minds[i].observe_outcome(&obs[i]);
+            if t < 80 {
+                let sr = minds[i].telemetry().surprise_ema as f64;
+                if is_migrant[i] {
+                    m_sum += sr;
+                    m_cnt += 1;
+                } else {
+                    n_sum += sr;
+                    n_cnt += 1;
+                }
+            }
         }
-        if n_nat > 0 {
-            nat_surv_sum += surv_ticks[n_mig..].iter().sum::<u64>() as f64 / n_nat as f64;
+        if m_cnt > 0 {
+            mig_peak_s = mig_peak_s.max(m_sum / m_cnt as f64);
+        }
+        if n_cnt > 0 {
+            nat_peak_s = nat_peak_s.max(n_sum / n_cnt as f64);
         }
     }
 
-    let s = seeds as f64;
-    CultureDivergenceReport {
-        seeds,
-        biome_a: "cold_steppe",
-        biome_b: "lush_river",
-        between_verb_jsd: between_jsd_sum / s,
-        within_control_verb_jsd: within_jsd_sum / s,
-        between_salience_cos_dist: between_sal_sum / s,
-        within_control_salience_cos_dist: within_sal_sum / s,
-        pre_mig_migrant_surprise: pre_surp_sum / s,
-        post_contact_migrant_peak_surprise: post_mig_peak_sum / s,
-        post_contact_native_peak_surprise: post_nat_peak_sum / s,
-        contact_early_jsd: early_jsd_sum / s,
-        contact_late_jsd: late_jsd_sum / s,
-        migrant_contact_surv: mig_surv_sum / s,
-        native_contact_surv: nat_surv_sum / s,
-        births_a,
-        births_b,
+    let mean = |t: &[u64]| t.iter().sum::<u64>() as f64 / t.len().max(1) as f64;
+    CultureOutcome {
+        between_verb_jsd: jensen_shannon_divergence(&coh_a.verb_counts, &coh_b.verb_counts),
+        within_control_verb_jsd: jensen_shannon_divergence(&coh_b.verb_counts, &coh_b2.verb_counts),
+        between_salience_cos_dist: cosine_distance(&coh_a.mean_salience, &coh_b.mean_salience),
+        within_control_salience_cos_dist: cosine_distance(&coh_b.mean_salience, &coh_b2.mean_salience),
+        pre_mig_migrant_surprise: coh_a.pre_mig_surprise,
+        post_contact_migrant_peak_surprise: mig_peak_s,
+        post_contact_native_peak_surprise: nat_peak_s,
+        contact_early_jsd: jensen_shannon_divergence(&mig_early, &nat_early),
+        contact_late_jsd: jensen_shannon_divergence(&mig_late, &nat_late),
+        migrant_contact_surv: mean(&surv_ticks[..n_mig]),
+        native_contact_surv: mean(&surv_ticks[n_mig..]),
+        births_a: coh_a.births,
+        births_b: coh_b.births,
     }
 }
 
-pub fn print_v2_culture_summary(r: &CultureDivergenceReport) {
+/// Mean difference between two readings of the same runs, with its 95% range.
+fn apart(all: &[CultureOutcome], f: impl Fn(&CultureOutcome) -> f64) -> (f64, (f64, f64)) {
+    bootstrap_mean_ci(&all.iter().map(f).collect::<Vec<_>>())
+}
+
+pub fn print_v2_culture_summary(all: &[CultureOutcome]) {
+    let mean = |f: &dyn Fn(&CultureOutcome) -> f64| apart(all, f).0;
+    let births = |f: &dyn Fn(&CultureOutcome) -> u64| all.iter().map(f).sum::<u64>();
+    let show = |(m, (lo, hi)): (f64, (f64, f64))| format!("{m:+.5} [{lo:+.5}, {hi:+.5}]");
+    println!("\n=== GROUPS THAT GROW UP APART ({} sets) ===", all.len());
     println!(
-        "\n=== PHASE 4C: ISOLATED-BIOME CULTURAL DIVERGENCE & CONTACT ({} seed(s)) ===",
-        r.seeds
+        "  births: cold steppe {} | lush river {}",
+        births(&|r| r.births_a),
+        births(&|r| r.births_b)
+    );
+    let acts = apart(all, |r| r.between_verb_jsd - r.within_control_verb_jsd);
+    let looks = apart(all, |r| r.between_salience_cos_dist - r.within_control_salience_cos_dist);
+    let shock = apart(all, |r| r.post_contact_migrant_peak_surprise - r.post_contact_native_peak_surprise);
+    println!(
+        "  how they act      : between lands {:.5} bits, same land {:.5} | difference {}",
+        mean(&|r| r.between_verb_jsd),
+        mean(&|r| r.within_control_verb_jsd),
+        show(acts)
     );
     println!(
-        "  Biomes         : Cohort A={} (births={}) vs Cohort B={} (births={})",
-        r.biome_a, r.births_a, r.biome_b, r.births_b
+        "  what they look at : between lands {:.5}, same land {:.5} | difference {}",
+        mean(&|r| r.between_salience_cos_dist),
+        mean(&|r| r.within_control_salience_cos_dist),
+        show(looks)
     );
     println!(
-        "  Verb JSD       : between={:.5} bits vs within-biome control={:.5} bits (ratio={:.2}x)",
-        r.between_verb_jsd,
-        r.within_control_verb_jsd,
-        r.between_verb_jsd / r.within_control_verb_jsd.max(1e-6)
+        "  surprise on meeting: migrants {:.3} -> {:.3}, natives reach {:.3} | migrants beyond natives {}",
+        mean(&|r| r.pre_mig_migrant_surprise),
+        mean(&|r| r.post_contact_migrant_peak_surprise),
+        mean(&|r| r.post_contact_native_peak_surprise),
+        show(shock)
     );
     println!(
-        "  Salience Dist  : between={:.5} vs within-biome control={:.5} (ratio={:.2}x)",
-        r.between_salience_cos_dist,
-        r.within_control_salience_cos_dist,
-        r.between_salience_cos_dist / r.within_control_salience_cos_dist.max(1e-6)
-    );
-    let surp_ratio =
-        r.post_contact_migrant_peak_surprise / r.pre_mig_migrant_surprise.max(1e-4);
-    println!(
-        "  Contact Shock  : migrant pre={:.3} -> peak={:.3} ({:.2}x) | native peak={:.3}",
-        r.pre_mig_migrant_surprise,
-        r.post_contact_migrant_peak_surprise,
-        surp_ratio,
-        r.post_contact_native_peak_surprise
-    );
-    println!(
-        "  Contact Drift  : migrant-vs-native JSD early={:.5} -> late={:.5} | surv migrant={:.1}t vs native={:.1}t",
-        r.contact_early_jsd,
-        r.contact_late_jsd,
-        r.migrant_contact_surv,
-        r.native_contact_surv
-    );
-    let pass_jsd = r.between_verb_jsd > r.within_control_verb_jsd;
-    let pass_sal = r.between_salience_cos_dist > r.within_control_salience_cos_dist;
-    let pass_shock = surp_ratio >= 1.50;
-    let g9b = pass_jsd && pass_sal && pass_shock;
-    println!(
-        "9B. Biome Cultural Divergence & Contact (JSD>{:.5}: {}, Sal>{:.5}: {}, Shock {:.2}x>=1.50x: {}): {}",
-        r.within_control_verb_jsd,
-        if pass_jsd { "YES" } else { "NO" },
-        r.within_control_salience_cos_dist,
-        if pass_sal { "YES" } else { "NO" },
-        surp_ratio,
-        if pass_shock { "YES" } else { "NO" },
-        if g9b { "PASS" } else { "NULL" }
+        "  living together   : act differently by {:.5} bits early, {:.5} late | life {:.1}t migrants, {:.1}t natives",
+        mean(&|r| r.contact_early_jsd),
+        mean(&|r| r.contact_late_jsd),
+        mean(&|r| r.migrant_contact_surv),
+        mean(&|r| r.native_contact_surv)
     );
 }
 
@@ -467,16 +420,11 @@ mod tests {
 
     #[test]
     fn culture_suite_is_deterministic_on_single_seed() {
-        let r1 = run_v2_culture_suite(1);
-        let r2 = run_v2_culture_suite(1);
+        let all = [0, 1].map(|_| run_v2_culture_suite(0, 1)[0]);
+        assert_eq!(all[0].between_verb_jsd.to_bits(), all[1].between_verb_jsd.to_bits());
         assert_eq!(
-            r1.between_verb_jsd.to_bits(),
-            r2.between_verb_jsd.to_bits(),
-            "cultural divergence suite must be bit-identical deterministic"
-        );
-        assert_eq!(
-            r1.post_contact_migrant_peak_surprise.to_bits(),
-            r2.post_contact_migrant_peak_surprise.to_bits()
+            all[0].post_contact_migrant_peak_surprise.to_bits(),
+            all[1].post_contact_migrant_peak_surprise.to_bits()
         );
     }
 }

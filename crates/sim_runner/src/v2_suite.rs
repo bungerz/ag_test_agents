@@ -1,1749 +1,759 @@
-//! Phase 2 Multi-World Generalization Suite (`--suite v2`).
-//!
-//! Tests the exact same blank-at-birth `MacroHumanMind` (zero per-world code) across:
-//! 1. World 2 — Alien Chemistry (unseen nonlinear continuous physics + 12 distractors)
-//! 2. Test 4 — Cross-World "Second Nature" Migration (Regime A -> inverted Regime B: adults vs newborns)
-//! 3. World 1 — `world_core` Wilderness via `WildernessAdapter` (10 presets + speed)
-//! 4. World 3 — Macro Social / Power / Interdependence Arena (4-node graph)
+//! Multi-world suite for the v2 `MacroHumanMind`: eight experiments on matched worlds,
+//! paired statistics against every control, and the pass marks fixed in `plan.md`.
 
+use crate::doings::Wilderness;
+use crate::layer2::{live_in, settle_founders};
 use crate::layer4::compute_mutual_info_bits;
+use crate::parallel::run_parallel;
+use crate::runner::MindKind;
+use crate::v2_life::{agent_seed, live, LifeTally};
+use crate::v2_records::{paired_difference, Comparison, Record, Records};
 use env_v2::{
-    AlienChemistryEnv, AlienRegime, CoopFrontierEnv, CrisisFrontierEnv, MacroArenaEnv,
-    WildernessAdapter, MAX_ARENA_POP, MAX_COOP_POP, MAX_CRISIS_POP,
+    AlienChemistryEnv, AlienRegime, CoopFrontierEnv, CrisisFrontierEnv, MacroArenaEnv, MAX_ARENA_POP,
+    MAX_COOP_POP, MAX_CRISIS_POP,
 };
-use mind_core::v2::{
-    MacroHumanMind, MacroMindConfig, UniversalMind, UniversalObservation, UniversalRandomMind,
-    ENTITY_FEAT_DIM,
-};
+use mind_core::v2::{MacroHumanMind, MacroMindConfig, UniversalMind, UniversalObservation};
+use std::collections::BTreeMap;
 use std::time::Instant;
-use world_core::scales::MAX_LIVING_BODIES;
-use world_core::{DeathCause, Dna, World, WorldPreset};
+use world_core::scales::{MAX_LIVING_BODIES, YEAR_TICKS};
+use world_core::{Dna, World, WorldPreset};
 
-#[inline]
-fn agent_seed(world_seed: u64, tick: u64, idx: usize) -> u64 {
-    let mut z = world_seed
-        ^ tick.wrapping_mul(0x9e3779b97f4a7c15)
-        ^ (idx as u64).wrapping_mul(0xbf58476d1ce4e5b9);
-    z = (z ^ (z >> 30)).wrapping_mul(0x94d049bb133111eb);
-    z ^ (z >> 31)
-}
+const SALIENT_DIMS: [usize; 4] = [4, 9, 11, 14];
+const WILDERNESS_FOUNDERS: usize = 20;
+/// The long run: both minds settle the same lands with the same founders for 25 years.
+const LONG_RUN_FOUNDERS: usize = 24;
+const LONG_RUN_TICKS: u32 = 12_000;
+/// The speed limit in microseconds per person per tick.
+const SPEED_LIMIT: f64 = 15.0;
 
+/// Which worlds, seeds, experiments and conditions to run.
 #[derive(Clone, Debug, Default)]
-pub struct AlienBenchSummary {
-    pub mean_surv_macro: f64,
-    pub mean_surv_no_sal: f64,
-    pub mean_surv_rand: f64,
-    pub mean_energy_macro: f64,
-    pub mean_energy_rand: f64,
-    pub mean_toxic_macro: f64,
-    pub mean_toxic_rand: f64,
-    pub mean_detox_macro: f64,
-    pub salience_f4: f64,
-    pub salience_f9: f64,
-    pub salience_f11: f64,
-    pub salience_f14: f64,
-    pub salience_distractor_mean: f64,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct MigrationSummary {
-    pub late_a_habit_rate: f64,
-    pub pre_mig_surprise: f64,
-    pub post_mig_peak_surprise: f64,
-    pub early_b_adult_habit_rate: f64,
-    pub early_b_adult_net_hits: f64, // nourish - toxic per agent
-    pub late_b_adult_net_hits: f64,
-    pub early_b_newborn_net_hits: f64,
-    pub late_b_newborn_net_hits: f64,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct WildernessV2Summary {
-    pub mean_surv_macro: f64,
-    pub mean_surv_rand: f64,
-    pub total_eats_macro: u64,
-    pub total_eats_rand: u64,
-    pub us_per_agent_tick: f64,
-    pub mean_concepts: f64,
-    pub mean_habits: f64,
-    pub habit_fire_frac: f64,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct ArenaCondSummary {
-    pub name: &'static str,
-    pub mean_surv: f64,
-    pub coop_extractions: u64,
-    pub solo_extractions: u64,
-    pub total_gives: u64,
-    pub reciprocal_pairs: u64,
-    pub total_strikes: u64,
-    pub speaker_mi_bits: f64,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct ArenaMultiGenSummary {
-    pub name: &'static str,
-    pub persisted_seeds: usize,
-    pub mean_end_pop: f64,
-    pub total_births: u64,
-    pub max_generation: u32,
-    pub coop_total: u64,
-    pub coop_gen1_plus: u64,
-    pub mean_gen1_surv: f64,
-    pub social_priors_seeded: u64,
-    pub social_routines_seeded: u64,
-    pub habit_fire_frac: f64,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct WildernessMultiGenSummary {
-    pub name: &'static str,
-    pub persisted_worlds: usize,
-    pub total_births: u64,
-    pub max_generation: u32,
-    pub social_priors_seeded: u64,
-    pub social_routines_seeded: u64,
-    pub mean_spawn_links: f64,
-    pub mean_habits: f64,
-    pub habit_fire_frac: f64,
-    pub routine_fires: u64,
-    pub deaths_s: u64,
-    pub deaths_h: u64,
-    pub deaths_i: u64,
-    pub deaths_o: u64,
-    pub us_per_agent_tick: f64,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct CrisisCondSummary {
-    pub name: &'static str,
-    pub mean_surv: f64,
-    pub births: u64,
-    pub windfalls: u64,
-    pub hazard_hits: u64,
-    pub marks_placed: u64,
-    pub signal_mi_bits: f64,
-    pub habit_fire_frac: f64,
-    pub routine_fires: u64,
-    pub active_gated_cues: u64,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct CoopCommCondSummary {
-    pub name: &'static str,
-    pub mean_surv: f64,
-    pub births: u64,
-    pub coop_extractions: u64,
-    pub solo_attempts: u64,
-    pub hazard_hits: u64,
-    pub signals_total: u64,
-    pub signal_mi_bits: f64,
-    pub habit_fire_frac: f64,
-    pub routine_fires: u64,
-    pub active_gated_cues: u64,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct V2SuiteReport {
+pub struct V2Opts {
     pub seeds: usize,
-    pub alien: AlienBenchSummary,
-    pub migration: MigrationSummary,
-    pub wilderness: WildernessV2Summary,
-    pub arena: Vec<ArenaCondSummary>,
-    pub arena_multigen: Vec<ArenaMultiGenSummary>,
-    pub wilderness_multigen: Vec<WildernessMultiGenSummary>,
-    pub crisis: Vec<CrisisCondSummary>,
-    pub coop_frontier: Vec<CoopCommCondSummary>,
+    /// First seed index. Development uses 0..; final verdicts use indices never run before.
+    pub seed_offset: usize,
+    /// When set, only experiments whose name is listed here are run. Otherwise all but the long run.
+    pub benches: Option<String>,
+    /// When set, only the condition with this exact name is run.
+    pub only: Option<String>,
 }
 
-fn run_alien_condition(n_seeds: usize, kind: u8) -> (f64, f64, f64, f64, [f64; ENTITY_FEAT_DIM]) {
-    let n_agents = 12usize;
-    let ticks = 600u64;
-    let mut surv_sum = 0.0f64;
-    let mut energy_sum = 0.0f64;
-    let mut toxic_sum = 0.0f64;
-    let mut detox_sum = 0.0f64;
-    let mut sal_sum = [0.0f64; ENTITY_FEAT_DIM];
-    let mut total_agents = 0usize;
-
-    for s in 0..n_seeds {
-        let seed = 0x2a11_e000_0000_0000u64.wrapping_add((s as u64).wrapping_mul(7919));
-        let mut env = AlienChemistryEnv::new(n_agents, AlienRegime::RegimeA, seed);
-        let mut minds: Vec<Box<dyn UniversalMind>> = (0..n_agents)
-            .map(|_| match kind {
-                0 => Box::new(MacroHumanMind::new()) as Box<dyn UniversalMind>,
-                1 => Box::new(MacroHumanMind::new_with_config(MacroMindConfig {
-                    enable_salience: false,
-                    ..MacroMindConfig::default()
-                })) as Box<dyn UniversalMind>,
-                _ => Box::new(UniversalRandomMind::new()) as Box<dyn UniversalMind>,
-            })
-            .collect();
-        let mut obs = UniversalObservation::default();
-
-        for t in 0..ticks {
-            let mut any_alive = false;
-            for i in 0..n_agents {
-                if !env.agents[i].alive {
-                    continue;
-                }
-                any_alive = true;
-                env.fill_observation(i, &mut obs);
-                let choice = minds[i].decide(&obs, agent_seed(seed, t, i));
-                let opt = obs.options[choice];
-                env.apply_action(i, opt);
-            }
-            if !any_alive {
-                break;
-            }
-            env.step_end();
-            for i in 0..n_agents {
-                if env.agents[i].alive {
-                    env.fill_observation(i, &mut obs);
-                    minds[i].observe_outcome(&obs);
-                }
-            }
-        }
-
-        for i in 0..n_agents {
-            surv_sum += env.agents[i].survival_ticks as f64;
-            energy_sum += env.agents[i].total_energy_gained as f64;
-            toxic_sum += env.agents[i].total_toxic_hits as f64;
-            detox_sum += env.agents[i].total_detoxes as f64;
-            let w = minds[i].salience_weights();
-            for k in 0..ENTITY_FEAT_DIM {
-                sal_sum[k] += w[k] as f64;
-            }
-            total_agents += 1;
-        }
-    }
-
-    let denom = total_agents.max(1) as f64;
-    for k in 0..ENTITY_FEAT_DIM {
-        sal_sum[k] /= denom;
-    }
-    (
-        surv_sum / denom,
-        energy_sum / denom,
-        toxic_sum / denom,
-        detox_sum / denom,
-        sal_sum,
-    )
+/// What a condition changes about the world (never about the mind).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WorldChange {
+    None,
+    NoSounds,
+    /// Sounds can be made at the usual cost, but nobody hears them.
+    NoHearing,
+    NoMarks,
+    /// Nobody can see how full a plant is.
+    NoEyes,
 }
 
-fn run_migration_test(n_seeds: usize) -> MigrationSummary {
-    let n_per_group = 16usize;
-    let mut late_a_h = 0u64;
-    let mut late_a_tot = 0u64;
-    let mut pre_surp_sum = 0.0f64;
-    let mut post_peak_surp_sum = 0.0f64;
-    let mut early_b_h = 0u64;
-    let mut early_b_tot = 0u64;
-    let mut early_b_adult_net = 0.0f64;
-    let mut late_b_adult_net = 0.0f64;
-    let mut early_b_newborn_net = 0.0f64;
-    let mut late_b_newborn_net = 0.0f64;
-    let mut samples = 0usize;
+#[derive(Clone, Copy)]
+struct Condition {
+    name: &'static str,
+    /// `None` is the random baseline.
+    mind: Option<MacroMindConfig>,
+    world: WorldChange,
+}
 
-    for s in 0..n_seeds {
-        let seed = 0x2b22_0000_0000_0000u64.wrapping_add((s as u64).wrapping_mul(10_007));
-        // Phase A (ticks 0..400): raise adult cohort in Regime A.
-        let mut env_a = AlienChemistryEnv::new(n_per_group, AlienRegime::RegimeA, seed);
-        env_a.keep_alive_floor = true;
-        let mut adults: Vec<MacroHumanMind> = (0..n_per_group).map(|_| MacroHumanMind::new()).collect();
-        let mut obs = UniversalObservation::default();
-        let mut pre_h = vec![0u64; n_per_group];
-        let mut pre_d = vec![0u64; n_per_group];
+#[derive(Clone, Copy)]
+struct Job {
+    bench: &'static str,
+    condition: Condition,
+    preset: Option<usize>,
+    seed_idx: usize,
+}
 
-        for t in 0..400u64 {
-            if t == 250 {
-                for i in 0..n_per_group {
-                    let tel = adults[i].telemetry();
-                    pre_h[i] = tel.habit_fires;
-                    pre_d[i] = tel.deliberate_fires;
-                }
-            }
-            for i in 0..n_per_group {
-                env_a.fill_observation(i, &mut obs);
-                let c = adults[i].decide(&obs, agent_seed(seed, t, i));
-                let opt = obs.options[c];
-                env_a.apply_action(i, opt);
-            }
-            env_a.step_end();
-            for i in 0..n_per_group {
-                env_a.fill_observation(i, &mut obs);
-                adults[i].observe_outcome(&obs);
-            }
+fn conditions(bench: &str) -> Vec<Condition> {
+    let all = MacroMindConfig::default();
+    let mind = |name, mind| Condition { name, mind: Some(mind), world: WorldChange::None };
+    let world = |name, world| Condition { name, mind: Some(all), world };
+    let full = mind("full", all);
+    let random = Condition { name: "random", mind: None, world: WorldChange::None };
+    let no_salience = mind("no_salience", MacroMindConfig { enable_salience: false, ..all });
+    let no_faces = mind("no_face_models", MacroMindConfig { enable_face_models: false, ..all });
+    let no_habits = mind("no_habits", MacroMindConfig { enable_habits: false, ..all });
+    let with_skills = mind("with_skills", MacroMindConfig { enable_routines: true, ..all });
+    let no_satiety = mind("no_satiety", MacroMindConfig { enable_satiety: false, ..all });
+    let no_doubt = mind("no_doubt", MacroMindConfig { enable_learned_doubt: false, ..all });
+    let no_effort = mind("no_effort", MacroMindConfig { enable_felt_effort: false, ..all });
+    let no_social = mind("no_social_obs", MacroMindConfig { enable_social_obs: false, ..all });
+    match bench {
+        "alien" => vec![full, no_salience, random],
+        "migration" => vec![full],
+        "wilderness" => vec![full, random],
+        "long_run" => vec![full, Condition { name: PHASE_1, ..random }, random],
+        "arena" => vec![full, no_faces, no_habits, random],
+        "arena_multigen" => vec![full, no_social, no_habits, with_skills, random],
+        "wilderness_multigen" => {
+            let no_eyes = world("no_eyes", WorldChange::NoEyes);
+            let no_results = mind("no_results", MacroMindConfig { enable_results: false, ..all });
+            vec![
+                full, no_eyes, no_results, no_social, with_skills, no_satiety, no_doubt, no_effort, random,
+            ]
         }
-        for i in 0..n_per_group {
-            let tel = adults[i].telemetry();
-            let dh = tel.habit_fires.saturating_sub(pre_h[i]);
-            let dd = tel.deliberate_fires.saturating_sub(pre_d[i]);
-            late_a_h += dh;
-            late_a_tot += dh + dd;
-            pre_surp_sum += tel.surprise_ema as f64;
-        }
-
-        // Phase B (ticks 400..850): migrate adults (age_ratio ~ 0.65) + fresh newborns (age_ratio 0.0) into inverted Regime B!
-        let mut env_b = AlienChemistryEnv::new(n_per_group * 2, AlienRegime::RegimeB, seed ^ 0x5555);
-        env_b.keep_alive_floor = true;
-        for i in 0..n_per_group {
-            env_b.agents[i].age_ticks = 780; // migrated adult (age_ratio = 0.65)
-        }
-        let mut newborns: Vec<MacroHumanMind> = (0..n_per_group).map(|_| MacroHumanMind::new()).collect();
-
-        let mut b_start_h = vec![0u64; n_per_group];
-        let mut b_start_d = vec![0u64; n_per_group];
-        for i in 0..n_per_group {
-            let tel = adults[i].telemetry();
-            b_start_h[i] = tel.habit_fires;
-            b_start_d[i] = tel.deliberate_fires;
-        }
-        let mut peak_surp = vec![0.0f64; n_per_group];
-        let mut early_a_n = 0i64;
-        let mut early_a_t = 0i64;
-        let mut late_a_n = 0i64;
-        let mut late_a_t = 0i64;
-        let mut early_nb_n = 0i64;
-        let mut early_nb_t = 0i64;
-        let mut late_nb_n = 0i64;
-        let mut late_nb_t = 0i64;
-
-        for t in 0..450u64 {
-            let prev_hits: Vec<(u32, u32)> = env_b
-                .agents
-                .iter()
-                .map(|a| (a.total_nourish_hits, a.total_toxic_hits))
-                .collect();
-
-            for i in 0..n_per_group {
-                env_b.fill_observation(i, &mut obs);
-                let c = adults[i].decide(&obs, agent_seed(seed ^ 0x9999, t, i));
-                let opt = obs.options[c];
-                env_b.apply_action(i, opt);
-            }
-            for i in 0..n_per_group {
-                let idx = n_per_group + i;
-                env_b.fill_observation(idx, &mut obs);
-                let c = newborns[i].decide(&obs, agent_seed(seed ^ 0x9999, t, i));
-                let opt = obs.options[c];
-                env_b.apply_action(idx, opt);
-            }
-            env_b.step_end();
-            for i in 0..n_per_group {
-                env_b.fill_observation(i, &mut obs);
-                adults[i].observe_outcome(&obs);
-                if t < 40 {
-                    peak_surp[i] = peak_surp[i].max(adults[i].telemetry().surprise_ema as f64);
-                }
-            }
-            for i in 0..n_per_group {
-                let idx = n_per_group + i;
-                env_b.fill_observation(idx, &mut obs);
-                newborns[i].observe_outcome(&obs);
-            }
-
-            if t == 60 {
-                for i in 0..n_per_group {
-                    let tel = adults[i].telemetry();
-                    let dh = tel.habit_fires.saturating_sub(b_start_h[i]);
-                    let dd = tel.deliberate_fires.saturating_sub(b_start_d[i]);
-                    early_b_h += dh;
-                    early_b_tot += dh + dd;
-                }
-            }
-
-            for i in 0..n_per_group {
-                let dn = (env_b.agents[i].total_nourish_hits - prev_hits[i].0) as i64;
-                let dt = (env_b.agents[i].total_toxic_hits - prev_hits[i].1) as i64;
-                if t < 150 {
-                    early_a_n += dn;
-                    early_a_t += dt;
-                } else if t >= 300 {
-                    late_a_n += dn;
-                    late_a_t += dt;
-                }
-                let nb_i = n_per_group + i;
-                let ndn = (env_b.agents[nb_i].total_nourish_hits - prev_hits[nb_i].0) as i64;
-                let ndt = (env_b.agents[nb_i].total_toxic_hits - prev_hits[nb_i].1) as i64;
-                if t < 150 {
-                    early_nb_n += ndn;
-                    early_nb_t += ndt;
-                } else if t >= 300 {
-                    late_nb_n += ndn;
-                    late_nb_t += ndt;
-                }
-            }
-        }
-
-        for i in 0..n_per_group {
-            post_peak_surp_sum += peak_surp[i];
-            samples += 1;
-        }
-        early_b_adult_net += (early_a_n - early_a_t) as f64;
-        late_b_adult_net += (late_a_n - late_a_t) as f64;
-        early_b_newborn_net += (early_nb_n - early_nb_t) as f64;
-        late_b_newborn_net += (late_nb_n - late_nb_t) as f64;
-    }
-
-    let denom = samples.max(1) as f64;
-    MigrationSummary {
-        late_a_habit_rate: if late_a_tot > 0 {
-            late_a_h as f64 / late_a_tot as f64
-        } else {
-            0.0
-        },
-        pre_mig_surprise: pre_surp_sum / denom,
-        post_mig_peak_surprise: post_peak_surp_sum / denom,
-        early_b_adult_habit_rate: if early_b_tot > 0 {
-            early_b_h as f64 / early_b_tot as f64
-        } else {
-            0.0
-        },
-        early_b_adult_net_hits: early_b_adult_net / denom,
-        late_b_adult_net_hits: late_b_adult_net / denom,
-        early_b_newborn_net_hits: early_b_newborn_net / denom,
-        late_b_newborn_net_hits: late_b_newborn_net / denom,
+        "crisis" => vec![
+            full,
+            no_social,
+            world("no_signals", WorldChange::NoSounds),
+            world("no_hearing", WorldChange::NoHearing),
+            world("no_marks", WorldChange::NoMarks),
+            no_habits,
+            with_skills,
+            random,
+        ],
+        "coop_frontier" => vec![
+            full,
+            world("no_signals", WorldChange::NoSounds),
+            world("no_hearing", WorldChange::NoHearing),
+            random,
+        ],
+        _ => Vec::new(),
     }
 }
 
-fn run_wilderness_v2_bench() -> WildernessV2Summary {
-    let n_agents = 20usize;
-    let total_ticks = 1440u64; // 3 full seasonal years (same as Layer 1)
+/// The older mind, with senses and actions written by hand: a measuring stick, not a rival.
+const PHASE_1: &str = "phase_1";
 
-    let run_kind = |is_macro: bool| -> (f64, u64, f64, f64, f64, f64) {
-        let mut surv_sum = 0.0f64;
-        let mut total_agents = 0usize;
-        let mut eats = 0u64;
-        let mut elapsed_secs = 0.0f64;
-        let mut agent_ticks = 0u64;
-        let mut concepts_sum = 0.0f64;
-        let mut habits_sum = 0.0f64;
-        let mut h_fires = 0u64;
-        let mut d_fires = 0u64;
+pub const BENCHES: [&str; 9] = [
+    "alien",
+    "migration",
+    "wilderness",
+    "arena",
+    "arena_multigen",
+    "wilderness_multigen",
+    "crisis",
+    "coop_frontier",
+    "long_run",
+];
 
-        for (wi, &preset) in WorldPreset::ALL.iter().enumerate() {
-            let seed = 0x2c33_0000_0000_0000u64.wrapping_add((wi as u64).wrapping_mul(1009));
-            let mut world = World::new(48, 48, preset, seed);
-            let cx = world.width / 2;
-            let cy = world.height / 2;
-            for _ in 0..n_agents {
-                let dna = Dna::sample_baseline(&mut world.rng);
-                let x = (cx as i32 + world.rng.next_range_usize(17) as i32 - 8)
-                    .clamp(0, world.width as i32 - 1) as usize;
-                let y = (cy as i32 + world.rng.next_range_usize(17) as i32 - 8)
-                    .clamp(0, world.height as i32 - 1) as usize;
-                world.spawn_body(x, y, dna, true);
-            }
-            let mut minds: Vec<Box<dyn UniversalMind>> = (0..n_agents)
-                .map(|_| {
-                    if is_macro {
-                        Box::new(MacroHumanMind::new()) as Box<dyn UniversalMind>
-                    } else {
-                        Box::new(UniversalRandomMind::new()) as Box<dyn UniversalMind>
-                    }
-                })
-                .collect();
-            let mut obs: Vec<UniversalObservation> = (0..n_agents)
-                .map(|_| UniversalObservation {
-                    entities: Vec::with_capacity(20),
-                    options: Vec::with_capacity(48),
-                    ..Default::default()
-                })
-                .collect();
-            let mut surv = vec![0u32; n_agents];
+fn common_metrics(t: &LifeTally) -> BTreeMap<String, f64> {
+    [
+        ("lives", t.lives),
+        ("ticks_lived", t.ticks_lived),
+        ("born_lives", t.born_lives),
+        ("born_ticks", t.born_ticks),
+        ("births", t.births),
+        ("max_generation", t.max_generation as u64),
+        ("end_living", t.end_living),
+        ("starved", t.starved),
+        ("froze", t.froze),
+        ("injured", t.injured),
+        ("old_age", t.old_age),
+        ("concepts", t.concepts),
+        ("habits", t.habits),
+        ("habit_fires", t.habit_fires),
+        ("routines", t.routines),
+        ("routine_fires", t.routine_fires),
+        ("decisions", t.habit_fires + t.routine_fires + t.deliberate_fires),
+        ("social_priors", t.social_priors),
+        ("calm", t.calm),
+        ("calm_rest", t.calm_rest),
+    ]
+    .map(|(k, v)| (k.to_string(), v as f64))
+    .into()
+}
 
-            let t0 = Instant::now();
-            for t in 0..total_ticks {
-                world.begin_tick();
-                let mut living = 0usize;
-                for i in 0..n_agents {
-                    if !world.bodies[i].alive {
-                        continue;
-                    }
-                    living += 1;
-                    surv[i] += 1;
-                    WildernessAdapter::fill_observation(&world, i, &mut obs[i]);
-                    let choice = minds[i].decide(&obs[i], agent_seed(seed, t, i));
-                    let (wact, verb) = WildernessAdapter::to_world_action(&obs[i], choice);
-                    world.bodies[i].last_visible_schema = verb;
-                    world.apply_agent_action(i, wact);
-                }
-                if living == 0 {
-                    break;
-                }
-                agent_ticks += living as u64;
-                world.finish_tick();
-                for i in 0..n_agents {
-                    if world.bodies[i].alive {
-                        WildernessAdapter::fill_outcome_observation(&world, i, &mut obs[i]);
-                        minds[i].observe_outcome(&obs[i]);
-                    }
-                }
-            }
-            elapsed_secs += t0.elapsed().as_secs_f64();
-
-            for i in 0..n_agents {
-                surv_sum += surv[i] as f64;
-                eats += world.bodies[i].eat_count as u64;
-                let tel = minds[i].telemetry();
-                concepts_sum += tel.concepts_active as f64;
-                habits_sum += tel.habits_active as f64;
-                h_fires += tel.habit_fires;
-                d_fires += tel.deliberate_fires;
-                total_agents += 1;
-            }
-        }
-        let denom = total_agents.max(1) as f64;
-        let us = if agent_ticks > 0 {
-            (elapsed_secs * 1e6) / agent_ticks as f64
-        } else {
-            0.0
-        };
-        let hf = if h_fires + d_fires > 0 {
-            h_fires as f64 / (h_fires + d_fires) as f64
-        } else {
-            0.0
-        };
-        (
-            surv_sum / denom,
-            eats,
-            us,
-            concepts_sum / denom,
-            habits_sum / denom,
-            hf,
-        )
+fn world_seed(job: &Job) -> u64 {
+    let s = job.seed_idx as u64;
+    let (base, step) = match job.bench {
+        "alien" => (0x2a11_e000_0000_0000u64, 7919),
+        "migration" => (0x2b22_0000_0000_0000, 10_007),
+        "arena" => (0x2d44_0000_0000_0000, 12_347),
+        "arena_multigen" => (0x2e55_0000_0000_0000, 15_401),
+        "crisis" => (0x3a77_0000_0000_0000, 17_389),
+        "coop_frontier" => (0x4b99_0000_0000_0000, 1777),
+        "wilderness" => (0x2c33_0000_0000_0000, 1_000_003),
+        "long_run" => (0x4b88_0000_0000_0000, 1_000_003),
+        _ => (0x2f66_0000_0000_0000, 1_000_003),
     };
-
-    let (sm, em, us, mc, mh, hf) = run_kind(true);
-    let (sr, er, _, _, _, _) = run_kind(false);
-    WildernessV2Summary {
-        mean_surv_macro: sm,
-        mean_surv_rand: sr,
-        total_eats_macro: em,
-        total_eats_rand: er,
-        us_per_agent_tick: us,
-        mean_concepts: mc,
-        mean_habits: mh,
-        habit_fire_frac: hf,
-    }
+    let preset_step = if job.bench == "wilderness" { 1009 } else { 1031 };
+    base.wrapping_add(s.wrapping_mul(step))
+        .wrapping_add(job.preset.unwrap_or(0) as u64 * preset_step)
 }
 
-fn run_arena_suite(n_seeds: usize) -> Vec<ArenaCondSummary> {
-    let conditions: [(&'static str, Option<MacroMindConfig>); 4] = [
-        ("full", Some(MacroMindConfig::default())),
-        (
-            "no_face_models",
-            Some(MacroMindConfig {
-                enable_face_models: false,
-                ..MacroMindConfig::default()
-            }),
-        ),
-        (
-            "no_habits",
-            Some(MacroMindConfig {
-                enable_habits: false,
-                ..MacroMindConfig::default()
-            }),
-        ),
-        ("random", None),
-    ];
-
-    let n_agents = 16usize;
-    let ticks = 1000u64;
-    let mut out = Vec::new();
-
-    for (name, cfg_opt) in conditions {
-        let mut surv_sum = 0.0f64;
-        let mut total_agents = 0usize;
-        let mut coop = 0u64;
-        let mut solo = 0u64;
-        let mut gives = 0u64;
-        let mut recip = 0u64;
-        let mut strikes = 0u64;
-        let mut agg_ct = [[0u64; 2]; 4];
-
-        for s in 0..n_seeds {
-            let seed = 0x2d44_0000_0000_0000u64.wrapping_add((s as u64).wrapping_mul(12_347));
-            let mut env = MacroArenaEnv::new(n_agents, seed);
-            let mut minds: Vec<Box<dyn UniversalMind>> = (0..n_agents)
-                .map(|_| match cfg_opt {
-                    Some(cfg) => Box::new(MacroHumanMind::new_with_config(cfg)) as Box<dyn UniversalMind>,
-                    None => Box::new(UniversalRandomMind::new()) as Box<dyn UniversalMind>,
-                })
-                .collect();
-            let mut obs: Vec<UniversalObservation> = (0..n_agents)
-                .map(|_| UniversalObservation {
-                    entities: Vec::with_capacity(10),
-                    options: Vec::with_capacity(28),
-                    ..Default::default()
-                })
-                .collect();
-
-            for t in 0..ticks {
-                env.begin_tick();
-                let mut living = 0usize;
-                for i in 0..n_agents {
-                    if !env.agents[i].alive {
-                        continue;
-                    }
-                    living += 1;
-                    env.fill_observation(i, &mut obs[i]);
-                    let choice = minds[i].decide(&obs[i], agent_seed(seed, t, i));
-                    env.apply_action(i, &obs[i], choice);
-                }
-                if living == 0 {
-                    break;
-                }
-                env.finish_tick();
-                for i in 0..n_agents {
-                    if env.agents[i].alive {
-                        env.fill_observation(i, &mut obs[i]);
-                        minds[i].observe_outcome(&obs[i]);
-                    }
-                }
-            }
-
-            for ag in &env.agents {
-                surv_sum += ag.survival_ticks as f64;
-                total_agents += 1;
-            }
-            coop += env.stats.coop_extractions;
-            solo += env.stats.solo_extractions;
-            gives += env.stats.total_gives;
-            recip += env.stats.reciprocal_pairs;
-            strikes += env.stats.total_strikes;
-            for c in 0..4 {
-                agg_ct[c][0] += env.stats.ctx_token_counts[c][0];
-                agg_ct[c][1] += env.stats.ctx_token_counts[c][1];
-            }
+fn settle_wilderness(job: &Job, seed: u64) -> World {
+    let mut world = World::new(48, 48, WorldPreset::ALL[job.preset.unwrap_or(0)], seed);
+    let multigen = job.bench == "wilderness_multigen";
+    if multigen {
+        world.enable_reproduction = true;
+    }
+    let (cx, cy) = (world.width as i32 / 2, world.height as i32 / 2);
+    for _ in 0..WILDERNESS_FOUNDERS {
+        let dna = Dna::sample_baseline(&mut world.rng);
+        let x = (cx + world.rng.next_range_usize(17) as i32 - 8).clamp(0, world.width as i32 - 1);
+        let y = (cy + world.rng.next_range_usize(17) as i32 - 8).clamp(0, world.height as i32 - 1);
+        let slot = world.spawn_body(x as usize, y as usize, dna, true);
+        if multigen {
+            world.bodies[slot].repro_cooldown = world.rng.next_range_usize(200) as u32;
         }
-
-        out.push(ArenaCondSummary {
-            name,
-            mean_surv: surv_sum / total_agents.max(1) as f64,
-            coop_extractions: coop,
-            solo_extractions: solo,
-            total_gives: gives,
-            reciprocal_pairs: recip,
-            total_strikes: strikes,
-            speaker_mi_bits: compute_mutual_info_bits(&agg_ct),
-        });
     }
-    out
+    world
 }
 
-fn run_arena_multigen_suite(n_seeds: usize) -> Vec<ArenaMultiGenSummary> {
-    let conditions: [(&'static str, Option<MacroMindConfig>); 4] = [
-        ("full", Some(MacroMindConfig::default())),
-        (
-            "no_social_obs",
-            Some(MacroMindConfig {
-                enable_social_obs: false,
-                ..MacroMindConfig::default()
-            }),
-        ),
-        (
-            "no_habits",
-            Some(MacroMindConfig {
-                enable_habits: false,
-                ..MacroMindConfig::default()
-            }),
-        ),
-        ("random", None),
-    ];
-
-    let n_founders = 16usize;
-    let ticks = 2400u64;
-    let mut out = Vec::new();
-
-    for (name, cfg_opt) in conditions {
-        let mut persisted_seeds = 0usize;
-        let mut end_pop_sum = 0usize;
-        let mut total_births = 0u64;
-        let mut max_generation = 0u32;
-        let mut coop_total = 0u64;
-        let mut coop_gen1_plus = 0u64;
-        let mut gen1_surv_sum = 0u64;
-        let mut gen1_count = 0u64;
-        let mut social_priors = 0u64;
-        let mut social_routines = 0u64;
-        let mut h_fires = 0u64;
-        let mut d_fires = 0u64;
-
-        let make_mind = |cfg_opt: Option<MacroMindConfig>| -> Box<dyn UniversalMind> {
-            match cfg_opt {
-                Some(cfg) => Box::new(MacroHumanMind::new_with_config(cfg)) as Box<dyn UniversalMind>,
-                None => Box::new(UniversalRandomMind::new()) as Box<dyn UniversalMind>,
+fn run_job(job: &Job) -> Record {
+    let seed = world_seed(job);
+    let mind = job.condition.mind;
+    let change = job.condition.world;
+    let mut extra: Vec<(&str, f64)> = Vec::new();
+    let mut metrics = match job.bench {
+        "migration" => run_migration(seed),
+        "alien" => {
+            let mut env = AlienChemistryEnv::new(12, AlienRegime::RegimeA, seed);
+            let tally = live(&mut env, mind, 12, 600, seed);
+            for a in &env.agents {
+                extra.push(("energy_gained", a.total_energy_gained as f64));
+                extra.push(("toxic", a.total_toxic_hits as f64));
+                extra.push(("detox", a.total_detoxes as f64));
             }
-        };
-
-        for s in 0..n_seeds {
-            let seed = 0x2e55_0000_0000_0000u64.wrapping_add((s as u64).wrapping_mul(15_401));
-            let mut env = MacroArenaEnv::new(n_founders, seed);
+            let salient: f64 = SALIENT_DIMS.iter().map(|&k| tally.salience[k]).sum();
+            extra.push(("salience_f4", tally.salience[4]));
+            extra.push(("salience_f9", tally.salience[9]));
+            extra.push(("salience_f11", tally.salience[11]));
+            extra.push(("salience_f14", tally.salience[14]));
+            extra.push(("salience_rest", (tally.salience.iter().sum::<f64>() - salient) / 12.0));
+            common_metrics(&tally)
+        }
+        "arena" | "arena_multigen" => {
+            let multigen = job.bench == "arena_multigen";
+            let mut env = MacroArenaEnv::new(16, seed);
+            env.enable_reproduction = multigen;
+            let ticks = if multigen { 2400 } else { 1000 };
+            let tally = live(&mut env, mind, MAX_ARENA_POP, ticks, seed);
+            let s = &env.stats;
+            extra.push(("coop", s.coop_extractions as f64));
+            extra.push(("coop_born", s.coop_gen1_plus as f64));
+            extra.push(("solo", s.solo_extractions as f64));
+            extra.push(("gives", s.total_gives as f64));
+            extra.push(("reciprocal", s.reciprocal_pairs as f64));
+            extra.push(("strikes", s.total_strikes as f64));
+            push_sound_counts(&mut extra, &s.ctx_token_counts);
+            common_metrics(&tally)
+        }
+        "crisis" => {
+            let mut env = CrisisFrontierEnv::new(16, seed);
+            env.enable_signals = change != WorldChange::NoSounds;
+            env.enable_hearing = change != WorldChange::NoHearing;
+            env.enable_marks = change != WorldChange::NoMarks;
             env.enable_reproduction = true;
-            let mut minds: Vec<Box<dyn UniversalMind>> =
-                (0..MAX_ARENA_POP).map(|_| make_mind(cfg_opt)).collect();
-            let mut obs: Vec<UniversalObservation> = (0..MAX_ARENA_POP)
-                .map(|_| UniversalObservation {
-                    entities: Vec::with_capacity(10),
-                    options: Vec::with_capacity(28),
-                    ..Default::default()
-                })
-                .collect();
-            let mut born_this_tick = vec![false; MAX_ARENA_POP];
-            let mut slot_gen = vec![0u32; MAX_ARENA_POP];
-            let mut slot_surv = vec![0u32; MAX_ARENA_POP];
-            let mut slot_alive_prev = vec![false; MAX_ARENA_POP];
-            for i in 0..n_founders {
-                slot_alive_prev[i] = true;
-            }
-
-            for t in 0..ticks {
-                env.begin_tick();
-                let mut living = 0usize;
-                let cur_len = env.agents.len();
-                for i in 0..cur_len {
-                    if !env.agents[i].alive {
-                        continue;
-                    }
-                    living += 1;
-                    slot_gen[i] = env.agents[i].generation;
-                    slot_surv[i] = env.agents[i].survival_ticks;
-                    env.fill_observation(i, &mut obs[i]);
-                    let choice = minds[i].decide(&obs[i], agent_seed(seed, t, i));
-                    env.apply_action(i, &obs[i], choice);
-                }
-                if living == 0 {
-                    break;
-                }
-                env.finish_tick();
-
-                born_this_tick.fill(false);
-                let births = env.births_this_tick.clone();
-                for ev in &births {
-                    let si = ev.slot_idx;
-                    born_this_tick[si] = true;
-                    // Harvest old occupant's telemetry before resetting the recycled slot to a blank mind.
-                    if slot_alive_prev[si] {
-                        let tel = minds[si].telemetry();
-                        social_priors += tel.social_priors_seeded;
-                        social_routines += tel.social_routines_seeded;
-                        h_fires += tel.habit_fires;
-                        d_fires += tel.deliberate_fires;
-                        if slot_gen[si] >= 1 {
-                            gen1_surv_sum += slot_surv[si] as u64;
-                            gen1_count += 1;
-                        }
-                    }
-                    minds[si] = make_mind(cfg_opt);
-                    slot_alive_prev[si] = true;
-                    slot_gen[si] = ev.generation;
-                    slot_surv[si] = 0;
-                }
-
-                let post_len = env.agents.len();
-                for i in 0..post_len {
-                    if born_this_tick[i] {
-                        continue;
-                    }
-                    if env.agents[i].alive {
-                        slot_gen[i] = env.agents[i].generation;
-                        slot_surv[i] = env.agents[i].survival_ticks;
-                        env.fill_observation(i, &mut obs[i]);
-                        minds[i].observe_outcome(&obs[i]);
-                        slot_alive_prev[i] = true;
-                    } else if slot_alive_prev[i] {
-                        let tel = minds[i].telemetry();
-                        social_priors += tel.social_priors_seeded;
-                        social_routines += tel.social_routines_seeded;
-                        h_fires += tel.habit_fires;
-                        d_fires += tel.deliberate_fires;
-                        if slot_gen[i] >= 1 {
-                            gen1_surv_sum += slot_surv[i] as u64;
-                            gen1_count += 1;
-                        }
-                        slot_alive_prev[i] = false;
-                    }
-                }
-            }
-
-            let end_living = env.agents.iter().filter(|a| a.alive).count();
-            if end_living > 0 {
-                persisted_seeds += 1;
-            }
-            end_pop_sum += end_living;
-            total_births += env.stats.births;
-            max_generation = max_generation.max(env.stats.max_generation);
-            coop_total += env.stats.coop_extractions;
-            coop_gen1_plus += env.stats.coop_gen1_plus;
-
-            // Harvest remaining active minds at episode end.
-            for i in 0..env.agents.len() {
-                if slot_alive_prev[i] {
-                    let tel = minds[i].telemetry();
-                    social_priors += tel.social_priors_seeded;
-                    social_routines += tel.social_routines_seeded;
-                    h_fires += tel.habit_fires;
-                    d_fires += tel.deliberate_fires;
-                    if slot_gen[i] >= 1 {
-                        gen1_surv_sum += env.agents[i].survival_ticks as u64;
-                        gen1_count += 1;
-                    }
-                }
-            }
+            let tally = live(&mut env, mind, MAX_CRISIS_POP, 1200, seed);
+            let s = &env.stats;
+            extra.push(("windfalls", s.windfalls_harvested as f64));
+            extra.push(("hazard_hits", s.hazard_hits as f64));
+            extra.push(("marks", s.marks_placed as f64));
+            push_sound_counts(&mut extra, &s.ctx_token_counts);
+            common_metrics(&tally)
         }
-
-        out.push(ArenaMultiGenSummary {
-            name,
-            persisted_seeds,
-            mean_end_pop: end_pop_sum as f64 / n_seeds.max(1) as f64,
-            total_births,
-            max_generation,
-            coop_total,
-            coop_gen1_plus,
-            mean_gen1_surv: if gen1_count > 0 {
-                gen1_surv_sum as f64 / gen1_count as f64
-            } else {
-                0.0
-            },
-            social_priors_seeded: social_priors,
-            social_routines_seeded: social_routines,
-            habit_fire_frac: if h_fires + d_fires > 0 {
-                h_fires as f64 / (h_fires + d_fires) as f64
-            } else {
-                0.0
-            },
-        });
-    }
-    out
-}
-
-fn run_wilderness_multigen_suite() -> Vec<WildernessMultiGenSummary> {
-    let conditions: [(&'static str, Option<MacroMindConfig>); 6] = [
-        ("full", Some(MacroMindConfig::default())),
-        (
-            "no_spawn_caus",
-            Some(MacroMindConfig {
-                enable_spawn_causality: false,
-                ..MacroMindConfig::default()
-            }),
-        ),
-        (
-            "no_routines",
-            Some(MacroMindConfig {
-                enable_routines: false,
-                ..MacroMindConfig::default()
-            }),
-        ),
-        (
-            "no_social_obs",
-            Some(MacroMindConfig {
-                enable_social_obs: false,
-                ..MacroMindConfig::default()
-            }),
-        ),
-        (
-            "no_search_mom",
-            Some(MacroMindConfig {
-                enable_search_momentum: false,
-                ..MacroMindConfig::default()
-            }),
-        ),
-        ("random", None),
-    ];
-
-    let n_founders = 20usize;
-    let total_ticks = 3600u64; // 7.5 seasonal years
-    let mut out = Vec::new();
-
-    for (name, cfg_opt) in conditions {
-        let mut persisted_worlds = 0usize;
-        let mut total_births = 0u64;
-        let mut max_generation = 0u32;
-        let mut social_priors = 0u64;
-        let mut social_routines = 0u64;
-        let mut spawns_sum = 0.0f64;
-        let mut habits_sum = 0.0f64;
-        let mut minds_harvested = 0u64;
-        let mut h_fires = 0u64;
-        let mut r_fires = 0u64;
-        let mut d_fires = 0u64;
-        let mut deaths_s = 0u64;
-        let mut deaths_h = 0u64;
-        let mut deaths_i = 0u64;
-        let mut deaths_o = 0u64;
-        let mut elapsed_secs = 0.0f64;
-        let mut agent_ticks = 0u64;
-
-        let make_mind = |cfg_opt: Option<MacroMindConfig>| -> Box<dyn UniversalMind> {
-            match cfg_opt {
-                Some(cfg) => Box::new(MacroHumanMind::new_with_config(cfg)) as Box<dyn UniversalMind>,
-                None => Box::new(UniversalRandomMind::new()) as Box<dyn UniversalMind>,
-            }
-        };
-
-        for (wi, &preset) in WorldPreset::ALL.iter().enumerate() {
-            let seed = 0x2f66_0000_0000_0000u64.wrapping_add((wi as u64).wrapping_mul(1031));
-            let mut world = World::new(48, 48, preset, seed);
-            world.enable_reproduction = true;
-            let cx = world.width / 2;
-            let cy = world.height / 2;
-            let mut minds: Vec<Box<dyn UniversalMind>> =
-                (0..MAX_LIVING_BODIES).map(|_| make_mind(cfg_opt)).collect();
-            let mut obs: Vec<UniversalObservation> = (0..MAX_LIVING_BODIES)
-                .map(|_| UniversalObservation {
-                    entities: Vec::with_capacity(20),
-                    options: Vec::with_capacity(48),
-                    ..Default::default()
-                })
-                .collect();
-            let mut born_this_tick = vec![false; MAX_LIVING_BODIES];
-            let mut slot_alive_prev = vec![false; MAX_LIVING_BODIES];
-
-            for _ in 0..n_founders {
-                let dna = Dna::sample_baseline(&mut world.rng);
-                let x = (cx as i32 + world.rng.next_range_usize(17) as i32 - 8)
-                    .clamp(0, world.width as i32 - 1) as usize;
-                let y = (cy as i32 + world.rng.next_range_usize(17) as i32 - 8)
-                    .clamp(0, world.height as i32 - 1) as usize;
-                let slot = world.spawn_body(x, y, dna, true);
-                world.bodies[slot].repro_cooldown =
-                    world.rng.next_range_usize(200) as u32;
-                slot_alive_prev[slot] = true;
-            }
-
-            let t0 = Instant::now();
-            for t in 0..total_ticks {
-                world.begin_tick();
-                let mut living = 0usize;
-                let blen = world.bodies.len();
-                for i in 0..blen {
-                    if !world.bodies[i].alive {
-                        continue;
-                    }
-                    living += 1;
-                    WildernessAdapter::fill_observation(&world, i, &mut obs[i]);
-                    let choice = minds[i].decide(&obs[i], agent_seed(seed, t, i));
-                    let (wact, verb) = WildernessAdapter::to_world_action(&obs[i], choice);
-                    world.bodies[i].last_visible_schema = verb;
-                    world.apply_agent_action(i, wact);
-                }
-                if living == 0 {
-                    break;
-                }
-                agent_ticks += living as u64;
-                world.finish_tick();
-
-                born_this_tick.fill(false);
-                let births = world.births_this_tick.clone();
-                for ev in &births {
-                    let si = ev.slot_idx;
-                    if si >= MAX_LIVING_BODIES {
-                        continue;
-                    }
-                    born_this_tick[si] = true;
-                    if slot_alive_prev[si] {
-                        let tel = minds[si].telemetry();
-                        social_priors += tel.social_priors_seeded;
-                        social_routines += tel.social_routines_seeded;
-                        spawns_sum += tel.spawn_links_active as f64;
-                        habits_sum += tel.habits_active as f64;
-                        h_fires += tel.habit_fires;
-                        r_fires += tel.routine_fires;
-                        d_fires += tel.deliberate_fires;
-                        minds_harvested += 1;
-                    }
-                    minds[si] = make_mind(cfg_opt);
-                    slot_alive_prev[si] = true;
-                }
-
-                let post_len = world.bodies.len().min(MAX_LIVING_BODIES);
-                for i in 0..post_len {
-                    if born_this_tick[i] {
-                        continue;
-                    }
-                    if world.bodies[i].alive {
-                        WildernessAdapter::fill_outcome_observation(&world, i, &mut obs[i]);
-                        minds[i].observe_outcome(&obs[i]);
-                        slot_alive_prev[i] = true;
-                    } else if slot_alive_prev[i] {
-                        match world.bodies[i].death_cause {
-                            DeathCause::Starvation => deaths_s += 1,
-                            DeathCause::Hypothermia => deaths_h += 1,
-                            DeathCause::Injury => deaths_i += 1,
-                            DeathCause::OldAge => deaths_o += 1,
-                            DeathCause::Alive => {}
-                        }
-                        let tel = minds[i].telemetry();
-                        social_priors += tel.social_priors_seeded;
-                        social_routines += tel.social_routines_seeded;
-                        spawns_sum += tel.spawn_links_active as f64;
-                        habits_sum += tel.habits_active as f64;
-                        h_fires += tel.habit_fires;
-                        r_fires += tel.routine_fires;
-                        d_fires += tel.deliberate_fires;
-                        minds_harvested += 1;
-                        slot_alive_prev[i] = false;
-                    }
-                }
-            }
-            elapsed_secs += t0.elapsed().as_secs_f64();
-
-            let end_living = world.bodies.iter().filter(|b| b.alive).count();
-            if end_living > 0 {
-                persisted_worlds += 1;
-            }
-            total_births += world.total_births;
-            for b in &world.bodies {
-                max_generation = max_generation.max(b.generation);
-            }
-            for i in 0..world.bodies.len().min(MAX_LIVING_BODIES) {
-                if slot_alive_prev[i] {
-                    let tel = minds[i].telemetry();
-                    social_priors += tel.social_priors_seeded;
-                    social_routines += tel.social_routines_seeded;
-                    spawns_sum += tel.spawn_links_active as f64;
-                    habits_sum += tel.habits_active as f64;
-                    h_fires += tel.habit_fires;
-                    r_fires += tel.routine_fires;
-                    d_fires += tel.deliberate_fires;
-                    minds_harvested += 1;
-                }
-            }
-        }
-
-        out.push(WildernessMultiGenSummary {
-            name,
-            persisted_worlds,
-            total_births,
-            max_generation,
-            social_priors_seeded: social_priors,
-            social_routines_seeded: social_routines,
-            mean_spawn_links: spawns_sum / minds_harvested.max(1) as f64,
-            mean_habits: habits_sum / minds_harvested.max(1) as f64,
-            habit_fire_frac: if h_fires + d_fires > 0 {
-                h_fires as f64 / (h_fires + d_fires) as f64
-            } else {
-                0.0
-            },
-            routine_fires: r_fires,
-            deaths_s,
-            deaths_h,
-            deaths_i,
-            deaths_o,
-            us_per_agent_tick: if agent_ticks > 0 {
-                (elapsed_secs * 1e6) / agent_ticks as f64
-            } else {
-                0.0
-            },
-        });
-    }
-    out
-}
-
-fn run_crisis_suite(n_seeds: usize) -> Vec<CrisisCondSummary> {
-    let conditions: [(&'static str, Option<MacroMindConfig>, bool, bool); 6] = [
-        ("full", Some(MacroMindConfig::default()), true, true),
-        (
-            "no_cue_stream",
-            Some(MacroMindConfig {
-                enable_cue_stream: false,
-                ..MacroMindConfig::default()
-            }),
-            true,
-            true,
-        ),
-        ("no_signals", Some(MacroMindConfig::default()), false, true),
-        ("no_marks", Some(MacroMindConfig::default()), true, false),
-        (
-            "no_habits",
-            Some(MacroMindConfig {
-                enable_habits: false,
-                ..MacroMindConfig::default()
-            }),
-            true,
-            true,
-        ),
-        ("random", None, true, true),
-    ];
-
-    let n_founders = 16usize;
-    let ticks = 1200u64;
-    let mut out = Vec::new();
-
-    for (name, cfg_opt, enable_signals, enable_marks) in conditions {
-        let mut surv_sum = 0.0f64;
-        let mut total_agents = 0usize;
-        let mut births = 0u64;
-        let mut windfalls = 0u64;
-        let mut hazard_hits = 0u64;
-        let mut marks = 0u64;
-        let mut h_fires = 0u64;
-        let mut r_fires = 0u64;
-        let mut d_fires = 0u64;
-        let mut gated_cues = 0u64;
-        let mut agg_ct = [[0u64; 2]; 4];
-
-        let make_mind = |cfg_opt: Option<MacroMindConfig>| -> Box<dyn UniversalMind> {
-            match cfg_opt {
-                Some(cfg) => Box::new(MacroHumanMind::new_with_config(cfg)) as Box<dyn UniversalMind>,
-                None => Box::new(UniversalRandomMind::new()) as Box<dyn UniversalMind>,
-            }
-        };
-
-        for s in 0..n_seeds {
-            let seed = 0x3a77_0000_0000_0000u64.wrapping_add((s as u64).wrapping_mul(17_389));
-            let mut env = CrisisFrontierEnv::new(n_founders, seed);
-            env.enable_signals = enable_signals;
-            env.enable_marks = enable_marks;
+        "coop_frontier" => {
+            let mut env = CoopFrontierEnv::new(16, seed);
+            env.enable_signals = change != WorldChange::NoSounds;
+            env.enable_hearing = change != WorldChange::NoHearing;
             env.enable_reproduction = true;
-
-            let mut minds: Vec<Box<dyn UniversalMind>> =
-                (0..MAX_CRISIS_POP).map(|_| make_mind(cfg_opt)).collect();
-            let mut obs: Vec<UniversalObservation> = (0..MAX_CRISIS_POP)
-                .map(|_| UniversalObservation {
-                    entities: Vec::with_capacity(10),
-                    options: Vec::with_capacity(24),
-                    ..Default::default()
-                })
-                .collect();
-            let mut born = vec![false; MAX_CRISIS_POP];
-            let mut slot_alive_prev = vec![false; MAX_CRISIS_POP];
-            let mut slot_surv = vec![0u32; MAX_CRISIS_POP];
-            for i in 0..n_founders {
-                slot_alive_prev[i] = true;
-            }
-
-            for t in 0..ticks {
-                env.begin_tick();
-                let mut living = 0usize;
-                for i in 0..env.agents.len() {
-                    if !env.agents[i].alive {
-                        continue;
-                    }
-                    living += 1;
-                    slot_surv[i] = env.agents[i].survival_ticks;
-                    env.fill_observation(i, &mut obs[i]);
-                    let c = minds[i].decide(&obs[i], agent_seed(seed, t, i));
-                    env.apply_action(i, &obs[i], c);
-                }
-                if living == 0 {
-                    break;
-                }
-                env.finish_tick();
-
-                born.fill(false);
-                let bt = env.births_this_tick.clone();
-                for ev in &bt {
-                    let si = ev.slot_idx;
-                    born[si] = true;
-                    if slot_alive_prev[si] {
-                        let tel = minds[si].telemetry();
-                        h_fires += tel.habit_fires;
-                        r_fires += tel.routine_fires;
-                        d_fires += tel.deliberate_fires;
-                        gated_cues += tel.active_gated_cues as u64;
-                        surv_sum += slot_surv[si] as f64;
-                        total_agents += 1;
-                    }
-                    minds[si] = make_mind(cfg_opt);
-                    slot_alive_prev[si] = true;
-                    slot_surv[si] = 0;
-                }
-
-                for i in 0..env.agents.len() {
-                    if born[i] {
-                        continue;
-                    }
-                    if env.agents[i].alive {
-                        slot_surv[i] = env.agents[i].survival_ticks;
-                        env.fill_observation(i, &mut obs[i]);
-                        minds[i].observe_outcome(&obs[i]);
-                        slot_alive_prev[i] = true;
-                    } else if slot_alive_prev[i] {
-                        let tel = minds[i].telemetry();
-                        h_fires += tel.habit_fires;
-                        r_fires += tel.routine_fires;
-                        d_fires += tel.deliberate_fires;
-                        gated_cues += tel.active_gated_cues as u64;
-                        surv_sum += slot_surv[i] as f64;
-                        total_agents += 1;
-                        slot_alive_prev[i] = false;
-                    }
-                }
-            }
-
-            for i in 0..env.agents.len() {
-                if slot_alive_prev[i] {
-                    let tel = minds[i].telemetry();
-                    h_fires += tel.habit_fires;
-                    r_fires += tel.routine_fires;
-                    d_fires += tel.deliberate_fires;
-                    gated_cues += tel.active_gated_cues as u64;
-                    surv_sum += env.agents[i].survival_ticks as f64;
-                    total_agents += 1;
-                }
-            }
-            births += env.stats.births;
-            windfalls += env.stats.windfalls_harvested;
-            hazard_hits += env.stats.hazard_hits;
-            marks += env.stats.marks_placed;
-            for c in 0..4 {
-                agg_ct[c][0] += env.stats.ctx_token_counts[c][0];
-                agg_ct[c][1] += env.stats.ctx_token_counts[c][1];
-            }
+            let tally = live(&mut env, mind, MAX_COOP_POP, 1200, seed);
+            let s = &env.stats;
+            extra.push(("coop", s.coop_extractions as f64));
+            extra.push(("solo", s.solo_quarry_attempts as f64));
+            extra.push(("hazard_hits", s.hazard_hits as f64));
+            extra.push(("gives", s.total_gives as f64));
+            push_sound_counts(&mut extra, &s.ctx_token_counts);
+            common_metrics(&tally)
         }
-
-        out.push(CrisisCondSummary {
-            name,
-            mean_surv: surv_sum / total_agents.max(1) as f64,
-            births,
-            windfalls,
-            hazard_hits,
-            marks_placed: marks,
-            signal_mi_bits: compute_mutual_info_bits(&agg_ct),
-            habit_fire_frac: if h_fires + d_fires > 0 {
-                h_fires as f64 / (h_fires + d_fires) as f64
+        "long_run" => {
+            let preset = WorldPreset::ALL[job.preset.unwrap_or(0)];
+            let mut land = Wilderness::new(settle_founders(preset, seed, LONG_RUN_FOUNDERS));
+            let mut metrics = if job.condition.name == PHASE_1 {
+                let (kind, n) = (MindKind::GrowingIdea, LONG_RUN_FOUNDERS);
+                let r = live_in(&mut land, preset, seed, kind, n, LONG_RUN_TICKS);
+                let lived = (r.mean_living * LONG_RUN_TICKS as f32).round() as f64;
+                [
+                    ("lives", (n as u64 + r.total_births) as f64),
+                    ("ticks_lived", lived),
+                    ("births", r.total_births as f64),
+                    ("max_generation", r.max_generation as f64),
+                    ("end_living", r.final_living as f64),
+                ]
+                .map(|(k, v)| (k.to_string(), v))
+                .into()
             } else {
-                0.0
-            },
-            routine_fires: r_fires,
-            active_gated_cues: gated_cues,
-        });
+                common_metrics(&live(&mut land, mind, MAX_LIVING_BODIES, LONG_RUN_TICKS as u64, seed))
+            };
+            metrics.insert("years".to_string(), land.world.tick as f64 / YEAR_TICKS as f64);
+            extra.extend(land.metrics());
+            metrics
+        }
+        _ => {
+            let mut land = Wilderness::new(settle_wilderness(job, seed));
+            land.world.enable_fullness_sight = change != WorldChange::NoEyes;
+            let (slots, ticks) = if job.bench == "wilderness_multigen" {
+                (MAX_LIVING_BODIES, 3600)
+            } else {
+                (WILDERNESS_FOUNDERS, 1440)
+            };
+            let tally = live(&mut land, mind, slots, ticks, seed);
+            extra.extend(land.metrics());
+            common_metrics(&tally)
+        }
+    };
+    for (k, v) in extra {
+        *metrics.entry(k.to_string()).or_insert(0.0) += v;
     }
-    out
+    let preset = job.preset.map(|p| WorldPreset::ALL[p].name()).unwrap_or("-");
+    Record {
+        bench: job.bench.to_string(),
+        condition: job.condition.name.to_string(),
+        world: format!("{preset}#{}", job.seed_idx),
+        metrics,
+    }
 }
 
-pub fn run_coop_frontier_suite(n_seeds: usize) -> Vec<CoopCommCondSummary> {
-    let conditions: [(&'static str, Option<MacroMindConfig>, bool); 5] = [
-        ("full", Some(MacroMindConfig::default()), true),
-        ("no_signals", Some(MacroMindConfig::default()), false),
-        (
-            "no_cue_stream",
-            Some(MacroMindConfig {
-                enable_cue_stream: false,
-                ..MacroMindConfig::default()
-            }),
-            true,
-        ),
-        (
-            "no_habits",
-            Some(MacroMindConfig {
-                enable_habits: false,
-                ..MacroMindConfig::default()
-            }),
-            true,
-        ),
-        ("random", None, true),
-    ];
+const SOUND_KEYS: [[&str; 2]; 4] = [
+    ["sound_0a", "sound_0b"],
+    ["sound_1a", "sound_1b"],
+    ["sound_2a", "sound_2b"],
+    ["sound_3a", "sound_3b"],
+];
 
-    let n_founders = 16usize;
-    let ticks = 1200u64;
-    let mut out = Vec::new();
+fn push_sound_counts(extra: &mut Vec<(&str, f64)>, counts: &[[u64; 2]; 4]) {
+    for (keys, row) in SOUND_KEYS.iter().zip(counts) {
+        extra.push((keys[0], row[0] as f64));
+        extra.push((keys[1], row[1] as f64));
+    }
+}
 
-    for (name, cfg_opt, enable_signals) in conditions {
-        let mut surv_sum = 0.0f64;
-        let mut total_agents = 0usize;
-        let mut births = 0u64;
-        let mut coop_ex = 0u64;
-        let mut solo_att = 0u64;
-        let mut hazard_hits = 0u64;
-        let mut signals_tot = 0u64;
-        let mut h_fires = 0u64;
-        let mut r_fires = 0u64;
-        let mut d_fires = 0u64;
-        let mut gated_cues = 0u64;
-        let mut agg_ct = [[0u64; 2]; 4];
+/// Adults raised in regime A move to the inverted regime B, next to blank newborns.
+fn run_migration(seed: u64) -> BTreeMap<String, f64> {
+    const GROUP: usize = 16;
+    let mut out: BTreeMap<String, f64> = BTreeMap::new();
+    let mut add = |key: &str, v: f64| *out.entry(key.to_string()).or_insert(0.0) += v;
+    // Choices made by habit, as part of a skill, and in all.
+    let fires = |minds: &[MacroHumanMind]| -> [f64; 3] {
+        minds.iter().map(UniversalMind::telemetry).fold([0.0; 3], |[h, r, n], t| {
+            let automatic = t.habit_fires + t.routine_fires;
+            [
+                h + t.habit_fires as f64,
+                r + t.routine_fires as f64,
+                n + (automatic + t.deliberate_fires) as f64,
+            ]
+        })
+    };
+    let mut obs = UniversalObservation::default();
+    let mut step = |env: &mut AlienChemistryEnv, minds: &mut [MacroHumanMind], seed: u64, t: u64| {
+        for (i, mind) in minds.iter_mut().enumerate() {
+            env.fill_observation(i, &mut obs);
+            let choice = mind.decide(&obs, agent_seed(seed, t, i % GROUP));
+            env.apply_action(i, obs.options[choice]);
+        }
+        env.step_end();
+        for (i, mind) in minds.iter_mut().enumerate() {
+            env.fill_observation(i, &mut obs);
+            mind.observe_outcome(&obs);
+        }
+    };
 
-        let make_mind = |cfg_opt: Option<MacroMindConfig>| -> Box<dyn UniversalMind> {
-            match cfg_opt {
-                Some(cfg) => Box::new(MacroHumanMind::new_with_config(cfg)) as Box<dyn UniversalMind>,
-                None => Box::new(UniversalRandomMind::new()) as Box<dyn UniversalMind>,
-            }
+    let mut env = AlienChemistryEnv::new(GROUP, AlienRegime::RegimeA, seed);
+    env.keep_alive_floor = true;
+    let mut minds: Vec<MacroHumanMind> = (0..GROUP).map(|_| MacroHumanMind::new()).collect();
+    let mut before = [0.0; 3];
+    for t in 0..400 {
+        if t == 250 {
+            before = fires(&minds);
+        }
+        step(&mut env, &mut minds, seed, t);
+    }
+    let after = fires(&minds);
+    add("late_a_habits", after[0] - before[0]);
+    add("late_a_skills", after[1] - before[1]);
+    add("late_a_decisions", after[2] - before[2]);
+    add("people", GROUP as f64);
+    add("calm_surprise", minds.iter().map(|m| m.telemetry().surprise_ema as f64).sum());
+
+    let mut env = AlienChemistryEnv::new(GROUP * 2, AlienRegime::RegimeB, seed ^ 0x5555);
+    env.keep_alive_floor = true;
+    for a in &mut env.agents[..GROUP] {
+        a.age_ticks = 780;
+    }
+    minds.extend((0..GROUP).map(|_| MacroHumanMind::new()));
+    let start = fires(&minds[..GROUP]);
+    let mut peak = [0.0f64; GROUP];
+    for t in 0..450 {
+        let net = |env: &AlienChemistryEnv| -> [f64; 2] {
+            let sum = |range: std::ops::Range<usize>| {
+                env.agents[range]
+                    .iter()
+                    .map(|a| a.total_nourish_hits as f64 - a.total_toxic_hits as f64)
+                    .sum()
+            };
+            [sum(0..GROUP), sum(GROUP..2 * GROUP)]
         };
-
-        for s in 0..n_seeds {
-            let seed = 0x4b99_0000_0000_0000u64.wrapping_add((s as u64).wrapping_mul(1777));
-            let mut env = CoopFrontierEnv::new(n_founders, seed);
-            env.enable_signals = enable_signals;
-            env.enable_reproduction = true;
-            let mut minds: Vec<Box<dyn UniversalMind>> =
-                (0..MAX_COOP_POP).map(|_| make_mind(cfg_opt)).collect();
-            let mut obs: Vec<UniversalObservation> = (0..MAX_COOP_POP)
-                .map(|_| UniversalObservation {
-                    entities: Vec::with_capacity(10),
-                    options: Vec::with_capacity(24),
-                    ..Default::default()
-                })
-                .collect();
-            let mut born = [false; MAX_COOP_POP];
-            let mut slot_alive_prev = [false; MAX_COOP_POP];
-            let mut slot_surv = [0u32; MAX_COOP_POP];
-            for i in 0..n_founders {
-                slot_alive_prev[i] = true;
-            }
-
-            for t in 0..ticks {
-                env.begin_tick();
-                let mut living = 0usize;
-                for i in 0..env.agents.len() {
-                    if !env.agents[i].alive {
-                        continue;
-                    }
-                    living += 1;
-                    slot_surv[i] = env.agents[i].survival_ticks;
-                    env.fill_observation(i, &mut obs[i]);
-                    let c = minds[i].decide(&obs[i], agent_seed(seed, t, i));
-                    env.apply_action(i, &obs[i], c);
-                }
-                if living == 0 {
-                    break;
-                }
-                env.finish_tick();
-
-                born.fill(false);
-                let bt = env.births_this_tick.clone();
-                for ev in &bt {
-                    let si = ev.slot_idx;
-                    born[si] = true;
-                    if slot_alive_prev[si] {
-                        let tel = minds[si].telemetry();
-                        h_fires += tel.habit_fires;
-                        r_fires += tel.routine_fires;
-                        d_fires += tel.deliberate_fires;
-                        gated_cues += tel.active_gated_cues as u64;
-                        surv_sum += slot_surv[si] as f64;
-                        total_agents += 1;
-                    }
-                    minds[si] = make_mind(cfg_opt);
-                    slot_alive_prev[si] = true;
-                    slot_surv[si] = 0;
-                }
-
-                for i in 0..env.agents.len() {
-                    if born[i] {
-                        continue;
-                    }
-                    if env.agents[i].alive {
-                        slot_surv[i] = env.agents[i].survival_ticks;
-                        env.fill_observation(i, &mut obs[i]);
-                        minds[i].observe_outcome(&obs[i]);
-                        slot_alive_prev[i] = true;
-                    } else if slot_alive_prev[i] {
-                        let tel = minds[i].telemetry();
-                        h_fires += tel.habit_fires;
-                        r_fires += tel.routine_fires;
-                        d_fires += tel.deliberate_fires;
-                        gated_cues += tel.active_gated_cues as u64;
-                        surv_sum += slot_surv[i] as f64;
-                        total_agents += 1;
-                        slot_alive_prev[i] = false;
-                    }
-                }
-            }
-
-            for i in 0..env.agents.len() {
-                if slot_alive_prev[i] {
-                    let tel = minds[i].telemetry();
-                    h_fires += tel.habit_fires;
-                    r_fires += tel.routine_fires;
-                    d_fires += tel.deliberate_fires;
-                    gated_cues += tel.active_gated_cues as u64;
-                    surv_sum += env.agents[i].survival_ticks as f64;
-                    total_agents += 1;
-                }
-            }
-            births += env.stats.births;
-            coop_ex += env.stats.coop_extractions;
-            solo_att += env.stats.solo_quarry_attempts;
-            hazard_hits += env.stats.hazard_hits;
-            signals_tot += env.stats.signals_a + env.stats.signals_b;
-            for c in 0..4 {
-                agg_ct[c][0] += env.stats.ctx_token_counts[c][0];
-                agg_ct[c][1] += env.stats.ctx_token_counts[c][1];
+        let had = net(&env);
+        step(&mut env, &mut minds, seed ^ 0x9999, t);
+        let has = net(&env);
+        if t < 40 {
+            for (p, m) in peak.iter_mut().zip(&minds) {
+                *p = p.max(m.telemetry().surprise_ema as f64);
             }
         }
-
-        out.push(CoopCommCondSummary {
-            name,
-            mean_surv: surv_sum / total_agents.max(1) as f64,
-            births,
-            coop_extractions: coop_ex,
-            solo_attempts: solo_att,
-            hazard_hits,
-            signals_total: signals_tot,
-            signal_mi_bits: compute_mutual_info_bits(&agg_ct),
-            habit_fire_frac: if h_fires + d_fires > 0 {
-                h_fires as f64 / (h_fires + d_fires) as f64
-            } else {
-                0.0
-            },
-            routine_fires: r_fires,
-            active_gated_cues: gated_cues,
-        });
+        if t == 60 {
+            let now = fires(&minds[..GROUP]);
+            add("early_b_habits", now[0] - start[0]);
+            add("early_b_skills", now[1] - start[1]);
+            add("early_b_decisions", now[2] - start[2]);
+        }
+        if t < 150 {
+            add("early_b_adult_net", has[0] - had[0]);
+            add("early_b_newborn_net", has[1] - had[1]);
+        } else if t >= 300 {
+            add("late_b_adult_net", has[0] - had[0]);
+            add("late_b_newborn_net", has[1] - had[1]);
+        }
     }
+    add("shock_surprise", peak.iter().sum());
     out
 }
 
-pub fn run_v2_suite(n_seeds: usize) -> V2SuiteReport {
-    let seeds = n_seeds.max(1);
-    let (sm, em, tm, dm, sal) = run_alien_condition(seeds, 0);
-    let (sn, _, _, _, _) = run_alien_condition(seeds, 1);
-    let (sr, er, tr, _, _) = run_alien_condition(seeds, 2);
-    let dist_mean = (0..ENTITY_FEAT_DIM)
-        .filter(|&k| k != 4 && k != 9 && k != 11 && k != 14)
-        .map(|k| sal[k])
-        .sum::<f64>()
-        / 12.0;
+/// Microseconds per person per tick of the full mind, alone on one core.
+/// The best of three runs: other programs on the machine can only make a run slower.
+fn measure_speed(bench: &'static str) -> f64 {
+    (0..3).map(|_| time_one_run(bench)).fold(f64::INFINITY, f64::min)
+}
 
-    let alien = AlienBenchSummary {
-        mean_surv_macro: sm,
-        mean_surv_no_sal: sn,
-        mean_surv_rand: sr,
-        mean_energy_macro: em,
-        mean_energy_rand: er,
-        mean_toxic_macro: tm,
-        mean_toxic_rand: tr,
-        mean_detox_macro: dm,
-        salience_f4: sal[4],
-        salience_f9: sal[9],
-        salience_f11: sal[11],
-        salience_f14: sal[14],
-        salience_distractor_mean: dist_mean,
+fn time_one_run(bench: &'static str) -> f64 {
+    let jobs: Vec<Job> = (0..WorldPreset::ALL.len())
+        .map(|p| Job { bench, condition: conditions(bench)[0], preset: Some(p), seed_idx: 0 })
+        .collect();
+    let (mut secs, mut ticks) = (0.0, 0.0);
+    for job in &jobs {
+        let seed = world_seed(job);
+        let mut world = Wilderness::new(settle_wilderness(job, seed));
+        let multigen = bench == "wilderness_multigen";
+        let t0 = Instant::now();
+        let (slots, span) =
+            if multigen { (MAX_LIVING_BODIES, 3600) } else { (WILDERNESS_FOUNDERS, 1440) };
+        ticks += live(&mut world, job.condition.mind, slots, span, seed).ticks_lived as f64;
+        secs += t0.elapsed().as_secs_f64();
+    }
+    secs * 1e6 / ticks.max(1.0)
+}
+
+pub struct V2Report {
+    pub records: Records,
+    /// `(experiment, microseconds per person per tick)`
+    speed: Vec<(&'static str, f64)>,
+}
+
+pub fn run_v2_suite(opts: &V2Opts) -> V2Report {
+    let wanted = |name: &str| {
+        opts.benches.as_deref().map_or(name != "long_run", |b| b.split(',').any(|x| x == name))
     };
-
-    let migration = run_migration_test(seeds);
-    let wilderness = run_wilderness_v2_bench();
-    let arena = run_arena_suite(seeds);
-    let arena_multigen = run_arena_multigen_suite(seeds);
-    let wilderness_multigen = run_wilderness_multigen_suite();
-    let crisis = run_crisis_suite(seeds);
-    let coop_frontier = run_coop_frontier_suite(seeds);
-
-    V2SuiteReport {
-        seeds,
-        alien,
-        migration,
-        wilderness,
-        arena,
-        arena_multigen,
-        wilderness_multigen,
-        crisis,
-        coop_frontier,
-    }
-}
-
-pub fn run_v2_comm_only(n_seeds: usize) -> Vec<CoopCommCondSummary> {
-    run_coop_frontier_suite(n_seeds.max(1))
-}
-
-pub fn run_v2_multigen_only(
-    n_seeds: usize,
-) -> (Vec<ArenaMultiGenSummary>, Vec<WildernessMultiGenSummary>) {
-    let seeds = n_seeds.max(1);
-    (
-        run_arena_multigen_suite(seeds),
-        run_wilderness_multigen_suite(),
-    )
-}
-
-pub fn print_v2_multigen_summary(
-    arena_mg: &[ArenaMultiGenSummary],
-    wild_mg: &[WildernessMultiGenSummary],
-    seeds: usize,
-) {
-    println!(
-        "\n--- PHASE 2.2: WORLD 3 MULTI-GEN CULTURE & HABIT TRANSMISSION ({} seed(s), 2400t) ---",
-        seeds
-    );
-    for c in arena_mg {
-        println!(
-            "  {:<15}: persisted={}/{} end_pop={:.1} | births={} max_gen={} | coop={} (gen1+={}) | gen1_surv={:.1}t | priors={} s_rout={} | habit_rate={:.1}%",
-            c.name,
-            c.persisted_seeds,
-            seeds,
-            c.mean_end_pop,
-            c.total_births,
-            c.max_generation,
-            c.coop_total,
-            c.coop_gen1_plus,
-            c.mean_gen1_surv,
-            c.social_priors_seeded,
-            c.social_routines_seeded,
-            c.habit_fire_frac * 100.0
-        );
-    }
-
-    println!("\n--- PHASE 2.2: WORLD 1 MULTI-GEN WILDERNESS (10 presets, 3600t) ---");
-    for c in wild_mg {
-        println!(
-            "  {:<15}: persisted={}/10 | births={} max_gen={} | deaths={}/{}/{}/{} | priors={} s_rout={} spawns={:.1} | habits={:.1} habit_rate={:.1}% rout={} | speed={:.2} us/at",
-            c.name,
-            c.persisted_worlds,
-            c.total_births,
-            c.max_generation,
-            c.deaths_s,
-            c.deaths_h,
-            c.deaths_i,
-            c.deaths_o,
-            c.social_priors_seeded,
-            c.social_routines_seeded,
-            c.mean_spawn_links,
-            c.mean_habits,
-            c.habit_fire_frac * 100.0,
-            c.routine_fires,
-            c.us_per_agent_tick
-        );
-    }
-
-    let am_full = arena_mg.iter().find(|c| c.name == "full");
-    let am_ns = arena_mg.iter().find(|c| c.name == "no_social_obs");
-    let am_rand = arena_mg.iter().find(|c| c.name == "random");
-    let g6 = match (am_full, am_ns, am_rand) {
-        (Some(f), Some(ns), Some(ra)) => {
-            f.total_births > 0
-                && f.max_generation >= 2
-                && f.social_priors_seeded > 0
-                && ns.social_priors_seeded == 0
-                && f.coop_gen1_plus > 0
-                && f.total_births >= ra.total_births.saturating_mul(2)
+    let mut jobs = Vec::new();
+    for bench in BENCHES.into_iter().filter(|b| wanted(b)) {
+        let presets: Vec<Option<usize>> = if bench.starts_with("wilderness") || bench == "long_run" {
+            (0..WorldPreset::ALL.len()).map(Some).collect()
+        } else {
+            vec![None]
+        };
+        for condition in conditions(bench) {
+            if opts.only.as_deref().is_some_and(|o| o != condition.name) {
+                continue;
+            }
+            for seed_idx in opts.seed_offset..opts.seed_offset + opts.seeds.max(1) {
+                for &preset in &presets {
+                    jobs.push(Job { bench, condition, preset, seed_idx });
+                }
+            }
         }
-        _ => false,
-    };
+    }
+    let records = Records(run_parallel(&jobs, run_job));
+    // Speed is timed afterwards, with nothing else running.
+    let speed = ["wilderness", "wilderness_multigen"]
+        .into_iter()
+        .filter(|b| wanted(b) && records.of(b, "full").next().is_some())
+        .map(|b| (b, measure_speed(b)))
+        .collect();
+    V2Report { records, speed }
+}
 
-    let wm_full = wild_mg.iter().find(|c| c.name == "full");
-    let wm_ns = wild_mg.iter().find(|c| c.name == "no_social_obs");
-    let wm_rand = wild_mg.iter().find(|c| c.name == "random");
-    let g7 = match (wm_full, wm_ns, wm_rand) {
-        (Some(f), Some(ns), Some(ra)) => {
-            f.persisted_worlds >= 2
-                && f.total_births > 0
-                && f.max_generation >= 2
-                && f.total_births > ra.total_births
-                && ns.social_priors_seeded == 0
-                && f.us_per_agent_tick < 15.0
+fn sound_information(r: &Records, bench: &str, condition: &str) -> f64 {
+    let counts = SOUND_KEYS.map(|row| row.map(|k| r.sum(bench, condition, k) as u64));
+    compute_mutual_info_bits(&counts)
+}
+
+fn pass(ok: bool, otherwise: &'static str) -> &'static str {
+    if ok {
+        "PASS"
+    } else {
+        otherwise
+    }
+}
+
+pub fn print_v2_summary(report: &V2Report) {
+    let r = &report.records;
+    println!("=== MACRO-HUMAN V2 MULTI-WORLD SUITE ===");
+    for bench in BENCHES {
+        let names = r.conditions(bench);
+        if names.is_empty() {
+            continue;
         }
-        _ => false,
-    };
+        println!("\n--- {} ({} worlds per condition) ---", bench, r.of(bench, names[0]).count());
+        if bench == "migration" {
+            print_migration(r);
+            continue;
+        }
+        for &c in &names {
+            print_condition(r, bench, c);
+        }
+        for &c in names.iter().filter(|&&c| c != "full") {
+            if let Some(cmp) = Comparison::paired(r.of(bench, "full"), r.of(bench, c)) {
+                println!("  full vs {c:<15}: {}", cmp.describe());
+            }
+        }
+    }
+    println!();
+    for (bench, us) in &report.speed {
+        println!("speed {bench:<20}: {us:.2} us per person per tick (one core)");
+    }
+    print_gates(report);
+}
 
+fn print_condition(r: &Records, bench: &str, c: &str) {
+    let sum = |m: &str| r.sum(bench, c, m);
+    print!(
+        "  {c:<15}: life={:.1}t concepts={:.1} habits={:.1} habit_rate={:.1}% skills={:.1} skill_rate={:.1}%",
+        r.ratio(bench, c, "ticks_lived", "lives"),
+        r.ratio(bench, c, "concepts", "lives"),
+        r.ratio(bench, c, "habits", "lives"),
+        100.0 * r.ratio(bench, c, "habit_fires", "decisions"),
+        r.ratio(bench, c, "routines", "lives"),
+        100.0 * r.ratio(bench, c, "routine_fires", "decisions"),
+    );
+    if sum("births") > 0.0 || sum("end_living") > 0.0 {
+        let lasting = r.of(bench, c).filter(|x| x.get("end_living") > 0.0).count();
+        print!(
+            " | lasting={lasting} births={} gen={} born_life={:.1}t priors={}",
+            sum("births"),
+            r.max(bench, c, "max_generation"),
+            r.ratio(bench, c, "born_ticks", "born_lives"),
+            sum("social_priors"),
+        );
+    }
+    match bench {
+        "alien" => print!(
+            " | toxic={:.1} detox={:.1} salience f4={:.2} f9={:.2} f11={:.2} f14={:.2} rest={:.2}",
+            r.ratio(bench, c, "toxic", "lives"),
+            r.ratio(bench, c, "detox", "lives"),
+            r.ratio(bench, c, "salience_f4", "lives"),
+            r.ratio(bench, c, "salience_f9", "lives"),
+            r.ratio(bench, c, "salience_f11", "lives"),
+            r.ratio(bench, c, "salience_f14", "lives"),
+            r.ratio(bench, c, "salience_rest", "lives"),
+        ),
+        "crisis" => print!(
+            " | windfalls={} hazard_hits={} marks={} sound_info={:.5}",
+            sum("windfalls"),
+            sum("hazard_hits"),
+            sum("marks"),
+            sound_information(r, bench, c)
+        ),
+        "coop_frontier" => print!(
+            " | coop={} solo={} hazard_hits={} gives={} sound_info={:.5}",
+            sum("coop"),
+            sum("solo"),
+            sum("hazard_hits"),
+            sum("gives"),
+            sound_information(r, bench, c)
+        ),
+        "arena" | "arena_multigen" => print!(
+            " | coop={} (born {}) solo={} gives={} recip={} strikes={} sound_info={:.5}",
+            sum("coop"),
+            sum("coop_born"),
+            sum("solo"),
+            sum("gives"),
+            sum("reciprocal"),
+            sum("strikes"),
+            sound_information(r, bench, c)
+        ),
+        _ => print!(
+            " | eats={} starved={} froze={} injured={} old={} rest_when_calm={:.1}%",
+            sum("eats"),
+            sum("starved"),
+            sum("froze"),
+            sum("injured"),
+            sum("old_age"),
+            100.0 * sum("calm_rest") / sum("calm").max(1.0)
+        ),
+    }
+    println!();
+    if bench.starts_with("wilderness") || bench == "long_run" {
+        print_doings(r, bench, c);
+    }
+}
+
+/// What people did with the land and with each other. Counts are per 1,000 ticks lived.
+fn print_doings(r: &Records, bench: &str, c: &str) {
+    let share = |a: &str, b: &str| 100.0 * r.ratio(bench, c, a, b);
+    let often = |k: &str| 1000.0 * r.ratio(bench, c, k, "ticks_lived");
     println!(
-        "6. Macro Arena Multi-Gen Culture & Turnover: {}",
-        if g6 { "PASS" } else { "NULL" }
+        "  {:<15}  empty_plant_strikes={:.1}% of {:.0} | shaped={:.1} bound={:.1} fires={:.2} shelters={:.1} marks={:.1} gives={:.1} (food {:.1}) joint: strikes={:.2} kills={:.3} lifts={:.3}",
+        "",
+        share("empty_plant_strikes", "plant_strikes"),
+        often("plant_strikes"),
+        often("shaped"),
+        often("bound"),
+        often("fires"),
+        often("shelters"),
+        often("marks"),
+        often("gives"),
+        often("food_gives"),
+        often("joint_strikes"),
+        often("joint_kills"),
+        often("joint_lifts"),
+    );
+    if r.sum(bench, c, "births") > 0.0 {
+        let (grew, died) = (r.sum(bench, c, "grew_up"), r.sum(bench, c, "died_young"));
+        println!(
+            "  {:<15}  children who grow up={:.1}% | near each other and still near a season later={:.1}% (any two people {:.1}%)",
+            "",
+            100.0 * grew / (grew + died).max(1.0),
+            share("near_pairs_still", "near_pairs"),
+            share("all_pairs_near", "all_pairs"),
+        );
+    }
+    if bench == "long_run" {
+        let n = r.of(bench, c).count().max(1) as f64;
+        println!("  {:<15}  people are there for {:.1} of 25 years on average", "", r.sum(bench, c, "years") / n);
+    }
+}
+
+/// The five parts of the migration test.
+struct Migration {
+    /// Share of choices made by single habits and as part of skills, late in the old world
+    /// and early in the new one.
+    late_a: [f64; 2],
+    early_b: [f64; 2],
+    shock: f64,
+    /// Good minus bad meals per person: adults early, adults late, newborns early, newborns late.
+    net: [f64; 4],
+}
+
+impl Migration {
+    fn read(r: &Records) -> Option<Self> {
+        r.of("migration", "full").next()?;
+        let ratio = |a: &str, b: &str| r.ratio("migration", "full", a, b);
+        Some(Self {
+            late_a: ["late_a_habits", "late_a_skills"].map(|k| ratio(k, "late_a_decisions")),
+            early_b: ["early_b_habits", "early_b_skills"].map(|k| ratio(k, "early_b_decisions")),
+            shock: ratio("shock_surprise", "calm_surprise"),
+            net: ["early_b_adult_net", "late_b_adult_net", "early_b_newborn_net", "late_b_newborn_net"]
+                .map(|k| ratio(k, "people")),
+        })
+    }
+
+    fn second_nature(&self) -> f64 {
+        self.late_a.iter().sum()
+    }
+
+    fn other_four_hold(&self) -> bool {
+        self.shock >= 2.0
+            && self.early_b.iter().sum::<f64>() < self.second_nature()
+            && self.net[1] > self.net[0]
+            && self.net[2] > self.net[0]
+    }
+}
+
+fn print_migration(r: &Records) {
+    let Some(m) = Migration::read(r) else { return };
+    println!(
+        "  second nature in old world: habits {:.1}% + skills {:.1}% -> just after moving: {:.1}% + {:.1}% | surprise x{:.2}",
+        100.0 * m.late_a[0],
+        100.0 * m.late_a[1],
+        100.0 * m.early_b[0],
+        100.0 * m.early_b[1],
+        m.shock
     );
     println!(
-        "7. Wilderness Multi-Gen Zero-Domain (< 15.0 us/at): {}",
-        if g7 { "PASS" } else { "FAIL" }
+        "  good minus bad meals: adults {:+.2} -> {:+.2} | newborns {:+.2} -> {:+.2}",
+        m.net[0], m.net[1], m.net[2], m.net[3]
     );
 }
 
-pub fn print_v2_summary(r: &V2SuiteReport) {
-    println!("=== PHASE 2: MACRO-HUMAN V2 MULTI-WORLD SUITE ({} seed(s)) ===", r.seeds);
-
-    // 1. Alien Chemistry
-    let a = &r.alien;
-    let alien_ratio = a.mean_surv_macro / a.mean_surv_rand.max(1.0);
-    let g2_sal = a.salience_f4 > a.salience_distractor_mean
-        && a.salience_f11 > a.salience_distractor_mean;
-    let g2 = alien_ratio >= 2.0 && g2_sal;
-    println!("\n--- WORLD 2: ALIEN CHEMISTRY (16 unnamed dims, 12 distractors) ---");
-    println!(
-        "  MacroHumanMind : surv={:.1}t | energy={:.2} | toxic={:.1} | detox={:.1}",
-        a.mean_surv_macro, a.mean_energy_macro, a.mean_toxic_macro, a.mean_detox_macro
-    );
-    println!("  no_salience    : surv={:.1}t", a.mean_surv_no_sal);
-    println!(
-        "  Random         : surv={:.1}t | energy={:.2} | toxic={:.1}  (Macro/Random = {:.2}x)",
-        a.mean_surv_rand, a.mean_energy_rand, a.mean_toxic_rand, alien_ratio
-    );
-    println!(
-        "  Learned salience: f[4]={:.2}, f[11]={:.2}, f[9]={:.2}, f[14]={:.2} vs 12-distractor mean={:.2}",
-        a.salience_f4, a.salience_f11, a.salience_f9, a.salience_f14, a.salience_distractor_mean
-    );
-
-    // 2. Cross-World Migration ("Second Nature")
-    let m = &r.migration;
-    let surp_ratio = m.post_mig_peak_surprise / m.pre_mig_surprise.max(0.001);
-    let g3 = m.late_a_habit_rate >= 0.30
-        && surp_ratio >= 2.0
-        && m.early_b_adult_habit_rate < m.late_a_habit_rate
-        && m.late_b_adult_net_hits > m.early_b_adult_net_hits
-        && m.early_b_newborn_net_hits > m.early_b_adult_net_hits;
-    println!("\n--- TEST 4: CROSS-WORLD 'SECOND NATURE' MIGRATION (Regime A -> Inverted Regime B) ---");
-    println!(
-        "  Regime A late habit rate : {:.1}% | pre-migration surprise={:.3}",
-        m.late_a_habit_rate * 100.0,
-        m.pre_mig_surprise
-    );
-    println!(
-        "  Regime B adult shock     : peak surprise={:.3} ({:.2}x) | early-B habit rate={:.1}%",
-        m.post_mig_peak_surprise,
-        surp_ratio,
-        m.early_b_adult_habit_rate * 100.0
-    );
-    println!(
-        "  Regime B net hits (nourish-toxic): Adults early={:+.2} -> late={:+.2} | Newborns early={:+.2} -> late={:+.2}",
-        m.early_b_adult_net_hits,
-        m.late_b_adult_net_hits,
-        m.early_b_newborn_net_hits,
-        m.late_b_newborn_net_hits
-    );
-
-    // 3. Wilderness (`world_core` 10 presets)
-    let w = &r.wilderness;
-    let wild_ratio = w.mean_surv_macro / w.mean_surv_rand.max(1.0);
-    let g4 = wild_ratio >= 1.50 && w.us_per_agent_tick < 15.0;
-    println!("\n--- WORLD 1: WILDERNESS (`world_core`, 10 presets, ZERO domain predicates/templates) ---");
-    println!(
-        "  MacroHumanMind : surv={:.1}t | eats={} | concepts={:.1} habits={:.1} habit_rate={:.1}% | speed={:.2} us/at",
-        w.mean_surv_macro,
-        w.total_eats_macro,
-        w.mean_concepts,
-        w.mean_habits,
-        w.habit_fire_frac * 100.0,
-        w.us_per_agent_tick
-    );
-    println!(
-        "  Random         : surv={:.1}t | eats={}  (Macro/Random = {:.2}x)",
-        w.mean_surv_rand, w.total_eats_rand, wild_ratio
-    );
-
-    // 4. Macro Social Arena
-    println!("\n--- WORLD 3: MACRO SOCIAL / POWER / INTERDEPENDENCE ARENA (4 locations) ---");
-    for c in &r.arena {
+/// Pass marks fixed in `plan.md` before Phase 3.2 was written. Gate 1 (tests) is checked by cargo,
+/// and the second half of gate 2 (at most 5% slower) by running the older program alongside.
+fn print_gates(report: &V2Report) {
+    let r = &report.records;
+    let life = |bench: &str, c: &str| r.ratio(bench, c, "ticks_lived", "lives");
+    let has = |bench: &str, c: &str| r.of(bench, c).next().is_some();
+    let wild = "wilderness_multigen";
+    println!("\n=== PHASE 3.3 GATES ===");
+    if !report.speed.is_empty() {
+        let ok = report.speed.iter().all(|(_, us)| *us < SPEED_LIMIT);
+        println!("2. Limits (< {SPEED_LIMIT:.1} us in every wilderness run): {}", pass(ok, "FAIL"));
+    }
+    if has(wild, "full") {
+        let n = r.of(wild, "full").count();
+        let lasting = r.of(wild, "full").filter(|x| x.get("end_living") > 0.0).count();
         println!(
-            "  {:<15}: surv={:.1}t | coop={} solo={} | give={} recip={} | strikes={} | signal_MI={:.5} bits",
-            c.name,
-            c.mean_surv,
-            c.coop_extractions,
-            c.solo_extractions,
-            c.total_gives,
-            c.reciprocal_pairs,
-            c.total_strikes,
-            c.speaker_mi_bits
+            "3. People last ({lasting} of {n} worlds, bar 20%): {}",
+            pass(lasting * 5 >= n, "FAIL")
         );
     }
-
-    let full_a = r.arena.iter().find(|c| c.name == "full");
-    let rand_a = r.arena.iter().find(|c| c.name == "random");
-    let noface_a = r.arena.iter().find(|c| c.name == "no_face_models");
-    let g5 = match (full_a, rand_a, noface_a) {
-        (Some(f), Some(ra), Some(nf)) => {
-            f.mean_surv > ra.mean_surv * 1.25 && (f.coop_extractions > ra.coop_extractions || f.mean_surv > nf.mean_surv)
+    if let Some(cmp) = Comparison::paired(r.of(wild, "full"), r.of(wild, "no_eyes")) {
+        let share = |r: &Record| r.get("empty_plant_strikes") / r.get("plant_strikes").max(1.0);
+        let (mean, ci) = paired_difference(r.of(wild, "full"), r.of(wild, "no_eyes"), &share);
+        println!(
+            "4. Eyes matter (strikes that hit an empty plant {:+.1}% [{:+.1}, {:+.1}], births {:+.1} [{:+.1}, {:+.1}]): {}",
+            100.0 * mean,
+            100.0 * ci.0,
+            100.0 * ci.1,
+            cmp.births.0,
+            cmp.births.1 .0,
+            cmp.births.1 .1,
+            pass(ci.1 < 0.0 && cmp.births.1 .0 > 0.0, "FAIL")
+        );
+    }
+    println!("5. Nothing we built does harm (skills are switched off, with_skills shows why):");
+    for bench in [wild, "crisis"] {
+        for other in ["no_social_obs", "with_skills"] {
+            if let Some(cmp) = Comparison::paired(r.of(bench, "full"), r.of(bench, other)) {
+                let verdict = pass(!cmp.worse_at_lasting(), "FAIL");
+                println!("   {bench}: full vs {other} ({}): {verdict}", cmp.describe());
+            }
         }
-        _ => false,
-    };
-
-    println!("\n=== PRE-COMMITTED PHASE 2 (V2) GATES ===");
-    println!(
-        "2. Alien Chemistry Generalization ({:.2}x >= 2.0x, f4={:.2} & f11={:.2} > dist={:.2}): {}",
-        alien_ratio,
-        a.salience_f4,
-        a.salience_f11,
-        a.salience_distractor_mean,
-        if g2 { "PASS" } else { "FAIL" }
-    );
-    println!(
-        "3. Cross-World Second Nature Migration (habit {:.1}%->{:.1}%, surp {:.2}x, adult {:+.2}->{:+.2}, newborn early {:+.2}): {}",
-        m.late_a_habit_rate * 100.0,
-        m.early_b_adult_habit_rate * 100.0,
-        surp_ratio,
-        m.early_b_adult_net_hits,
-        m.late_b_adult_net_hits,
-        m.early_b_newborn_net_hits,
-        if g3 { "PASS" } else { "NULL" }
-    );
-    println!(
-        "4. Wilderness Zero-Domain Transfer ({:.2}x >= 1.50x, {:.2} us/at < 15.0): {}",
-        wild_ratio,
-        w.us_per_agent_tick,
-        if g4 { "PASS" } else { "FAIL" }
-    );
-    println!(
-        "5. Macro Social Arena (exploratory): {}",
-        if g5 { "PASS" } else { "NULL" }
-    );
-
-    print_v2_multigen_summary(&r.arena_multigen, &r.wilderness_multigen, r.seeds);
-
-    println!(
-        "\n--- PHASE 2.4: WORLD 4 ASYMMETRIC CRISIS FRONTIER ({} seed(s), 1200t) ---",
-        r.seeds
-    );
-    for c in &r.crisis {
-        println!(
-            "  {:<15}: surv={:.1}t | births={} | windfalls={} hazard_hits={} marks={} | signal_MI={:.5} bits | habit_rate={:.1}% rout={} cues={}",
-            c.name,
-            c.mean_surv,
-            c.births,
-            c.windfalls,
-            c.hazard_hits,
-            c.marks_placed,
-            c.signal_mi_bits,
-            c.habit_fire_frac * 100.0,
-            c.routine_fires,
-            c.active_gated_cues
-        );
     }
-    let cr_full = r.crisis.iter().find(|c| c.name == "full");
-    let cr_rand = r.crisis.iter().find(|c| c.name == "random");
-    let g8 = match (cr_full, cr_rand) {
-        (Some(f), Some(ra)) => f.mean_surv >= ra.mean_surv * 1.50,
-        _ => false,
-    };
-    let cr_ratio = match (cr_full, cr_rand) {
-        (Some(f), Some(ra)) => f.mean_surv / ra.mean_surv.max(1.0),
-        _ => 0.0,
-    };
-    println!(
-        "8. Asymmetric Crisis Frontier ({:.2}x >= 1.50x): {}",
-        cr_ratio,
-        if g8 { "PASS" } else { "FAIL" }
-    );
-
-    print_v2_comm_summary(&r.coop_frontier, r.seeds);
-}
-
-pub fn print_v2_comm_summary(coop: &[CoopCommCondSummary], seeds: usize) {
-    println!(
-        "\n--- PHASE 4B: WORLD 5 COOPERATIVE FRONTIER COMMUNICATION ({} seed(s), 1200t) ---",
-        seeds
-    );
-    for c in coop {
-        println!(
-            "  {:<15}: surv={:.1}t | births={} | coop={} solo={} hazard_hits={} | sigs={} MI={:.5} bits | habit_rate={:.1}% rout={} cues={}",
-            c.name,
-            c.mean_surv,
-            c.births,
-            c.coop_extractions,
-            c.solo_attempts,
-            c.hazard_hits,
-            c.signals_total,
-            c.signal_mi_bits,
-            c.habit_fire_frac * 100.0,
-            c.routine_fires,
-            c.active_gated_cues
-        );
+    println!("6. Nothing lost (earlier gates at unchanged bars):");
+    if let Some(m) = Migration::read(r) {
+        println!("   four parts of the migration test: {}", pass(m.other_four_hold(), "FAIL"));
     }
-    let cf_full = coop.iter().find(|c| c.name == "full");
-    let cf_nosig = coop.iter().find(|c| c.name == "no_signals");
-    let cf_rand = coop.iter().find(|c| c.name == "random");
-    let (surv_ratio, g9a_surv, g9a_sig, mi_bits) = match (cf_full, cf_nosig, cf_rand) {
-        (Some(f), Some(ns), Some(ra)) => {
-            let ratio = f.mean_surv / ra.mean_surv.max(1.0);
-            let s_pass = ratio >= 1.50 && f.coop_extractions > ra.coop_extractions;
-            let sig_pass = f.signal_mi_bits >= 0.01 && f.mean_surv >= ns.mean_surv;
-            (ratio, s_pass, sig_pass, f.signal_mi_bits)
-        }
-        _ => (0.0, false, false, 0.0),
-    };
-    println!(
-        "9A. CoopFrontier Survival & Coop ({:.2}x >= 1.50x): {} | Emergent Signaling (MI={:.5} >= 0.01 & full>=no_signals): {}",
-        surv_ratio,
-        if g9a_surv { "PASS" } else { "FAIL" },
-        mi_bits,
-        if g9a_sig { "PASS" } else { "NULL" }
-    );
+    if has("crisis", "full") && has("crisis", "random") {
+        let times = life("crisis", "full") / life("crisis", "random").max(1.0);
+        println!("   crisis ({times:.2}x random, bar 1.50x): {}", pass(times >= 1.5, "FAIL"));
+    }
+    if has("alien", "full") && has("alien", "random") {
+        let times = life("alien", "full") / life("alien", "random").max(1.0);
+        let s = |k: &str| r.ratio("alien", "full", k, "lives");
+        let found = s("salience_f4").min(s("salience_f11")) > s("salience_rest");
+        println!("   old 2, alien world ({times:.2}x, bar 2.0x): {}", pass(times >= 2.0 && found, "FAIL"));
+    }
+    if has("wilderness", "full") && has("wilderness", "random") {
+        let times = life("wilderness", "full") / life("wilderness", "random").max(1.0);
+        println!("   old 4, wilderness ({times:.2}x, bar 1.50x): {}", pass(times >= 1.5, "FAIL"));
+    }
+    if has("arena", "full") && has("arena", "random") && has("arena", "no_face_models") {
+        let times = life("arena", "full") / life("arena", "random").max(1.0);
+        let coop = |c: &str| r.sum("arena", c, "coop");
+        let ok = times > 1.25
+            && (coop("full") > coop("random") || life("arena", "full") > life("arena", "no_face_models"));
+        println!("   old 5, arena ({times:.2}x, bar 1.25x): {}", pass(ok, "NULL"));
+    }
+    if has("arena_multigen", "full") && has("arena_multigen", "random") {
+        let m = |c: &str, k: &str| r.sum("arena_multigen", c, k);
+        let ok = m("full", "births") > 0.0
+            && r.max("arena_multigen", "full", "max_generation") >= 2.0
+            && m("full", "social_priors") > 0.0
+            && m("no_social_obs", "social_priors") == 0.0
+            && m("full", "coop_born") > 0.0
+            && m("full", "births") >= 2.0 * m("random", "births");
+        println!("   old 6, arena over generations: {}", pass(ok, "NULL"));
+    }
 }
-

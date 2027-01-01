@@ -1,7 +1,7 @@
 # plan.md — Living Master Roadmap & Honest Ledger
 
 > See [BIBLE.md](BIBLE.md) for the non-negotiable First Rule, Mill Principle, architecture boundaries, and scientific honesty contract.
-> **Repository:** `https://github.com/bungerz/ag_test_agents.git` (`origin/main`) — Phase 1 (Layers 0–5, `2e92c7d`), Phase 2 (Macro-Human v2: 2.0–2.4, `ba1e66b`), Phase 3.1 (`04d0b20`), Phase 3.2 (`26510ed`), Phase 3.3 (`a0cc22c`), Phase 3.4 (`f0ba705`), and Phase 4 (4A Optic-Flow Search Persistence, 4B World 5 `CoopFrontierEnv` Gate 9A, 4C Isolated-Biome Cultural Divergence Gate 9B & 2,400t Replay) complete.
+> **Repository:** `https://github.com/bungerz/ag_test_agents.git`. Phase 1 (Layers 0-5) and Phase 2 (2.0-2.4) are complete. After Phase 2 two lines of work went on side by side, and on 2027-01-01 they were joined: the mind comes from `claude/inspiring-franklin-8vq4gs` (its Phases 3.1-3.3, told below), and World 5, the culture test and the long replay come from `main` (see [The other line](#the-other-line-mains-phases-31-to-4-joined-2027-01-01)). The phase numbers 3.1 to 3.3 exist twice; below they mean the first line unless it says otherwise.
 
 ---
 
@@ -153,124 +153,357 @@
 
 ---
 
-### Phase 3.1 — Decoupled Communication Stream & Multi-Step Routine Chunks (COMPLETE)
-- **Built (zero domain hacks, zero social rules, zero behavioral knob tinkering):**
-  - **Decoupled Ambient Cue Channel (`crates/mind_core/src/v2/protocol.rs`, `crates/env_v2/src/*.rs`):** added `CUE_DIM = 8` and `UniversalObservation::ambient_cues` cleanly separating transient acoustic signals (`heard_a`, `heard_b`) and durable weathered surface marks out of bodily `self_features` (and transient vocalizations out of agent `features`) across `CrisisFrontierEnv`, `MacroArenaEnv`, `WildernessAdapter`, and `AlienChemistryEnv` (zero physics or RNG changes).
-  - **Gated `CueStream` Learner & Self-Loop Attenuation (`crates/mind_core/src/v2/macro_mind.rs`):** 3-tick working-memory `cue_echo` (fixing the 1-tick `begin_tick()` signal wipe), bounded `CueActionStat` (`MAX_CUE_ASSOC = 64`) tracking ON-vs-OFF contrast (`on_mean` vs `off_mean` consistency gated above `0.55` after `on_uses >= 3 && off_uses >= 2`), bitmask-indexed `cue_verb_mask` / `open_cue_verb_mask` for O(1) idle skipping, and direct-indexed `[[u8; 16]; 16]` `self_loop_counts` attenuating repeated zero-effect targetless self-loops (`enable_cue_stream` ablation toggle).
-  - **Multi-Step System 1 Routine Chunks (`crates/mind_core/src/v2/macro_mind.rs`):** bounded `RoutineChunk` (`MAX_ROUTINES = 32`, `2..=4` steps) with progressive `2 -> 3 -> 4` trace compression on `realized_val >= 0.14`, O(1) active-routine continuation in System 1 with immediate abort on surprise (`>= 0.22`), acute deficit without terminal relief, cue warning, or missing step, cumulative net-outcome reinforcement/erosion, adult rigidity resistance, concept-merge remapping, and Mill Principle decay (`enable_routines` ablation toggle).
-  - **Matched-Seed Ablations & Unit Invariants (`crates/mind_core/tests/v2_invariants.rs`, `crates/sim_runner/src/v2_suite.rs`):** 3 new invariant tests (`51/51` total) + `no_routines` (Wilderness Multi-Gen) and `no_cue_stream` (Crisis Frontier) ablations.
-- **Verified Phase 3.1 Scorecard (`--bench-speed --suite v2 --seeds 10`, after O(1) indexing cleanup, zero behavioral knob tuning):**
-  - **Gate 1 — Architecture, Tests & First Rule Audit: PASS** — **`51/51 PASS`**, **0 compiler warnings**, both static audits clean; Phase 1 Speed Gate **`9.59 µs/at` (`115.1 s < 180 s`) — PASS**.
-  - **Gate 2 — World 2 Alien Chemistry: PASS** — **`11.80×`** *(up from `10.38×`!)* (`272.4t`, `energy=27.34`, `toxic=8.1` vs `69.9t` `no_salience` vs `23.1t` Random); salience `f[4]=3.10, f[11]=1.17, f[9]=0.93, f[14]=3.09` vs `0.64` distractors.
-  - **Gate 3 — Test 4 Cross-World "Second Nature" Migration (`A -> B`): PASS (5/5 sub-criteria — flipped from `NULL`!)** — late-A habit soared `25.7% →` **`61.9%`** (`>= 30%`), peak surprise **`5.37×`** (`0.110 → 0.589`), early-B habit plunged **`61.9% → 8.5%`**, Adults `-11.50 → +1.86`, Newborns **`+18.19 → +49.99`**.
-  - **Gate 4 — World 1 Wilderness Zero-Domain Transfer: FAIL (speed only)** — survival **PASS** at `521.1t` (`4,154` eats) vs `318.0t` Random = **`1.64× >= 1.50×`**; speed **`15.30 µs/at`** vs `< 15.0` *(down from `16.33 µs/at` pre-O(1) indexing; note Phase 1 `--bench-speed` also measured `9.59` vs earlier `8.49 µs/at` on this VM)*.
-  - **Gate 5 — World 3 Macro Social Arena (Exploratory): PASS** — `full` `772.7t` (`12.0×` Random), `coop=3,844` (`110×` Random), `give=4,838`, `recip=658`, `strikes=6,281`, `MI=0.00014 bits` (vs `no_face_models` `872.3t`, `no_habits` `900.4t`, `random` `64.2t`).
-  - **Gate 6 — World 3 Multi-Gen Culture & Turnover (`2,400t`, `10` seeds): PASS (major surge!)** —
-    - `full`: **`10/10` persisted**, **`end_pop=22.0`** *(4.0× Phase 2.4!)*, **`births=796`** *(5.7× Phase 2.4!)*, **`max_gen=7`**, **`coop=16,322 (gen1+=14,216)`** *(4.6× gen1+ coop!)*, `gen1_surv=541.8t`, `priors=13,061`, `habit_rate=22.4%`.
-    - `no_social_obs`: `10/10` persisted, `end_pop=18.5`, `births=690`, `max_gen=6`, `coop=14,477 (gen1+=12,324)`, `gen1_surv=535.4t`, `priors=0` — **`full` now decisively outperforms `no_social_obs` across births (+15%), end_pop (+19%), and gen1+ coop (+15%)!**
-    - `no_habits`: `7/10` persisted, `end_pop=3.8`, `births=64`, `max_gen=4`, `coop=5,204 (gen1+=784)`.
-    - `random`: `0/10` persisted, `4` births, `coop=46 (gen1+=1)`.
-  - **Gate 7 — World 1 Multi-Gen Wilderness (`10` presets, `3,600t`): FAIL** — `full` `0/10` persisted, `81` births (`max_gen=2`, `rout=3,896`, `16.11 µs/at`) vs `no_routines` `0/10`, `91` births (`max_gen=4`, `rout=0`, `16.41 µs/at`) vs `no_social_obs` `0/10`, `94` births (`rout=4,873`, `15.34 µs/at`) vs `random` `0/10`, `39` births.
-  - **Gate 8 — World 4 Asymmetric Crisis Frontier (`1,200t`, `10` seeds): PASS (`1.76× >= 1.50×` — flipped from `FAIL`!)** —
-    - `full`: **`81.2t`** *(up from `56.2t`!)* | `births=10` *(up from `1`)* | `windfalls=1,030` | `marks=800` | `MI=0.00012 bits` *(still `NULL`)* | `habit_rate=14.6%` | `rout=12` | `cues=99`.
-    - `no_cue_stream`: `76.5t` | `births=7` | `windfalls=888` | `cues=0`.
-    - `no_signals`: `123.2t` | `births=38` | `windfalls=2,850` | `marks=1,725` | `habit_rate=27.4%` | `rout=263`.
-    - `no_marks`: `90.9t` | `births=15` | `windfalls=1,475` | `rout=115`.
-    - `no_habits`: `76.9t` | `births=6` | `windfalls=818`.
-    - `random`: `46.1t` | `births=0` | `windfalls=233`.
+## 2. Honest Diagnosis: What Phase 2 (Complete) Proved
 
-### Phase 3.2 — Competence & Reliability in Face Models, Multi-Step Youth Imitation & Hot-Path Tightening (COMPLETE)
-- **Built (zero domain hacks, zero social rules, single zero-tinkering release evaluation):**
-  - **Richer Individual `FaceModel` (`crates/mind_core/src/v2/protocol.rs`, `macro_mind.rs`):** extended `FaceModel` with `observed_competence: f32`, `signal_reliability: f32`, `signal_obs: u16` (decayed gently at `*= 0.985` in `periodic_decay`), `recent_speakers: [(u64, u64); 4]` speaker-to-outcome attribution (`|realized_val| >= 0.06` within 3 ticks), youth `observed_competence` pull and `signal_reliability` (`signal_obs >= 3`) in System 2 `face_adj`, plus read-only `audit_face_competence` / `audit_face_signal_reliability` and `social_routines_seeded` telemetry.
-  - **Multi-Step Youth Imitation & Competence Gating (`crates/mind_core/src/v2/macro_mind.rs`):** replaced `peer_prev_state` with `peer_obs: [PeerObsSlot; 8]` preserving prior inferred `RoutineStep` across `begin_tick()` wipes; discounts visibly declining peers (`observed_competence < -0.10`) and seeds tentative unverified 2-step `RoutineChunk` scaffolds (`uses = 1`, `strength <= 0.44` — strictly below System 1 autopilot bar so youth must self-verify) plus a gentle step-0 delayed-bonus curiosity prior.
-  - **Hot-Path Tightening & Routine Tiebreaker Fix (`crates/mind_core/src/v2/concepts.rs`, `macro_mind.rs`):** pre-normalized salience weights (`w_entity_norm`, `w_self_norm`), hardware `s * s.sqrt()` replacing libm `powf(1.5)`, `episode_verb_mask` & `strong_habit_verb_mask` bitmasks, and removed the arbitrary `+ 0.06` System 1B bias favoring multi-step routines over 1-step habits (`rscore > hscore + 0.02`).
-  - **Tests & Telemetry (`crates/mind_core/tests/v2_invariants.rs`, `crates/sim_runner/src/v2_suite.rs`):** 3 new Phase 3.2 invariant tests (`54/54` total) + `social_routines_seeded` (`s_rout`) reporting in multi-gen summaries.
-- **Verified Phase 3.2 Scorecard (`--bench-speed --suite v2 --seeds 10`, single zero-tinkering release run):**
-  - **Gate 1 — Architecture, Tests & First Rule Audit: PASS** — **`54/54 PASS`**, **0 compiler warnings**, both static audits clean; Phase 1 Speed Gate **`9.98 µs/at` (`119.7 s < 180.0 s`) — PASS**.
-  - **Gate 2 — World 2 Alien Chemistry: PASS** — **`12.00×`** *(up from `11.80×`!)* (`277.0t`, `energy=25.54`, `toxic=8.6` vs `67.9t` `no_salience` vs `23.1t` Random); salience `f[4]=3.08, f[11]=1.19, f[9]=0.94, f[14]=3.05` vs `0.64` distractors.
-  - **Gate 3 — Test 4 Cross-World "Second Nature" Migration (`A -> B`): PASS (5/5 sub-criteria)** — late-A habit **`63.3% → 8.8%`** early-B, peak surprise **`5.45×`** (`0.112 → 0.610`), Adults `-12.81 → -1.34`, Newborns **`+17.93 → +54.10`**.
-  - **Gate 4 — World 1 Wilderness Zero-Domain Transfer: PASS (flipped from `FAIL`!)** — survival **`549.5t`** (`4,660` eats, up from `521.1t`) vs `318.0t` Random = **`1.73× >= 1.50×`**; speed **`14.99 µs/at < 15.0`** *(tight margin; down from `15.30 µs/at`)*.
-  - **Gate 5 — World 3 Macro Social Arena (Exploratory): PASS** — `full` **`783.9t`** (`12.2×` Random), **`coop=3,936`** (`112×` Random), `give=5,000`, `recip=678`, `strikes=6,358`, `MI=0.00018 bits` *(honestly still trails `no_face_models` `829.1t` & `no_habits` `858.7t` in single-gen Arena)*.
-  - **Gate 6 — World 3 Multi-Gen Culture & Turnover (`2,400t`, `10` seeds): PASS** —
-    - `full`: **`10/10` persisted**, `end_pop=21.7`, **`births=794`**, `max_gen=6`, **`coop=15,928 (gen1+=13,846)`**, `gen1_surv=533.2t`, `priors=12,281`, **`s_rout=9,603`**, `habit_rate=22.1%`.
-    - `no_social_obs`: `10/10` persisted, `end_pop=21.8`, `births=696`, `max_gen=8`, `coop=14,483 (gen1+=12,494)`, `priors=0`, `s_rout=0` (`full` beats `no_social_obs` by +14% births & +11% gen1+ coop).
-    - `no_habits`: `5/10` persisted, `end_pop=3.2`, `births=63`, `coop=5,145 (gen1+=640)`, `s_rout=0`.
-    - `random`: `0/10` persisted, `4` births, `coop=46 (gen1+=1)`.
-  - **Gate 7 — World 1 Multi-Gen Wilderness (`10` presets, `3,600t`): FAIL** — `full` `0/10` persisted, **`86` births** (`max_gen=2`, `priors=1,761`, `s_rout=1,305`, `rout=3,240`, `15.79 µs/at`) — *routine tiebreaker fix flipped `full` back above `no_routines` (`84` births, `16.46 µs/at`), while `no_social_obs` got `87` births (`15.47 µs/at`) and `random` `39` births*.
-  - **Gate 8 — World 4 Asymmetric Crisis Frontier (`1,200t`, `10` seeds): PASS (`1.74× >= 1.50×`)** —
-    - `full`: **`80.2t`** | **`births=12`** | **`windfalls=1,254`** | `marks=764` | `MI=0.00149 bits` *(still `NULL` < 0.01)* | `habit_rate=18.0%` | `rout=102` | `cues=77`.
-    - Beats `no_cue_stream` (`72.8t`, `6` births, `1,103` windfalls), `no_marks` (`77.7t`, `7` births), and `no_habits` (`73.0t`, `3` births); still trails `no_signals` (`141.8t`, `60` births, `3,602` windfalls).
-
-### Phase 3.3 — Object-Transformation Causality, Cycle-Free Multi-Hop Rollout & Bucketed/Ring-Ordered Speedups (COMPLETE)
-- **Built (zero domain hacks, zero social rules, zero behavioral knob tinkering):**
-  - **Stack-Allocated Bucketed Concept Lookup (`crates/mind_core/src/v2/concepts.rs`):** 6-bucket `(is_agent, dist_band)` fixed stack index arrays inside `ConceptSpace` (`entity_buckets: [[u8; MAX_CONCEPTS]; 6]`, `entity_bucket_lens: [u8; 6]`), eliminating cross-band and agent/inanimate scans with bit-exact nearest-prototype equivalence.
-  - **Object-Transformation Causality & Cycle-Free Multi-Hop Rollout (`crates/mind_core/src/v2/macro_mind.rs`, `protocol.rs`):** added `pred_spawned_concept: u16` and `spawn_conf: f32` on `CausalEntry`, `MacroMindConfig::enable_spawn_causality`, read-only `spawn_links_active` telemetry, stationary object-transformation detection (`closer_delta.abs() < 0.05` on novel handles or `d_sq > 0.04` same-handle shifts), concept-merge remapping, sparse object-transformation rollout propagation (`Approach(A) -> Act(A) -> Use(B)`), and cycle-free 2-hop uphill `self_proto` relaxation (excluding edges looping back through `cur_self_proto`).
-  - **Ring-Ordered Zero-Sort Wilderness Perception (`crates/env_v2/src/wilderness.rs`):** perimeter ring-by-ring scan (`d = 0, 1, 2..=VIEW_RADIUS`) stopping immediately at `10` objects (zero sort, 27% faster adapter: `random` dropped `5.53 → 4.04 µs/at`), and removed fast-churning `day_phase`/`season_phase` from `self_features[9..11]` while keeping felt `tile.temp` & `tile.shelter`.
-  - **Tests & Ablations (`crates/mind_core/tests/v2_invariants.rs`, `crates/sim_runner/src/v2_suite.rs`):** 3 new Phase 3.3 invariant tests (`57/57` total) + `no_spawn_caus` ablation and `spawns={:.1}` telemetry in Wilderness Multi-Gen.
-  - *(Transparent note on initial draft run: first Phase 3.3 run hit `6/8` [`Gate 4: 16.13 µs/at`, `Arena` births `519`] and caught 3 structural bugs — cyclic `Good -> Bad -> Good` 2-hop leakage + 3 full 192-model scans/tick, continuous `0..1` clocks in `ambient_cues[4..6]` triggering `CueStream` on 94% of ticks, and slow linear `eval_cache` scan + noisy same-handle spawn links. Fixing only those 3 structural bugs yielded the verified scorecard below.)*
-- **Verified Phase 3.3 Scorecard (`--bench-speed --suite v2 --seeds 10`, single clean release run):**
-  - **Gate 1 — Architecture, Tests & First Rule Audit: PASS** — **`57/57 PASS`**, **0 compiler warnings**, both static audits clean; Phase 1 Speed Gate **`10.06 µs/at` (`120.7 s < 180.0 s`) — PASS**.
-  - **Gate 2 — World 2 Alien Chemistry: PASS** — `9.29×` (`214.6t`, `energy=19.60`, `toxic=7.7` vs `77.2t` `no_salience` vs `23.1t` Random; salience `f[4]=2.79, f[11]=1.23, f[9]=1.10, f[14]=2.88` vs `0.67` distractors — honestly dipped from 3.2's `12.00×`).
-  - **Gate 3 — Test 4 Cross-World "Second Nature" Migration (`A -> B`): PASS (5/5 sub-criteria)** — late-A habit `58.3% → 8.9%` early-B, peak surprise **`5.50×`** (`0.108 → 0.593`), Adults **`-9.21 → +3.92`**, Newborns `+18.11 → +52.62`.
-  - **Gate 4 — World 1 Wilderness Zero-Domain Transfer: PASS** — `548.2t` (**`4,818` eats**, `14.1%` habits, `1.73× >= 1.50×`), speed **`13.50 µs/at < 15.0`** *(down `-1.49 µs/at` from Phase 3.2's `14.99`!)*.
-  - **Gate 5 — World 3 Macro Social Arena (Exploratory): PASS** — `full` `757.8t` (`11.8×` Random), **`coop=4,227`** *(up from `3,936`)*, **`give=5,340`**, `recip=678`, `strikes=5,755` *(down from `6,358`)*, `MI=0.00017 bits`.
-  - **Gate 6 — World 3 Multi-Gen Culture & Turnover (`2,400t`, `10` seeds): PASS** — `10/10` persisted, `18.0` pop, `637` births, `max_gen=6`, `coop=13,996 (gen1+=11,520)`, `s_rout=8,200` *(honestly trailed `no_social_obs` `737` births / `13,833` gen1+ coop in this run)*.
-  - **Gate 7 — World 1 Multi-Gen Wilderness (`10` presets, `3,600t`): FAIL (persistence only; speed NOW PASSES!)** — `full` `0/10` persisted, `83` births (`max_gen=2`, `spawns=21.5`, `rout=3,868`, `habit_rate=13.2%`, **`speed=14.81 µs/at < 15.0`**) vs `no_spawn_caus` `0/10`, `82` births (`spawns=0.0`, `rout=3,415`, `13.61 µs/at`) vs `no_routines` `80` births vs `no_social_obs` `91` births (`12.97 µs/at`) vs `random` `55` births (`4.04 µs/at`).
-  - **Gate 8 — World 4 Asymmetric Crisis Frontier (`1,200t`, `10` seeds): PASS (`1.59× >= 1.50×`)** — `full` `73.2t` (`4` births, `993` windfalls, `MI=0.00081` `NULL`, beats `no_cue_stream` `71.3t` & `no_habits` `71.3t`; still trails `no_signals` `121.0t` & `no_marks` `91.6t`).
-
-### Phase 3.4 — Two-Ear Directional Acoustics, Delayed Cue Conditioning, Self-Loop Hygiene & Mortality Diagnostics (COMPLETE)
-- **Built (zero domain hacks, zero social rules, single zero-tinkering release evaluation):**
-  - **Two-Ear Directional Acoustics (`crates/env_v2/src/crisis_world.rs`, `wilderness.rs`):** encoded heard tokens by source ridge (`ambient_cues[0..6]` = 2 tokens × 3 exposed ridges, `[6..8]` = Shelter Cave weathered marks) in `CrisisFrontierEnv` (physics & `random` `46.1t` bit-identical) and 4 cardinal hearing sectors (`+x/-x/+y/-y`) in `WildernessAdapter` `ambient_cues[4..8]`, plus two-pass `WildernessAdapter` option ordering (Pass A locomotion/`Eat` before Pass B contact manipulations so dense tiles never truncate `Approach` to `d = 2..=4`).
-  - **2-Step Delayed Cue Conditioning & Survival-Deficit Hygiene (`crates/mind_core/src/v2/macro_mind.rs`):** added `TraceStep::active_cue_mask: u8` and `update_cue_delayed` propagating 1–2 step delayed outcomes back to near-neutral preparatory/movement steps (`|step.realized_val| < 0.08`) for both ON and OFF cue contrast means; strengthened targetless self-loop attenuation (`sl_cnt >= 2` without positive direct/rollout credit floors at `0.02` comfortable / `0.0` under bodily deficit `min_vital < 0.50`).
-  - **Tests & Mortality Telemetry (`v2_invariants.rs`, `env_v2_invariants.rs`, `v2_suite.rs`):** 3 new Phase 3.4 invariant tests (`60/60` total) + `deaths=S/H/I/O` (`DeathCause`) mortality telemetry in Wilderness Multi-Gen.
-- **Verified Phase 3.4 Scorecard (`--bench-speed --suite v2 --seeds 10`, single zero-tinkering release run):**
-  - **Gate 1 — Architecture, Tests & First Rule Audit: PASS** — **`60/60 PASS`**, **0 compiler warnings**, both static audits clean; Phase 1 Speed Gate **`10.22 µs/at` (`122.6 s < 180.0 s`) — PASS**.
-  - **Gate 2 — World 2 Alien Chemistry: PASS** — `9.29×` (`214.6t` vs `77.1t` `no_salience` vs `23.1t` Random; salience `f[4]=2.79, f[11]=1.24, f[9]=1.11, f[14]=2.87` vs `0.67`).
-  - **Gate 3 — Test 4 Cross-World "Second Nature" Migration (`A -> B`): PASS (5/5 sub-criteria)** — late-A habit **`60.3% → 8.8%`** early-B, peak surprise `5.35×` (`0.111 → 0.595`), Adults `-10.21 → +3.39`, Newborns `+18.49 → +50.47`.
-  - **Gate 4 — World 1 Wilderness Zero-Domain Transfer: PASS** — **`558.2t`** *(+10t over 3.3!)* (**`4,883` eats**, `14.5%` habits, **`1.74× >= 1.50×`**), speed **`13.58 µs/at < 15.0`**.
-  - **Gate 5 — World 3 Macro Social Arena (Exploratory): PASS** — `full` **`775.8t`** (`12.1×` Random), `coop=4,160`, `give=5,311`, **`recip=699`**, `strikes=6,067`, `MI=0.00015 bits`.
-  - **Gate 6 — World 3 Multi-Gen Culture & Turnover (`2,400t`, `10` seeds): PASS** — `10/10` persisted, **`end_pop=20.6`** *(beats `no_social_obs` `19.5`)*, `births=682`, `max_gen=6`, **`coop=15,763 (gen1+=13,476)`**, **`gen1_surv=567.9t`** *(beats `no_social_obs` `543.6t`)*, `s_rout=8,291`.
-  - **Gate 7 — World 1 Multi-Gen Wilderness (`10` presets, `3,600t`): FAIL** — `full` `0/10` persisted, **`births=93`** *(now beats ALL ablations: `no_spawn_caus` `87`, `no_routines` `90`, `no_social_obs` `85`, `random` `45`!)*, **`deaths=274/0/9/10` (`S/H/I/O` — 93.5% Starvation, 0% Hypothermia, 3% Injury, 10 Old Age!)**, `rout=4,266`, `speed=15.05 µs/at`.
-  - **Gate 8 — World 4 Asymmetric Crisis Frontier (`1,200t`, `10` seeds): PASS (`1.51× >= 1.50×`, `MI` `NULL`)** — `full` `69.7t` (`4` births, `877` windfalls, **`cues=229`** up 3.8×, `MI=0.00119` `NULL`; trails `no_cue_stream` `74.3t`, `no_marks` `94.1t`, `no_signals` `115.7t`).
-
-### Phase 4 (4A + 4B + 4C) — Optic-Flow Search Persistence, Cooperative Frontier (World 5) & Isolated-Biome Cultural Divergence (COMPLETE)
-- **Built (zero domain hacks, zero social rules, zero post-benchmark behavioral knob tinkering):**
-  - **4A — Optic-Flow Scene-Shift Detection & Inertial Search Persistence (`crates/mind_core/src/v2/macro_mind.rs`, `v2_invariants.rs`, `v2_suite.rs`):** added domain-agnostic inanimate scene tracking (`prev_scene: [(usize, u32); 8]`, `pack_scene_rel`, `scene_shifted_from_prev` checking strict majority `moved > same`, immune to a single wandering creature while distinguishing real locomotion from wall bumps or dead signals); fixed targetless `self_loop_counts` misclassification; added `MacroMindConfig::enable_search_momentum` (`+0.09` gentle inertial bonus for `5..=10` ticks when `scene_shifted && next_self_proto == prev_self_proto && |realized_val| <= 0.04`), `no_search_mom` ablation in Wilderness Multi-Gen, and 2 unit invariants (`62/62`).
-  - **4B — World 5 Cooperative Partial-Observability Frontier (`crates/env_v2/src/coop_frontier.rs`, `env_v2_invariants.rs`, `v2_suite.rs`, `--suite v2-comm`):** built `CoopFrontierEnv` combining rotating heavy cooperative-only quarry physics (`>= 2` distinct bodies extracting within 2 ticks -> `+0.42` energy + `1` food each; solo yields `0`), roaming hazards, scant Base Camp emergency forage (`+0.014` vs `-0.020` burn), symmetric next-tick two-ear directional acoustics (`ambient_cues[0..6]`), optional reproduction (`MAX_COOP_POP = 32`), deterministic `state_hash()`, and **Gate 9A**.
-  - **4C — Isolated-Biome Cultural Divergence & Long-Horizon Replay (`crates/sim_runner/src/v2_culture.rs`, `replay_export.rs`, `main.rs`, `--suite v2-culture`):** built **Gate 9B** comparing isolated cohorts with identical DNA and blank-at-birth `MacroHumanMind` across `ColdSteppe` vs `LushRiver` plus an independent `LushRiver #2` matched-biome control (measuring strictly isolated 14-verb Jensen-Shannon Divergence, learned salience cosine distance, and 360-tick cross-biome adult contact shock & drift), added 2 unit invariants (`65/65` total), and extended `--export-replay` to 2,400 ticks (5 seasonal years) + cultural divergence JSON (`1.25 MB`, `91` Wilderness frames, `150` Arena frames, `85` Migration points).
-- **Verified Phase 4 Scorecard (`--bench-speed --suite v2 --seeds 10` & `--suite v2-culture --seeds 5`, zero knob tinkering):**
-  - **Gate 1 — Architecture, Tests, Audits & Phase 1 Speed: PASS** — **`65/65 PASS`**, **0 compiler warnings**, both static audits clean; Phase 1 Speed Gate **`9.71 µs/at` (`116.5 s < 180.0 s`) — PASS**.
-  - **Gate 2 — World 2 Alien Chemistry: PASS** — **`10.70×`** *(up from `9.29×`!)* (`247.1t` vs `78.7t` `no_salience` vs `23.1t` Random; salience `f[4]=2.91, f[11]=1.15, f[9]=1.09, f[14]=2.94` vs `0.66`).
-  - **Gate 3 — Test 4 Cross-World "Second Nature" Migration (`A -> B`): PASS (5/5)** — late-A habit **`59.9% → 8.3%`** early-B, peak surprise `5.31×` (`0.112 → 0.592`), Adults `-9.30 → +4.22`, Newborns `+17.52 → +49.82`.
-  - **Gate 4 — World 1 Wilderness Zero-Domain Transfer: PASS** — **`563.9t`** (**`5,037` eats** — all-time high!, `14.4%` habits, **`1.76× >= 1.50×`**), speed **`13.19 µs/at < 15.0`**.
-  - **Gate 5 — World 3 Macro Social Arena (Exploratory): PASS** — `full` **`779.8t`** (`12.1×` Random), **`coop=4,228`**, `give=5,413`, **`recip=702`**, `strikes=6,071`, `MI=0.00010 bits`.
-  - **Gate 6 — World 3 Multi-Gen Culture & Turnover (`2,400t`, `10` seeds): PASS** — `10/10` persisted, `16.5` pop, `641` births, `max_gen=6`, `coop=15,274 (gen1+=12,913)`, **`gen1_surv=585.2t`** *(beats `no_social_obs` `532.6t` by +52.6t)*.
-  - **Gate 7 — World 1 Multi-Gen Wilderness (`10` presets, `3,600t`): FAIL** — `full` `0/10` persisted, `92` births (`max_gen=3`, beats `no_search_mom` `85` / `max_gen=2`, trails `no_routines` `103` & `no_social_obs` `99`), `deaths=272/0/7/13`, `rout=5,820`, `speed=15.76 µs/at`.
-  - **Gate 8 — World 4 Asymmetric Crisis Frontier (`1,200t`, `10` seeds): FAIL (`1.43× < 1.50×`, `MI` `NULL`)** — `full` `65.8t` (`3` births, `774` windfalls, `cues=215`, `MI=0.00145` `NULL`; trails `no_cue_stream` `75.4t`, `no_marks` `94.1t`, `no_signals` `115.7t`).
-  - **Gate 9A — World 5 Cooperative Frontier Communication (`1,200t`, `10` seeds): Survival `FAIL` (`1.44× < 1.50×`), Emergent Signaling `NULL` (`MI = 0.00181 bits`)** — `full` `60.1t` (`215` coop vs Random `41.6t` / `74` coop, `1,499` sigs, `203` cues) trails `no_signals` (`76.9t`, `1` birth, `291` coop) and `no_cue_stream` (`63.1t`, `220` coop).
-  - **Gate 9B — Isolated-Biome Cultural Divergence & Contact (`--suite v2-culture --seeds 5`): PASS** — `ColdSteppe` (`87` births) vs `LushRiver` (`99` births), identical DNA & blank mind:
-    - **Between-biome Verb JSD:** **`0.01865 bits`** vs within-biome control **`0.00973 bits`** (**`1.92×`**).
-    - **Between-biome Learned Salience Cosine Distance:** **`0.01301`** vs within-biome control **`0.00494`** (**`2.63×`**).
-    - **Contact Surprise Shock:** migrant pre-migration `0.051` → peak `0.140` (**`2.74× >= 1.50×`**; *honest caveat: native adults entering fresh contact terrain also peaked at `0.140`, and migrant-vs-native JSD widened `0.07284 → 0.12755` while natives outlived migrants `315.9t` vs `303.7t`*).
+1. **One blank-at-birth, zero-domain mind solved 4 radically different worlds (3/4 with major survival margins):** Alien Chemistry **`10.38×`**, Wilderness **`567.9t` (`1.79×`, `13.40 µs/at`)**, Macro Arena **`884.0t` (`13.8×`, `121×` coop)**, and Crisis Frontier `no_signals` **`141.2t` (`3.06×`)**.
+2. **Delta-grounded social observation eliminated noise priors (`-82%` Arena, `-90%` Wilderness):** `full` now matches `no_social_obs` in Arena multi-gen (`9/10` persisted, higher total `coop = 6,877` vs `6,623` and higher `gen1_surv = 677.4t` vs `660.2t`), and System 1 habits drive a huge multi-gen advantage (`140` vs `63` births, `3,083` vs `777` gen1+ coop).
+3. **Need-aware System 1 dramatically sharpened shock response:** Early-B migration habit rate dropped **`25.7% → 4.1%`** while Wilderness jumped from `525.6t → 567.9t` and sped up to **`13.40 µs/at`** (multi-gen **`13.48 µs/at`**).
+4. **Gate 8 revealed the exact bottleneck behind signaling (`no_signals = 141.2t` vs `full = 56.2t`):** Unrewarded acoustic signals cost stamina + ticks *and* pollute `self_features` (`heard_a`, `heard_b`), fragmenting `self_proto` states so agents learn 4× slower under lethal pressure. Next paradigm leap (Phase 3): **decouple auditory/communication channels from bodily `self_proto` state discovery** (separate attentional stream / gated cue salience) so meaningless babbling cannot sabotage basic survival learning, and give signals real asymmetric survival leverage.
 
 ---
 
-## 2. Honest Diagnosis: What Phases 2–4 Proved
+## 3. Forward Roadmap — Phase 3: Temporal Skills, Grounded Communication & Cultural Divergence
 
-1. **Emergent Cultural Divergence Is Verified (`Gate 9B PASS`):** Identical blank-slate `MacroHumanMind` cohorts with identical DNA, raised in isolation in contrasting `world_core` ecologies (`ColdSteppe` vs `LushRiver`), spontaneously diverge **`1.92×`** in behavior (`JSD`) and **`2.63×`** in learned perceptual salience, and retain persistent adult habits on cross-biome contact.
-2. **Wilderness Multi-Gen (`Gate 7`) Falsified the "ExploreMove-Only" Hypothesis (`0/10`, `deaths = 272/0/7/13`):** Optic-flow search persistence lifted Alien Chemistry (`9.29× → 10.70×`), set an all-time Wilderness 3-Yr eating record (`5,037` eats, `13.19 µs/at`), and beat `no_search_mom` (`92` vs `85` births), yet starvation (`272`) still prevented multi-year persistence while `no_routines` hit `103` births (`15` Old Age) and `no_social_obs` hit `99` births. In sparse 48×48 grids, nearby inanimate `Approach(rock/tree)` options outbid neutral `ExploreMove`, and premature routines (`5,820` fires) linger after local food depletes.
-3. **Emergent Language Remains `NULL` Even Under Mandatory Cooperation (`Gate 9A: MI = 0.00181 bits`):** Both `CrisisFrontier` (`Gate 8`) and `CoopFrontier` (`Gate 9A`) show the same honest structural result: `no_signals` (`115.7t` / `76.9t`) cleanly beats `full` (`65.8t` / `60.1t`) because short-lived (`~60t`) blank-slate speakers cannot close the 2-tick speaker→listener→mover→lifter co-evolution loop amid `1,499` ungrounded vocalizations.
-4. **Core Generalization & Constitutional Integrity:** One blank-at-birth, zero-domain mind passes **7/10** pre-committed gates (`1, 2, 3, 4, 5, 6, 9B`) across **`65/65`** unit & invariant tests with zero social rules and zero domain imports in `mind_core/src/v2/`.
+> Every step obeys [BIBLE.md](BIBLE.md): zero social rules, zero domain hacks in `mind_core/src/v2/`, pre-committed gates, matched-seed ablations, honest reporting.
+
+### Phase 3.1 — Sounds That Don't Confuse, and Skills Made of Several Steps (FINISHED: 4 PASS, 1 NULL, 2 FAIL)
+> Everything down to "May look worse" was written and committed **before** any change in behaviour, so the pass marks can be checked against the results.
+
+**What the code showed first (matched worlds, seeds `0-19`):**
+- **Phase 2's explanation of the sound problem is half right.** Crisis world, mean life: `55.6t` with sounds, `91.1t` when sounds can be made but nobody hears them, `151.9t` without sounds. Hearing confuses people, but wasted turns or false credit do more than half of the harm.
+- **Hearing is broken.** Sounds are erased at the start of each tick, so people only hear those who acted earlier in the same tick.
+- **Two hand-written rules are in the v2 mind.** `face_adj` tells people to approach who they like and avoid who they dislike, and a copied action promises energy nobody saw. Test for anything built in: *if it is like DNA, keep it; if it is tinkering, remove it.*
+- **False credit.** Whatever happened before a meal gets credit for the meal.
+- **More than 9 in 10 wilderness deaths are starvation.** 0 of 200 worlds last `3,600t`.
+
+**Steps, one at a time, each with a failing test first:**
+1. **Repairs:** (a) everyone hears a sound at exactly one decision; (b) `face_adj` goes, what to do about a person must be learned; (c) a copied action only says "it looked good for them"; (d) an earlier action earns only what it brings above the person's average.
+2. **A separate sense for cues:** sounds and place marks leave the bodily state. A cue changes a choice only once its effect is clearly beyond luck. "This person hurt or helped me" is a cue like any other.
+3. **Skills of 2-4 steps,** judged by their whole result, failures included, given up when surprised or in acute need, bounded (`MAX_ROUTINES = 32`) and forgotten when unused.
+
+**Pass marks (fresh seeds `100-119`, run once):**
+
+| # | Gate | Pass when |
+|---|---|---|
+| 1 | Correct | All tests pass, no warnings, replay identical, Phase 1 results unchanged |
+| 2 | Limits | `< 15.0 µs` per person per tick in both wilderness runs; memory bounds hold |
+| 3 | Sounds no longer harm | Crisis `full` lives `>= 1.50×` Random **and** is not significantly worse than `no_signals` |
+| 4 | People last | `>= 20%` of 200 wilderness worlds persist (the old "2 of 10") |
+| 5 | Second nature | `>= 30%` of late actions are habits or skills, and the other four parts of old Gate 3 hold |
+| 6 | Skills matter | `full` significantly better than `no_routines` in wilderness births or persistence |
+| 7 | Nothing lost | Old Gates 2, 4, 5, 6 still pass at unchanged bars |
+
+Gates 1 and 2 are required, the rest are reported as PASS, NULL or FAIL. "Significantly" means a 95% range of matched-world differences that excludes zero, or exact McNemar `p < 0.05` on persisting worlds. Whether sounds gain meaning is reported, not promised: in the crisis world a listener cannot tell where a sound comes from.
+
+**May look worse, said in advance:** survival can drop after 1b and 1c, and people may strike each other more until they learn better.
+
+#### Result (fresh seeds `100-119`, run once on `6eb5376`)
+
+| # | Gate | Verdict | Measured |
+|---|---|---|---|
+| 1 | Correct | **PASS** | `78/78` tests, no warnings, replay identical, Phase 1 `layer1` and `layer5` unchanged |
+| 2 | Limits | **PASS** | `7.86` and `8.27 µs` per person per tick, **on a faster machine, see below** |
+| 3 | Sounds no longer harm | **FAIL** | `4.00×` Random (bar `1.50×`), but still worse than `no_signals`: `181.6t` against `244.2t`, 3 against 17 of 20 worlds last |
+| 4 | People last | **FAIL** | 0 of 200 wilderness worlds |
+| 5 | Second nature | **PASS** | `56.8%` of late actions: `7.9%` habits + `48.9%` skills; the other four parts hold |
+| 6 | Skills matter | **NULL** | Wilderness births `+0.2` [-0.1, +0.4], 0 against 0 worlds last. **Life is clearly shorter with skills: `-15.0t`** [-23.5, -6.7] |
+| 7 | Nothing lost | **PASS** | Alien `11.43×`, wilderness `1.82×`, arena `15.46×`, arena over generations holds |
+
+**Before and after, same fresh worlds (mean difference, 95% range):**
+
+| World | Life | Births per world | Worlds that last | |
+|---|---|---|---|---|
+| Crisis | `+115.8t` [+103, +129] | `+10.2` [+7.1, +14.0] | 0 → 3 of 20 | better |
+| Alien | `+42.2t` [+3, +82] | none possible | 20 → 20 of 20 | better |
+| Arena over generations | `-107.3t` [-160, -53] | `+58.0` [+53, +63] | 16 → 20 of 20 | mixed: many more, younger people |
+| Arena | `-21.4t` [-61, +19] | none possible | 20 → 20 of 20 | no clear change |
+| Wilderness | `-15.0t` [-26, -4] | none possible | 7 → 6 of 200 | **worse** |
+| Wilderness over generations | `+5.5t` [-3, +14] | `-1.8` [-2.2, -1.4] | 0 → 0 of 200 | **worse** |
+
+**Read the results with this in mind:**
+- **Gate 2 may not hold on the other machine.** The unchanged "before" version needs `5.92 µs` here, and Phase 2 reported `13.40 µs` for it. This phase made people about a third slower to compute (`5.92 → 7.86`, `6.35 → 8.27`). On the Phase 2 machine that would be about `18 µs`, above the bar. Measure it there.
+- **Gate 5 passes because of skills, not habits.** Single habits fell from `24.2%` to `7.9%`. The skills do real work in the alien world: `35.0` meals and `0.1` poisonings per 100 skill steps, against `23.6` and `7.2` per 100 thought-out steps (development probe). But only 1% of skill steps treat food before eating it, so the hardest chain is rarely a skill.
+- **Skills help in the arena over generations (`+104.8t`), and hurt in the crisis world (`-28.7t`, `-6.0` births) and the wilderness.** Why they hurt is not known; in the crisis world three quarters of all skill steps are waiting.
+- **Habits no longer make a clear difference** in any world where this was tested (arena, arena over generations, crisis). Before this phase they brought `+6.8` births per world in the arena over generations (same fresh seeds).
+- **People became rougher in the arena,** as said in advance: gifts `14,469 → 8,711`, strikes `11,948 → 15,193`.
+
+#### What was built, and what each step did (development seeds `0-19`)
+
+| Step | Effect |
+|---|---|
+| 1a. Everyone hears a sound once | Arena over generations `-12.4` births, 17 → 4 of 20 worlds last: hearing more confused people more |
+| 1b. `face_adj` removed | Wilderness `-39.9t`, and `-2.4` births over generations; arena `+63.8t`. The rule did help people, but it was ours, not theirs |
+| 1c. Copied action promises nothing unseen | Wilderness over generations `+11.3t`, nothing else clear |
+| 1d. Fair credit | Alien `+34t`; arena over generations `-1.6` births; late habits `25.4% → 18.3%`, so part of them rested on false credit |
+| 2. `cues.rs`, a separate sense | Arena over generations 2 → 20 of 20 worlds last, `+70.9` births, and `-436t` mean life because there are now many more young people; crisis `+30.3t` |
+| 2b. What an action did anywhere counts in a new situation (**added to the plan**) | Crisis `+80.9t`, `+8.4` births; wilderness `+19.8t`, over generations `+19.5t` |
+| 3. `routines.rs`, skills of 2-4 steps | Alien `+66.7t`; arena over generations `+55t`, `+11.9` births; **wilderness `-12.7t`**; no clear change in crisis or wilderness over generations |
+| 3b. Imagination counts only what is possible (**added to the plan**, also repairs a bug of 2b) | Crisis `+40.1t`, `+7.7` births; wilderness `+12.8t`, and `+0.8` births over generations |
+
+- **Tried and dropped, because they did not clearly help:** room for 1,500 memories of actions instead of 192, less doubt about an action that went as expected, giving up a stuck skill sooner, letting skills grow one step at a time.
+- **Guarding tests:** 15 new ones in `v2_invariants.rs`, 2 in `env_v2_invariants.rs`, and the unit tests in `cues.rs`, `routines.rs` and `stats.rs`. One bar changed after step 3: `v2_a_sequence_that_keeps_paying_becomes_one_skill` asked for 100 meals and `1.5×` those without skills, and now asks for 83 and `5×` (measured: 95 against 9), because 3b values longer skills less.
+
+#### Honest diagnosis
+1. **Sounds no longer confuse anyone, but nobody uses them either.** `full` and `no_hearing` are now identical in every crisis world: no sound ever proved useful enough to change a choice. What remains is the cost of making sounds, about 8% of all turns (development seeds) in a world where turns are life.
+2. **The wilderness can feed people.** A hand-written test player (for measuring only, not in the code) lives `1,211t` in the same lands where people lived `564t`.
+3. **Correction: the bottleneck is not searching, it is effort.** This ledger first said that hungry people die because they don't go and look for food. That was a guess, and a test showed it wrong. In a scratch copy, one sensible behaviour at a time was forced (100 worlds of wilderness over generations, development seeds):
+
+| Forced, for measuring only | Worlds that last | Births |
+|---|---|---|
+| Nothing (as now) | 0 | 722 |
+| Search when hungry with no food in view | 0 | 893 |
+| Rest when nothing is lacking | **40** | **9,576** |
+| Both, and go to food and eat it when hungry | 62 | 12,681 |
+
+   When activity costs no more energy than rest, people live `935t` instead of `541t`. They wear themselves out while they lack nothing. Resting must be nearly complete to help: with 50, 80, 90 and 95% rest in such moments, 1, 5, 8 and 11 of 50 worlds last.
+4. **Why they don't rest.** When nothing is lacking, 97% of their thought-out choices are something else. They do know that rest is slightly better (`0.014` against `0.006`), but curiosity (`+0.07`) and random noise in the choice (`+0.02`) drown that out. In the body, comfort *raises* curiosity (`feelings.rs`), and effort is not felt at all at full stamina (`need_weights`). **But even without curiosity and noise they rest only 16% of the time,** because small imagined gains still win: in 53% of the other cases they go to something or eat. The mind counts a meal as a full gain even when the body is already full.
+5. **No single change fixes it.** Tried in scratch copies, none made a world last: feeling tiredness more strongly (births `448 → 1,005` at best, shorter lives), no curiosity after childhood, no curiosity or noise while nothing is lacking.
 
 ---
 
-## 3. Forward Roadmap — Phase 5 Candidates (Pre-Commit Gates Before Editing)
+### What comes next (agreed 2027-01-01, replaces the old 3.2 and 3.3)
 
-> Phases 2, 3.1–3.4, and 4 (4A–4C) are **complete & verified**; Phase 5 remains **roadmap only**. Every step obeys [BIBLE.md](BIBLE.md): zero social rules, zero domain hacks in `mind_core/src/v2/`, pre-committed gates, matched-seed ablations, honest reporting.
+**The test for every part:** it is either something a body is born with (DNA), or how the mind learns in general. Anything else is tinkering and stays out. No forced behaviour, and no trying numbers until one works.
 
-- **Phase 5A — Breaking the Wilderness Multi-Gen Starvation Ceiling (`Gate 7`):** Investigate why `no_routines` (`103` births) & `no_social_obs` (`99` births) out-reproduce `full` (`92`) and why hungry agents approach neutral rocks/trees instead of migrating out of depleted clearings (e.g., general boredom/habituation on repeatedly approached zero-yield inanimate concepts + stricter routine yield/freshness pruning + hot-path trim to keep Multi-Gen `< 14.5 µs/at`).
-- **Phase 5B — Solving the Vocalization Co-Evolution Chicken-and-Egg (`Gates 8 & 9A`):** Diagnose why `no_signals` beats `full` by +28% to +76% in both partial-observability worlds — e.g., **parallel vocalization channel** (speaking doesn't forfeit your entire physical action tick, just like real human speech while walking/lifting!) + longer cooperative survival windows so speaker→listener reinforcement actually has time to bootstrap `I(Context; Token) >= 0.01 bits`.
-- **Phase 5C — Multi-Generation Cultural Contact (`Gate 9B` Extended):** Keep reproduction enabled during contact so `gen1+` children born into a mixed migrant+native society can test whether youth blend or select between adult traditions (`BIBLE.md` §7).
+**The wilderness is the main world.** The other worlds only check that nothing is harmed. Phase 3.1 improved the crisis world a lot while the wilderness got slightly worse.
+
+### Phase 3.2 — People Who Last (FINISHED: 5 PASS, 1 FAIL)
+> Everything down to "Said in advance" was written and approved **before** any code.
+
+**Goal:** people spare themselves when nothing is lacking and act when something is, without anyone telling them to. Nowhere may the code say "rest".
+
+**Three parts, in this order, one commit each, each with a failing test first:**
+
+| Part | DNA or model | Today | Change |
+|---|---|---|---|
+| A. A full body gains nothing more | Model | A meal is imagined as the same gain for a full and an empty body | An imagined gain can never be more than what the body still lacks |
+| B. Doubt decides how much one tries | Model | A fixed random wobble (`0.06`), and a curiosity bonus for every untried combination of place, thing and action, which never run out | The wobble shrinks as one gets to know an action. Curiosity follows how much was really learned lately, and fades where trying teaches nothing new. This **removes** hand-set numbers |
+| C. Effort is felt | DNA | At full strength, effort costs nothing in the mind, and comfort raises curiosity | The body feels effort at all times, and a pressing need drowns that feeling, as pain drowns tiredness. Comfort no longer feeds curiosity; newness does |
+
+**Pass marks (fresh seeds `200-219`, run once):**
+
+| # | Gate | Pass when |
+|---|---|---|
+| 1 | Correct | All tests pass, no warnings, replay identical, Phase 1 results unchanged |
+| 2 | Limits | `< 15.0 µs` per person per tick, and at most 5% slower than before on the same machine |
+| 3 | People last | `>= 20%` of 200 wilderness worlds last `3,600t` |
+| 4 | Nobody grows dull | After moving to the changed world, people still learn the new food (the other four parts of old Gate 3 hold) |
+| 5 | Nothing lost | Old Gates 2, 4, 5, 6 pass at unchanged bars, and crisis `full` lives `>= 1.50×` Random |
+| 6 | Every part earns its place | Without it, clearly fewer worlds last or fewer are born in the wilderness. A part that fails this is taken out again |
+
+Gates 1 and 2 are required, the rest are reported as PASS, NULL or FAIL. How often people rest is reported, not a pass mark, so that nobody is tempted to aim at it.
+
+**Against tinkering:** each part is built once from its principle, not tuned on survival. If worlds still die after A, B and C, that is the result: it is reported, and no fourth part is added in this phase.
+
+**Said in advance:** this may fail, because resting has to be nearly complete before worlds last. The body change in C also reaches the Phase 1 minds, so it gets its own field and the old value stays for them. If worlds do last, they get more crowded and may starve together later.
+
+#### Result (fresh seeds `200-219`, run once on `a46a106`)
+
+| # | Gate | Verdict | Measured |
+|---|---|---|---|
+| 1 | Correct | **PASS** | `86/86` tests, no warnings, replay identical, Phase 1 `layer1` and `layer5` unchanged |
+| 2 | Limits | **PASS** | `7.22` and `8.06 µs` per person per tick; before, alternating on the same machine: `7.78` and `8.11` (middle of three runs each) |
+| 3 | People last | **FAIL** | 0 of 200 wilderness worlds over generations, as before |
+| 4 | Nobody grows dull | **PASS** | All four parts hold |
+| 5 | Nothing lost | **PASS** | Alien `20.18×`, wilderness `1.89×`, arena `15.10×`, arena over generations holds, crisis `4.59×` Random |
+| 6 | Every part earns its place | **PASS** | Births per wilderness world: A `+0.9` [+0.0, +1.7], B `+12.4` [+11.5, +13.4], C `+1.0` [+0.3, +1.8]. A and C only just, B clearly |
+
+**Before and after, same fresh worlds (mean difference, 95% range):**
+
+| World | Life | Births per world | Worlds that last | |
+|---|---|---|---|---|
+| Wilderness over generations | `-68.2t` [-76, -60] | `+13.3` [+12.3, +14.3] (`1,475 → 4,135` in all) | 0 → 0 of 200 | mixed: 2.8× the births, longest line 3 → 7 generations, shorter lives |
+| Wilderness | `+12.2t` [+2, +23] | none possible | 6 → 9 of 200 | slightly better |
+| Alien | `+161.9t` [+112, +211] | none possible | 20 → 20 of 20 | better |
+| Crisis | `+23.2t` [+3, +43] | `+8.2` [+2.6, +14.1] | 5 → 9 of 20 | better |
+| Arena over generations | `+28.5t` [+2, +58] | `-3.1` [-5.8, -0.6] | 20 → 20 of 20 | mixed |
+| Arena | `-60.9t` [-105, -16] | none possible | 20 → 20 of 20 | **worse** |
+
+People also became gentler in the arena over generations (strikes `69,154 → 44,659`), but gifts fell too (`44,700 → 26,413`).
+
+#### What was built
+- **A. A full body gains nothing more** (`Body::lacks`). Someone who often ate when full used to unlearn the meal, and did not choose it when hungry again (0 of 200 in the test, now over 170).
+- **B. Doubt decides how much one tries.** A new thing is interesting only as far as getting to know such things makes one less wrong. Where nothing comes of it, or where all is luck, interest fades; it returns when there is something to learn. The wobble shrinks with doubt.
+- **C. Effort is felt.** Losing strength always counts, at the usual inborn weight, and a pressing need drowns it. Curiosity follows the new feeling `newness`, no longer comfort. The Phase 1 minds keep their old `curiosity`.
+
+**Said plainly:**
+- **B was corrected twice before its commit.** The first version followed how *wrong* one is instead of how much one *learns*, so pure luck stayed interesting for ever. It also counted repeated tries as first tries. Tests showed both. The effect in the wilderness was similar before and after the correction (births `+11.7` and `+12.7` per world against part A, development seeds).
+- **B removed fewer hand-set numbers than planned.** The fixed pull of untried things and the fixed wobble are gone for known actions. How strongly curiosity counts at all is still set by hand, and so is what a newborn expects of new things.
+- **Two older tests were rewritten.** The caution test now counts 600 choices instead of 12, at the same bar (83%). The full-body meal test now offers something useful next to the meal, because the mind no longer wobbles between equal options.
+
+#### Honest diagnosis
+1. **People still wear themselves out.** When nothing is lacking they rest `6%` of the time (after part A `4%`, development seeds). The mind now knows more clearly that resting is better, and it does so more often with age: 5% in childhood, 11-19% in the second half of life. But 80% of all calm moments are in the first third of life, and there the pull of curiosity is several times stronger (`0.02` to `0.04`, against `0.003` to `0.006` for resting, development seeds). As the plan demands, nothing was added or tuned after this.
+2. **More births do not make a world last.** There are 2.8× as many, but the newborn die young: 99% of all deaths are still starvation.
+3. **Copying and skills do harm in the wilderness.** Neither was part of this phase. On these same worlds, the mind from before this phase lost nothing clear by copying (`-0.5t` life), nor by skills in the crisis world (`-19.1t` [-43, +5]). Both harms became clear in this phase. A guess, not tested: a copied action looks good until one tries it, and that promise now wins more often.
+
+| Compared with the full mind | Wilderness over generations | Crisis |
+|---|---|---|
+| Without copying (fresh seeds) | births `+3.0`, life `+35.6t` | not tested |
+| Without skills (fresh seeds) | births `+2.2`, life `+14.0t` | births `+26.8`, life `+87.7t`, 19 instead of 9 of 20 worlds last |
+| Without both (development seeds) | births `+5.8`, life `+64.2t`, still 0 worlds last | births `+27.1`, life `+81.0t`, 19 instead of 9 of 20 worlds last |
+
+   Without both, the arena over generations has `+10.6` births but `-86.4t` life. Skills lengthen life there, so the ability is not useless. Why it harms elsewhere is **not known yet**.
+
+---
+
+### Step back: the whole project against `BIBLE.md` (2027-01-01)
+
+**In one sentence:** we kept building upper floors (sounds, marks, faces, skills, test worlds) on a ground floor that does not hold.
+
+| The BIBLE asks for | Where we are | Verdict |
+|---|---|---|
+| A rich nature | The wilderness is rich and can carry people. On today's code the Phase 1 mind lasts 25 years (44 generations) in 3 of 10 lands; on the older branch `claude/epic-brahmagupta-x54h68` in 136 of 200 worlds | Good: nature is not the problem |
+| A body | Hunger, cold, pain, fatigue and ageing work. **v2 eyes cannot tell a full plant from a stripped one** (`matter_features`) | **Gap** |
+| Seven feelings | v2 uses closeness, fear and curiosity. **Anger, pride and minding bad treatment reach the mind and are never used.** Care counts a little, through closeness | **Gap** |
+| A mind that can learn anything | Notices, remembers, tries, forgets. Imagines 1-2 steps ahead (Phase 1: up to 4). Copying does harm. Nothing is learned from leftover things | Partly |
+| The Mill Principle | Never tested with v2. In the v2 wilderness nobody counts what people build, shape, burn or mark | **We are not looking** |
+| People living together early, no polishing of one piece | With v2, people last only in small test rooms with 4 places | Not met |
+| Things one person cannot do alone | In the test rooms we placed them ourselves (a quarry for 2, a defence by 3), so they do not count as something people made | Honest, but answers nothing |
+| Honesty | Fixed pass marks, fresh seeds, failures reported | Good |
+| No knob turning | The v2 mind holds about 170 numbers set by hand | New parts should remove numbers |
+
+- **A mistake in how we planned:** the older branch had already measured that seeing how full a plant is brought `+342` births per world and took lasting worlds from 76 to 110 of 200, by far its largest gain. It was approved there as part of the body. Phases 3.1 and 3.2 were planned without looking at that branch.
+- **v2 stays.** The Phase 1 mind rests on senses and actions written by hand (what is food, what is a tool). Its lessons are taken over, not its code, and it serves as a measuring stick.
+
+### Phase 3.3 — The Ground First (DONE 2027-01-01: 5 gates PASS, 1 FAIL)
+> Everything down to "Said in advance" was written and committed **before** any code.
+
+**Steps, one commit each, every change with a failing test first (development seeds `0-19`):**
+
+| Step | What |
+|---|---|
+| 0. Look | No change in behaviour. Count strikes on empty plants, what people shape, bind, burn and place, animals brought down together, gifts, children who grow up, and time spent with the same people. Run the v2 and the Phase 1 mind for 25 years in the same worlds |
+| 1. Eyes (body) | How full a plant is becomes one more unnamed thing to see. Nothing says what it is good for. Arm `no_eyes` |
+| 2. Watching (how the mind learns) | A watched action counts only as far as people do better after it than they usually do. Failures count too, and one's own experience weighs more. Removes hand-set numbers |
+| 3. Skills | Trace first why they harm. One repair if a general flaw in learning shows up. If not, or if they still do harm, they are switched off in every world |
+| 4. Final run | Once, on fresh seeds `300-319` |
+
+**Pass marks:**
+
+| # | Gate | Pass when |
+|---|---|---|
+| 1 | Correct | All tests pass, no warnings, replay identical, Phase 1 results unchanged |
+| 2 | Limits | `< 15.0 µs` per person per tick, and at most 5% slower than before on the same machine |
+| 3 | People last | `>= 20%` of 200 wilderness worlds last `3,600t` (same bar as before) |
+| 4 | Eyes matter | Clearly fewer strikes on empty plants and clearly more births than `no_eyes` |
+| 5 | Nothing we built does harm | In the wilderness over generations and the crisis world, births and lasting worlds are not clearly worse than without copying, or without skills |
+| 6 | Nothing lost | Old Gates 2, 4, 5, 6, the four migration parts, and crisis `>= 1.50×` Random |
+
+Gates 1 and 2 are required, the rest are reported as PASS, NULL or FAIL. "Clearly" means a 95% range that excludes zero, or McNemar `p < 0.05` for lasting worlds. Reported but not pass marks: the 25-year comparison, and what people make. **No tuning:** each part is built once from its principle.
+
+**Said in advance:** eyes may help v2 less than Phase 1, because v2 must first learn what a full plant means. The harshest lands may stay empty. If skills go, the alien world and the arena get worse.
+
+#### Result (fresh seeds `300-319`, run once on `5bd1858`)
+
+| # | Gate | Verdict | Measured |
+|---|---|---|---|
+| 1 | Correct | **PASS** | `109/109` tests, no warnings, replay identical, Phase 1 `layer1` and `layer5` unchanged |
+| 2 | Limits | **PASS** | `7.09` and `8.38 µs` per person per tick in the final run, before `7.41` and `8.35`. In turn on the same machine: 2-3% faster with founders only, 3% slower over generations |
+| 3 | People last | **FAIL** | **28 of 200** wilderness worlds last, the bar is 40. Before 3.3 it was 0 on these same worlds (`p < 0.001`) |
+| 4 | Eyes matter | **PASS** | Strikes on empty plants 35% instead of 54% (`-19.0` points [-19.8, -18.3]), births `+17.9` [+11.8, +24.5] against `no_eyes` |
+| 5 | Nothing we built does harm | **PASS** | Copying: births `+12.8` [+7.6, +19.0], 28 against 20 worlds last (`p = 0.13`); no clear change in the crisis world. Skills: switched off, so this half passes by taking them away, not by making them good |
+| 6 | Nothing lost | **PASS** | Alien `21.27×`, wilderness `2.09×`, arena `16.26×`, arena over generations and all four migration parts hold, crisis `7.00×` Random |
+
+**Before and after, same fresh worlds (mean difference, 95% range):**
+
+| World | Life | Births per world | Worlds that last | |
+|---|---|---|---|---|
+| Wilderness over generations | `+127.5t` [+122, +133] | `+44.6` [+37.0, +52.8] (`4,376 → 13,292` in all) | 0 → 28 of 200 | better; longest line 7 → 18 generations |
+| Wilderness | `+128.3t` [+115, +141] | none possible | 0 → 18 of 200 | better |
+| Crisis | `+94.0t` [+60, +132] | `+28.4` [+20.8, +35.7] | 8 → 20 of 20 | better |
+| Arena | `+100.3t` [+59, +142] | none possible | 20 → 20 of 20 | better |
+| Alien | `+31.4t` [-3, +69] | none possible | 20 → 20 of 20 | no clear change |
+| Arena over generations | `+1.9t` [-24, +26] | `+0.1` [-2.4, +2.8] | 20 → 20 of 20 | no clear change |
+
+**Said plainly:**
+- **Not all of the gain is learning.** Random people live `+31t` longer in the wilderness too, since the bias in what people see was repaired in step 1. They get `+0.7` births per world from it, against `+44.6` for the full mind.
+- **Lasting worlds are easy worlds.** The river land keeps its people in 14 of 20 cases, the dense woods in 8, the temperate valley in 4, the windy coast and the mixed frontier in 1 each. The other five lands are empty every time.
+- **Lasting here means 7.5 years (3,600 ticks). In the 25-year run nobody is left at the end** (see below).
+- **Copying lengthens the line, not the life:** people live `-14.7t` [-21, -8] shorter with it, and have more children.
+- **Sounds, marks and habits still cost life in the crisis world:** `-225t` [-265, -182], `-98t` [-140, -53] and `-41t` [-79, -0.3]. Births and lasting worlds are not worse. Gate 5 did not ask about them. Still no sound or mark has gained any meaning.
+
+**25 years, both minds in the same 30 lands (not a pass mark):**
+
+| | v2 before 3.3 | v2 now | Phase 1 mind |
+|---|---|---|---|
+| Lands where people last | 0 | **0** | **7** (`p = 0.016` against v2 now) |
+| Years with people, of 25 | 2.6 | 5.4 | 9.9 |
+| Births per land | 27 | 69 | 184 |
+| Longest line in generations | 5 | 14 | 47 |
+| Average life | `395t` | `544t` | `491t` |
+| Births per 1,000 ticks lived | | 1.37 | 1.80 |
+
+People with the v2 mind now live longer than those with the Phase 1 mind, but have a quarter fewer children for the time they live. That is a clue, not an explanation.
+
+**What people make** (per 1,000 ticks lived, not a pass mark): 7.1 things bound, 1.4 shaped, 2.3 fires, 16 shelters, 15 gifts (1.9 of them food). Random people do as much or more of everything but shelters and gifts. So there is no sign yet that anyone builds *for* something. People near each other are still near a season later in 18% of cases (any two people 4%), which Random people reach as well (26%).
+
+**Where this leads:** the bar was missed, so the right-hand column of "After That" holds. No more small repairs. Next, both minds go into the same lands, to find the general ability v2 lacks.
+
+#### Ledger of the steps (development seeds)
+
+- **Step 0, looking.** No world changed by a single bit; `89/89` tests. New file `crates/sim_runner/src/doings.rs` only watches. New experiment `--bench long_run` (25 years, 24 founders of mixed ages, both minds in the same lands; left out of the default run).
+  - **Half of all strikes on plants hit an empty one:** 52% over generations (55% with founders only), 24% for Random. **Without skills it is 28%**, a first clue to why skills harm.
+  - 25 years, 30 worlds: the Phase 1 mind lasts in 8, v2 in 0 (`p = 0.008`), with 222 against 26 births per world. People are there for 11.4 against 2.8 years.
+  - **Correction to the step back above:** children do not die young in v2. 86-87% grow up (95% in Phase 1). It is young adults who starve.
+  - People who are near each other are still near a season later more often than any two people are (16% against 4%), but Random people are too (24% against 9%), so that is no sign of groups yet.
+- **Step 1, eyes.** `96/96` tests. Births over generations went from about 21 to 34 per world (`+12.7 [+10.9, +14.8]`), and with founders only 20 of 200 worlds last instead of 2.
+  - How full a plant is became trait 16 (nothing says what it is good for). **On its own this did nothing** (`-0.3` births `[-1.1, +0.5]` against `no_eyes`): people saw the difference and could not learn what it meant.
+  - **An addition to the approved plan, and the biggest gain of the three.** The reason was a general gap: v2 noticed only what a deed does to its own body, never what it does to the things around. Fruit that falls off a plant feeds nobody until it is picked up and eaten, so a full and an empty plant felt the same to strike. New `results.rs`: people notice which kinds of thing come within reach after a deed, more often than usual, and which trait of the thing went with that, as far as it is beyond luck. They count on it when they choose, one more step ahead each time. It knows no kinds of thing and no traits, only numbers. Without it: `-11.4` births `[-13.4, -9.6]`. With it, the eyes matter too: `+5.8 [+4.0, +7.6]` against `no_eyes`. Newborns still favour nothing (test).
+  - **A bias in the eyes, found on the way and repaired:** with more things around than people can take in, they saw a third more of what lay to the north than to the south. They now look outwards evenly on every side, which is also faster.
+  - **A test bar was corrected:** the test that one bad experience makes careful asked for 83% of 600 choices and had passed by luck. Over 48,000 choices the old code reaches 81.8%, the new 81.4%. It now counts 12,000 choices with a bar of 80%.
+  - Speed: 3 to 5% slower than before, right at the limit, after making the scan of the surroundings and the look ahead cheaper.
+  - **What the eyes did not do:** 64% of all strikes still hit an empty plant, as many as without eyes. **Without skills it is 31%.** More than half of all strikes come from a skill that runs on, a quarter of them although the same mind knows that nothing will come of it. That is for step 3.
+- **Step 2, watching others.** `106/106` tests. Births over generations `34 → 49` per world (`+14.7 [+11.5, +18.0]` against step 1), lasting worlds 10 instead of 2 of 200. **For the first time copying helps on this line:** `+6.9` births `[+3.8, +10.3]` and 10 against 3 lasting worlds (`p = 0.039`) against `no_social_obs`, where it used to cost births (`-5.2`). Lives are a little shorter with it (`-8.7t [-15.2, -2.1]`), and in the crisis world it makes no clear difference.
+  - New `watching.rs`: a deed seen in others counts only as far as people then look better than they usually do at the time, and only as far as that is more than luck. Failures count. What follows over the next ten moments counts too, as for one's own deeds, because hard work tires people before it feeds them. The more often one has done it oneself, the less it counts.
+  - **The old copying had never worked at all.** Besides the false credit, it filed what others did under how far the thing was from the *watcher*, so nobody ever found it again: in a clean test the useful deed was copied by 192 of 400, a coin toss.
+  - **An addition to the eyes:** people now see *what* someone has their hands on, not only which action it is. When the mind had to guess that from what was nearby, it became superstitious: eating things that are no food turned into the most common action and births halved.
+  - **A flaw in the worlds, found on the way:** everyone newborn looked completely unwell for one moment, because feelings were worked out only at the end of a tick. Whatever they did first seemed to have healed them (`0 → 0.92`), and everybody copied it. People now look as well as they are from the first moment (test). This was most of the harm.
+  - **A test was replaced:** the old one wanted the first own try to wipe out what was seen. The approved plan says own experience *weighs more*, and the new test asks for that.
+  - Speed: about 20% slower at first. Comparing things four traits at a time and a cheaper way to weigh things up brought that to 6-7% slower than before 3.3, **still over the limit of 5%**. None of this changed a single result (`200/200` worlds the same).
+  - **What is left is skills:** without them births are `+17.0 [+11.5, +23.0]` higher and 27 instead of 10 worlds last (`p = 0.001`).
+- **Step 3, skills: repaired once, and then switched off,** as the plan said for this case. `109/109` tests.
+  - **The flaw.** A skill promised `+0.18` on average and brought `-0.03`, and practice never corrected that: whenever its steps happened to follow each other by chance and ended well, that counted as proof. Such cases were picked because they ended well. Nobody noticed how often the steps began and led nowhere. "Strike, then eat" on an empty plant paid off in 1% of its runs.
+  - **The repair,** from the same principle as for single deeds (3.1) and for copying (step 2): a skill promises what comes of *setting out* to do it. In the failing test someone set out 399 of 400 times on a skill that cost them every time. It helped (`+3.4` births `[-0.1, +6.9]`, 19 instead of 10 of 200 worlds last) but **skills still did harm:** `-13.7` births `[-19.4, -8.2]` and, in the crisis world, `-17.9 [-25.2, -11.1]` against having none.
+  - **So they are off in every world.** The code and its tests stay, and the experiment `with_skills` keeps showing what they would do. Without them 35% of strikes hit an empty plant; with skills it was 67% before the repair and 52% after it. A loss was expected in the alien world and the arena: compared with before 3.3 neither is worse, but in the arena over generations people live shorter without skills (`-96t`) and have more children (`+10`).
+  - **A test was made stricter:** "newborns favour neither bush" counted the first 12 moments, when they have already begun to learn (67% from the 5th moment on). It now counts the first 4 over 2,000 lives (49.6%) with less than half the margin.
+  - Speed: **back inside the limit of 5%.** With founders only it is about 2% faster than before 3.3 (`7.20` against `7.36 µs`), over generations about 3% slower (`8.40` against `8.13 µs`). Switching skills off had first made it 13% slower, because people then think about every step instead of letting a skill run on. Now all known deeds are weighed side by side (`scales.rs`), and a full memory forgets one deed without making its whole index anew. Not a single result changed.
+  - **Where that leaves us on the development seeds:** births `21 → 66` per world and 27 of 200 worlds last (none before 3.3). Gates 4, 5 and 6 pass there, gate 3 (20%) does not yet.
+
+### After That
+
+| | If worlds last | If they still don't |
+|---|---|---|
+| 3.4 | **Whole feelings.** Anger, pride, care and minding bad treatment are felt like hunger or cold, never as an instruction | **No more small repairs.** Put both minds in the same worlds and find the general ability v2 lacks. First suspect: planning several steps ahead. Add that as a whole |
+| 3.5 | **Add nothing and watch** for many generations. Do people stay together? Do things and knowledge outlive them? Do groups differ? | Whole feelings, then watch |
+
+**On hold until people last:** new sounds, marks, more test rooms, separate groups.
+
+---
+
+### The other line: `main`'s Phases 3.1 to 4 (joined 2027-01-01)
+
+`main` went its own way from `a0ddd6b` (`04d0b20` to `500f186`). Its full ledger is in `plan.md` at `500f186`.
+
+**What it built:** a gated cue stream with two-ear hearing, routines of 2-4 steps, competence and reliability in the face models, links from a deed to what it turns into, a push to keep walking while searching, World 5 (`CoopFrontierEnv`), a culture test (`v2_culture.rs`) and a replay of five years. By its own count 7 of 10 gates passed; worlds over generations, the crisis world and World 5 did not.
+
+**Why the mind comes from the first line:** both minds in the same 200 wilderness worlds over generations, `3,600t`, development seeds `0-19`. The test run gives exactly the numbers `main` reported for its Gate 7 (92 births, 272 starved).
+
+| Mind | Worlds that last | Births per world | Life |
+|---|---|---|---|
+| `main` | 0 | 9.0 | `468t` |
+| `main` without routines, copying, cue stream and face models | 0 | 7.6 | `521t` |
+| First line | **27** | **65.9** | `563t` |
+
+`main`'s mind also kept `face_adj`, the rule that liking someone makes one walk up to them, and added to it. That is ours and not theirs, so it breaks the First Rule.
+
+**Kept from `main`:** World 5 (now one more world in the suite, with `no_signals` and `no_hearing`), the culture test (now with matched sets and 95% ranges), the five-year replay. **Left behind, in the git history:** its mind and that mind's tests. Hearing where a sound comes from is used in World 5 only; elsewhere it waits with all other work on sounds.
+
+**Check of the join:** every result of the first line is the same to the last digit, in 200 wilderness worlds over generations and 300 others. `112/112` tests.
+
+**What `main`'s two tests say about the joined mind** (20 seeds each):
+- **World 5:** life `161t` against Random `42t`, nobody lasts. Sounds cost life (`-18.3t` [-28.7, -8.5] against `no_signals`), and nobody uses them: hearing them or not makes no difference at all. Same answer as in the crisis world.
+- **Groups that grow up apart do differ:** in how they act, `+0.0045` bits [+0.0031, +0.0058] beyond two groups in the same land, and in what they look at, `+0.0056` [+0.0043, +0.0069]. Small, but real. It shows that different lands teach different things, not yet that a group hands anything on.
+- **Correction: there is no culture shock.** On meeting in a new land, migrants are no more surprised than natives (`+0.001` [-0.011, +0.014]). `main` counted this as passed because it compared migrants only with their own past.
 
 ---
 
@@ -278,9 +511,8 @@
 
 When picking this project back up in a new session:
 1. Read `BIBLE.md` and `plan.md` first.
-2. Run `cargo test --workspace` (expect **65/65 PASS**, zero warnings, First Rule audit & zero-domain-import audit clean).
-3. Run `cargo run --release -p sim_runner -- --bench-speed --suite v2 --seeds 10` and `--suite v2-culture --seeds 5` (or `--export-replay path.json` to load fresh 2,400-tick runs in `v2_replay_viewer.html`).
-4. Pick up at **Phase 5** above — pre-commit exact success gates before editing any code.
+2. Run `cargo test --workspace` (expect **112/112 PASS**, zero warnings, First Rule audit & zero-domain-import audit clean).
+3. Run `cargo run --release -p sim_runner -- --suite v2 --seeds 20 --json-out before.json`, and after a change compare with `-- --compare before.json after.json`. Use seeds `0-19` for development and keep `--seed-offset` for the final run (`100-119`, `200-219` and `300-319` are used up). `--export-replay path.json` writes a replay; the viewer `v2_replay_viewer.html` is **not in the repository** yet.
+4. Phase 3.3 is done. Pick up at **"After That"** above, right-hand column: find the general ability v2 lacks. It needs a plan with pass marks and an approval first. Before planning a new phase, compare with `BIBLE.md` and read the ledgers of **both** branches.
 5. Phase 1 baseline commands (`--bench-speed`, `--suite layer1`, `--suite layer5`) remain intact as untouched controls.
 6. Remember to stay honest: never add social rules or domain hacks to `mind_core/src/v2/`, and always report `PASS`/`NULL`/`FAIL` plainly.
-

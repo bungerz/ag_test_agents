@@ -95,6 +95,8 @@ pub struct FeelingSignals {
     pub closeness: f32,
     pub fear: f32,
     pub curiosity: f32,
+    /// What new surroundings alone stir up, however comfortable one is.
+    pub newness: f32,
     pub anger: f32,
     pub pride: f32,
     pub care: f32,

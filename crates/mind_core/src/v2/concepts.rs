@@ -5,6 +5,46 @@ use crate::v2::protocol::{PerceivedEntity, ENTITY_FEAT_DIM, SELF_FEAT_DIM};
 
 pub const MAX_CONCEPTS: usize = 64;
 pub const MAX_SELF_PROTOS: usize = 24;
+/// Things closer than this to each other look like one kind.
+pub const SAME_KIND: f32 = 0.028;
+/// Something closer than this to a known kind is taken for one of them.
+const MET_BEFORE: f32 = 0.0784;
+/// Something closer than this to a kind known at hand is imagined to be one of them there.
+const TWIN: f32 = 0.1156;
+
+/// The smaller and the greater of two numbers. Weighing things up does this all the time, and
+/// `f32::min` takes several steps to allow for values that are not numbers.
+#[inline(always)]
+pub(crate) fn lesser(a: f32, b: f32) -> f32 {
+    if a < b { a } else { b }
+}
+
+#[inline(always)]
+pub(crate) fn greater(a: f32, b: f32) -> f32 {
+    if a > b { a } else { b }
+}
+
+/// How far apart two things are, squared, each trait counting for its weight. Four traits at a
+/// time, because nothing is done as often as comparing things.
+#[inline(always)]
+fn weighed_dist_sq<const N: usize>(weight: &[f32; N], a: &[f32; N], b: &[f32; N]) -> f32 {
+    let mut sums = [0.0f32; 4];
+    let whole = N / 4 * 4;
+    let mut k = 0;
+    while k < whole {
+        for (lane, sum) in sums.iter_mut().enumerate() {
+            let d = a[k + lane] - b[k + lane];
+            *sum += weight[k + lane] * d * d;
+        }
+        k += 4;
+    }
+    let mut total = (sums[0] + sums[1]) + (sums[2] + sums[3]);
+    for k in whole..N {
+        let d = a[k] - b[k];
+        total += weight[k] * d * d;
+    }
+    total
+}
 
 /// Distance band bucket (0 = contact/adjacent, 1 = near, 2 = far).
 #[inline]
@@ -29,8 +69,8 @@ pub struct FeatureSalience {
     cov_self: [[f32; SELF_FEAT_DIM]; 3],
     pub w_entity: [f32; ENTITY_FEAT_DIM],
     pub w_self: [f32; SELF_FEAT_DIM],
-    w_entity_norm: [f32; ENTITY_FEAT_DIM],
-    w_self_norm: [f32; SELF_FEAT_DIM],
+    inv_w_entity_sum: f32,
+    inv_w_self_sum: f32,
     entity_samples: u32,
     self_samples: u32,
     entity_outcome_updates: u32,
@@ -52,8 +92,8 @@ impl FeatureSalience {
             cov_self: [[0.0; SELF_FEAT_DIM]; 3],
             w_entity: [1.0; ENTITY_FEAT_DIM],
             w_self: [1.0; SELF_FEAT_DIM],
-            w_entity_norm: [1.0 / (ENTITY_FEAT_DIM as f32); ENTITY_FEAT_DIM],
-            w_self_norm: [1.0 / (SELF_FEAT_DIM as f32); SELF_FEAT_DIM],
+            inv_w_entity_sum: 1.0 / (ENTITY_FEAT_DIM as f32),
+            inv_w_self_sum: 1.0 / (SELF_FEAT_DIM as f32),
             entity_samples: 0,
             self_samples: 0,
             entity_outcome_updates: 0,
@@ -155,7 +195,7 @@ impl FeatureSalience {
         let mut sum_t = 0.0f32;
         for k in 0..ENTITY_FEAT_DIM {
             let s = (raw[k] / mean_raw).min(4.0);
-            target[k] = (0.15 + s * s.sqrt()).clamp(0.15, 4.5);
+            target[k] = (0.15 + s.powf(1.5)).clamp(0.15, 4.5);
             sum_t += target[k];
         }
         let norm = (ENTITY_FEAT_DIM as f32) / sum_t.max(1e-5);
@@ -174,10 +214,7 @@ impl FeatureSalience {
             self.w_entity[k] = w;
             sum_w += w;
         }
-        let inv = 1.0 / sum_w.max(1e-5);
-        for k in 0..ENTITY_FEAT_DIM {
-            self.w_entity_norm[k] = self.w_entity[k] * inv;
-        }
+        self.inv_w_entity_sum = 1.0 / sum_w.max(1e-5);
     }
 
     fn recompute_self_weights(&mut self) {
@@ -197,7 +234,7 @@ impl FeatureSalience {
         let mut sum_t = 0.0f32;
         for k in 0..SELF_FEAT_DIM {
             let s = (raw[k] / mean_raw).min(4.0);
-            target[k] = (0.15 + s * s.sqrt()).clamp(0.15, 4.5);
+            target[k] = (0.15 + s.powf(1.5)).clamp(0.15, 4.5);
             sum_t += target[k];
         }
         let norm = (SELF_FEAT_DIM as f32) / sum_t.max(1e-5);
@@ -216,15 +253,12 @@ impl FeatureSalience {
             self.w_self[k] = w;
             sum_w += w;
         }
-        let inv = 1.0 / sum_w.max(1e-5);
-        for k in 0..SELF_FEAT_DIM {
-            self.w_self_norm[k] = self.w_self[k] * inv;
-        }
+        self.inv_w_self_sum = 1.0 / sum_w.max(1e-5);
     }
 
     /// Returns the top 3 entity feature dimension indices by learned salience weight.
     pub fn top_entity_dims(&self) -> [usize; 3] {
-        let mut idxs: [usize; ENTITY_FEAT_DIM] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+        let mut idxs: [usize; ENTITY_FEAT_DIM] = std::array::from_fn(|k| k);
         idxs.sort_unstable_by(|&a, &b| {
             self.w_entity[b]
                 .partial_cmp(&self.w_entity[a])
@@ -233,14 +267,9 @@ impl FeatureSalience {
         [idxs[0], idxs[1], idxs[2]]
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn entity_dist_sq(&self, a: &[f32; ENTITY_FEAT_DIM], b: &[f32; ENTITY_FEAT_DIM]) -> f32 {
-        let mut acc = 0.0f32;
-        for k in 0..ENTITY_FEAT_DIM {
-            let d = a[k] - b[k];
-            acc += self.w_entity_norm[k] * d * d;
-        }
-        acc
+        weighed_dist_sq(&self.w_entity, a, b) * self.inv_w_entity_sum
     }
 
     #[inline]
@@ -253,9 +282,9 @@ impl FeatureSalience {
         let mut acc = 0.0f32;
         for k in 0..SELF_FEAT_DIM {
             let d = a[k] - b[k];
-            acc += self.w_self_norm[k] * d * d;
+            acc += self.w_self[k] * d * d;
         }
-        acc
+        acc * self.inv_w_self_sum
     }
 
     #[inline]
@@ -275,6 +304,51 @@ pub struct EntityConcept {
     pub freshness: f32,
 }
 
+/// What changes in one's state: the four parts of the body, then closeness to others.
+pub type Change = [f32; 5];
+
+/// A running average that settles as evidence grows but never stops adapting.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RunningMean {
+    mean: Change,
+    n: u32,
+}
+
+impl RunningMean {
+    #[inline]
+    pub fn add(&mut self, x: &Change, slowest: f32) {
+        self.n = self.n.saturating_add(1);
+        let rate = (1.0 / self.n as f32).max(slowest);
+        for (m, x) in self.mean.iter_mut().zip(x) {
+            *m += (x - *m) * rate;
+        }
+    }
+
+    #[inline]
+    pub fn mean(&self) -> Change {
+        self.mean
+    }
+
+    /// The average, held back towards `usual` while there is little evidence.
+    #[inline]
+    pub fn held_to(&self, usual: &Change) -> Change {
+        let trust = self.n.min(1_000) as f32;
+        let trust = trust / (trust + 2.0);
+        std::array::from_fn(|k| usual[k] + (self.mean[k] - usual[k]) * trust)
+    }
+
+    /// The average of both bodies of evidence.
+    pub fn joined(&self, other: &Self) -> Self {
+        let (a, b) = (self.n as f32, other.n as f32);
+        Self {
+            mean: std::array::from_fn(|k| {
+                (self.mean[k] * a + other.mean[k] * b) / (a + b).max(1.0)
+            }),
+            n: self.n.saturating_add(other.n),
+        }
+    }
+}
+
 /// One self-discovered internal/ambient context prototype.
 #[derive(Clone, Copy, Debug)]
 pub struct SelfProto {
@@ -282,11 +356,8 @@ pub struct SelfProto {
     pub center: [f32; SELF_FEAT_DIM],
     pub count: u32,
     pub freshness: f32,
-}
-
-#[inline]
-fn entity_bucket_key(is_agent: bool, band: u8) -> usize {
-    (if is_agent { 3 } else { 0 }) + (band.min(2) as usize)
+    /// What usually follows within a few ticks in this situation, whatever one does.
+    pub usual_later: RunningMean,
 }
 
 /// Bounded self-growing prototype memory with natural freshness decay (Mill Principle).
@@ -294,8 +365,6 @@ fn entity_bucket_key(is_agent: bool, band: u8) -> usize {
 pub struct ConceptSpace {
     pub entities: Vec<EntityConcept>,
     pub self_protos: Vec<SelfProto>,
-    entity_buckets: [[u8; MAX_CONCEPTS]; 6],
-    entity_bucket_lens: [u8; 6],
     next_entity_id: u16,
     next_self_id: u16,
     pub forgotten_concepts: u64,
@@ -312,76 +381,28 @@ impl ConceptSpace {
         Self {
             entities: Vec::with_capacity(MAX_CONCEPTS),
             self_protos: Vec::with_capacity(MAX_SELF_PROTOS),
-            entity_buckets: [[0; MAX_CONCEPTS]; 6],
-            entity_bucket_lens: [0; 6],
             next_entity_id: 1,
             next_self_id: 1,
             forgotten_concepts: 0,
         }
     }
 
-    #[inline]
-    fn bucket_push(&mut self, is_agent: bool, band: u8, idx: usize) {
-        let b = entity_bucket_key(is_agent, band);
-        let len = self.entity_bucket_lens[b] as usize;
-        if len < MAX_CONCEPTS {
-            self.entity_buckets[b][len] = idx as u8;
-            self.entity_bucket_lens[b] = (len + 1) as u8;
-        }
-    }
-
-    fn rebuild_entity_buckets(&mut self) {
-        self.entity_bucket_lens = [0; 6];
-        for (idx, c) in self.entities.iter().enumerate() {
-            let b = entity_bucket_key(c.is_agent, c.dist_band);
-            let len = self.entity_bucket_lens[b] as usize;
-            if len < MAX_CONCEPTS {
-                self.entity_buckets[b][len] = idx as u8;
-                self.entity_bucket_lens[b] = (len + 1) as u8;
-            }
-        }
-    }
-
-    /// Classifies an entity without mutating prototypes (for fast scoring/rollout).
-    pub fn lookup_entity(&self, e: &PerceivedEntity, sal: &FeatureSalience) -> Option<u16> {
-        let band = dist_band(e.dist_norm);
-        let b = entity_bucket_key(e.is_agent, band);
-        let len = self.entity_bucket_lens[b] as usize;
-        let idxs = &self.entity_buckets[b][..len];
-        let mut best_id = 0u16;
-        let mut best_d2 = f32::INFINITY;
-        for &raw_idx in idxs {
-            let c = &self.entities[raw_idx as usize];
-            let d2 = sal.entity_dist_sq(&e.features, &c.center);
-            if d2 < best_d2 {
-                best_d2 = d2;
-                best_id = c.id;
-            }
-        }
-        if best_id != 0 && best_d2 < 0.1156 {
-            Some(best_id)
-        } else {
-            None
-        }
-    }
-
     /// Finds the closest contact-band (`dist_band == 0`) prototype matching the same feature vector.
     /// Used by mental rollout to estimate what an entity would yield if approached to contact.
     pub fn lookup_contact_twin(&self, e: &PerceivedEntity, sal: &FeatureSalience) -> Option<u16> {
-        let b = entity_bucket_key(e.is_agent, 0);
-        let len = self.entity_bucket_lens[b] as usize;
-        let idxs = &self.entity_buckets[b][..len];
         let mut best_id = 0u16;
         let mut best_d2 = f32::INFINITY;
-        for &raw_idx in idxs {
-            let c = &self.entities[raw_idx as usize];
+        for c in &self.entities {
+            if c.is_agent != e.is_agent || c.dist_band != 0 {
+                continue;
+            }
             let d2 = sal.entity_dist_sq(&e.features, &c.center);
             if d2 < best_d2 {
                 best_d2 = d2;
                 best_id = c.id;
             }
         }
-        if best_id != 0 && best_d2 < 0.1156 {
+        if best_id != 0 && best_d2 < TWIN {
             Some(best_id)
         } else {
             None
@@ -400,7 +421,6 @@ impl ConceptSpace {
         is_agent: bool,
         band: u8,
     ) -> u16 {
-        let mut evicted = false;
         if self.entities.len() >= MAX_CONCEPTS {
             if let Some((worst, _)) = self
                 .entities
@@ -414,12 +434,10 @@ impl ConceptSpace {
             {
                 self.entities.swap_remove(worst);
                 self.forgotten_concepts += 1;
-                evicted = true;
             }
         }
         let id = self.next_entity_id;
         self.next_entity_id = self.next_entity_id.wrapping_add(1).max(1);
-        let idx = self.entities.len();
         self.entities.push(EntityConcept {
             id,
             is_agent,
@@ -428,11 +446,6 @@ impl ConceptSpace {
             count: 1,
             freshness: 0.90,
         });
-        if evicted {
-            self.rebuild_entity_buckets();
-        } else {
-            self.bucket_push(is_agent, band, idx);
-        }
         id
     }
 
@@ -449,7 +462,6 @@ impl ConceptSpace {
             return;
         }
         const MAX_MERGES: usize = 8;
-        const MERGE_D2_THRESH: f32 = 0.028;
         let mut merges = 0usize;
         while merges < MAX_MERGES && self.entities.len() >= 2 {
             let mut found: Option<(usize, usize)> = None;
@@ -461,7 +473,7 @@ impl ConceptSpace {
                     if a.is_agent != b.is_agent || a.dist_band != b.dist_band {
                         continue;
                     }
-                    if sal.entity_dist_sq(&a.center, &b.center) < MERGE_D2_THRESH
+                    if sal.entity_dist_sq(&a.center, &b.center) < SAME_KIND
                         && can_merge(a.id, b.id)
                     {
                         found = Some((i, j));
@@ -495,12 +507,9 @@ impl ConceptSpace {
             self.entities.swap_remove(rem_idx);
             merges += 1;
         }
-        if merges > 0 {
-            self.rebuild_entity_buckets();
-        }
     }
 
-    /// Bucketed entity classification AND contact-twin lookup (scans only matching `(is_agent, band)` buckets).
+    /// Single-pass entity classification AND contact-twin lookup (cuts distance work in half).
     pub fn classify_entity_and_twin(
         &mut self,
         e: &PerceivedEntity,
@@ -508,39 +517,34 @@ impl ConceptSpace {
         plasticity: f32,
     ) -> (u16, u16) {
         let band = dist_band(e.dist_norm);
-        let b_same = entity_bucket_key(e.is_agent, band);
-        let len_same = self.entity_bucket_lens[b_same] as usize;
+        let need_twin = band > 0;
         let mut best_same_idx = usize::MAX;
-        let mut best_same_d2 = f32::INFINITY;
-        for &raw_idx in &self.entity_buckets[b_same][..len_same] {
-            let idx = raw_idx as usize;
-            let d2 = sal.entity_dist_sq(&e.features, &self.entities[idx].center);
-            if d2 < best_same_d2 {
+        let mut best_same_d2 = MET_BEFORE;
+        let mut best_twin_id = 0u16;
+        let mut best_twin_d2 = TWIN;
+
+        for (idx, c) in self.entities.iter().enumerate() {
+            if c.is_agent != e.is_agent {
+                continue;
+            }
+            let same_band = c.dist_band == band;
+            let is_twin_band = need_twin && c.dist_band == 0;
+            if !same_band && !is_twin_band {
+                continue;
+            }
+            let d2 = sal.entity_dist_sq(&e.features, &c.center);
+            if same_band && d2 < best_same_d2 {
                 best_same_d2 = d2;
                 best_same_idx = idx;
             }
-        }
-
-        let mut twin_id = 0u16;
-        if band > 0 {
-            let b_twin = entity_bucket_key(e.is_agent, 0);
-            let len_twin = self.entity_bucket_lens[b_twin] as usize;
-            let mut best_twin_id = 0u16;
-            let mut best_twin_d2 = f32::INFINITY;
-            for &raw_idx in &self.entity_buckets[b_twin][..len_twin] {
-                let c = &self.entities[raw_idx as usize];
-                let d2 = sal.entity_dist_sq(&e.features, &c.center);
-                if d2 < best_twin_d2 {
-                    best_twin_d2 = d2;
-                    best_twin_id = c.id;
-                }
-            }
-            if best_twin_id != 0 && best_twin_d2 < 0.1156 {
-                twin_id = best_twin_id;
+            if is_twin_band && d2 < best_twin_d2 {
+                best_twin_d2 = d2;
+                best_twin_id = c.id;
             }
         }
 
-        if best_same_idx != usize::MAX && best_same_d2 < 0.0784 {
+        let twin_id = best_twin_id;
+        if best_same_idx != usize::MAX {
             let c = &mut self.entities[best_same_idx];
             c.count = c.count.saturating_add(1);
             c.freshness = (c.freshness + 0.14).min(1.0);
@@ -551,7 +555,6 @@ impl ConceptSpace {
             return (c.id, twin_id);
         }
 
-        let mut evicted = false;
         if self.entities.len() >= MAX_CONCEPTS {
             if let Some((worst, _)) = self
                 .entities
@@ -565,12 +568,10 @@ impl ConceptSpace {
             {
                 self.entities.swap_remove(worst);
                 self.forgotten_concepts += 1;
-                evicted = true;
             }
         }
         let id = self.next_entity_id;
         self.next_entity_id = self.next_entity_id.wrapping_add(1).max(1);
-        let idx = self.entities.len();
         self.entities.push(EntityConcept {
             id,
             is_agent: e.is_agent,
@@ -579,11 +580,6 @@ impl ConceptSpace {
             count: 1,
             freshness: 0.85,
         });
-        if evicted {
-            self.rebuild_entity_buckets();
-        } else {
-            self.bucket_push(e.is_agent, band, idx);
-        }
         (id, twin_id)
     }
 
@@ -595,19 +591,19 @@ impl ConceptSpace {
         plasticity: f32,
     ) -> u16 {
         let band = dist_band(e.dist_norm);
-        let b = entity_bucket_key(e.is_agent, band);
-        let len = self.entity_bucket_lens[b] as usize;
         let mut best_idx = usize::MAX;
         let mut best_d2 = f32::INFINITY;
-        for &raw_idx in &self.entity_buckets[b][..len] {
-            let idx = raw_idx as usize;
-            let d2 = sal.entity_dist_sq(&e.features, &self.entities[idx].center);
+        for (idx, c) in self.entities.iter().enumerate() {
+            if c.is_agent != e.is_agent || c.dist_band != band {
+                continue;
+            }
+            let d2 = sal.entity_dist_sq(&e.features, &c.center);
             if d2 < best_d2 {
                 best_d2 = d2;
                 best_idx = idx;
             }
         }
-        if best_idx != usize::MAX && best_d2 < 0.0784 {
+        if best_idx != usize::MAX && best_d2 < MET_BEFORE {
             let c = &mut self.entities[best_idx];
             c.count = c.count.saturating_add(1);
             c.freshness = (c.freshness + 0.14).min(1.0);
@@ -618,7 +614,6 @@ impl ConceptSpace {
             return c.id;
         }
 
-        let mut evicted = false;
         if self.entities.len() >= MAX_CONCEPTS {
             if let Some((worst, _)) = self
                 .entities
@@ -632,12 +627,10 @@ impl ConceptSpace {
             {
                 self.entities.swap_remove(worst);
                 self.forgotten_concepts += 1;
-                evicted = true;
             }
         }
         let id = self.next_entity_id;
         self.next_entity_id = self.next_entity_id.wrapping_add(1).max(1);
-        let idx = self.entities.len();
         self.entities.push(EntityConcept {
             id,
             is_agent: e.is_agent,
@@ -646,11 +639,6 @@ impl ConceptSpace {
             count: 1,
             freshness: 0.85,
         });
-        if evicted {
-            self.rebuild_entity_buckets();
-        } else {
-            self.bucket_push(e.is_agent, band, idx);
-        }
         id
     }
 
@@ -721,6 +709,7 @@ impl ConceptSpace {
             center: *feat,
             count: 1,
             freshness: 0.85,
+            usual_later: RunningMean::default(),
         });
         id
     }
@@ -732,10 +721,7 @@ impl ConceptSpace {
         }
         let before_e = self.entities.len();
         self.entities.retain(|c| c.freshness > 0.02);
-        if self.entities.len() != before_e {
-            self.forgotten_concepts += (before_e - self.entities.len()) as u64;
-            self.rebuild_entity_buckets();
-        }
+        self.forgotten_concepts += (before_e - self.entities.len()) as u64;
 
         for p in &mut self.self_protos {
             p.freshness = (p.freshness - amount).max(0.0);

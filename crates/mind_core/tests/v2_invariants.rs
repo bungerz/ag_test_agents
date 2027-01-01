@@ -1,7 +1,6 @@
 use mind_core::v2::{
-    lifespan_plasticity, ActionOption, MacroHumanMind, MacroMindConfig, PerceivedEntity,
-    UniversalMind, UniversalObservation, CUE_DIM, ENTITY_FEAT_DIM, MAX_CONCEPTS, MAX_HABITS,
-    MAX_MODELS, MAX_ROUTINES, SELF_FEAT_DIM,
+    lifespan_plasticity, mix64, ActionOption, MacroHumanMind, MacroMindConfig, PerceivedEntity,
+    UniversalMind, UniversalObservation, ENTITY_FEAT_DIM, MAX_CONCEPTS, MAX_HABITS, MAX_MODELS,
 };
 use mind_core::FeelingSignals;
 
@@ -385,116 +384,115 @@ fn v2_episodic_caution_and_concept_reclustering() {
     );
 
     // 2. Test episodic one-shot caution: after 2 severe hits on high f[9], avoid a new high-f[9] entity with fresh distractors.
-    let mut mind = MacroHumanMind::new();
-    let make_toxic = |rng: &mut u64| {
-        let mut f = [0.0f32; ENTITY_FEAT_DIM];
-        for k in 0..ENTITY_FEAT_DIM {
-            f[k] = pseudo_f32(rng);
-        }
-        f[9] = 0.92;
-        f
-    };
-    let make_safe = |rng: &mut u64| {
-        let mut f = [0.0f32; ENTITY_FEAT_DIM];
-        for k in 0..ENTITY_FEAT_DIM {
-            f[k] = pseudo_f32(rng);
-        }
-        f[9] = 0.08;
-        f[4] = 0.90;
-        f
-    };
-
-    for t in 0..2u64 {
-        let tox = make_toxic(&mut rng);
-        let obs = UniversalObservation {
-            tick: t * 2,
-            age_ratio: 0.05,
-            homeostasis: [0.65, 0.8, 0.95, 0.9],
-            feelings: FeelingSignals {
-                comfort: 0.78,
-                curiosity: 0.5,
-                ..Default::default()
-            },
-            entities: vec![PerceivedEntity {
-                handle: 10 + t as usize,
-                dist_norm: 0.0,
-                features: tox,
-                ..Default::default()
-            }],
-            options: vec![ActionOption {
-                verb: 0,
-                target_slot: Some(0),
-                param: 0,
-            }],
-            ..Default::default()
-        };
-        let _ = mind.decide(&obs, 100 + t);
-        mind.observe_outcome(&UniversalObservation {
-            tick: t * 2 + 1,
-            age_ratio: 0.05,
-            homeostasis: [0.61, 0.8, 0.55, 0.85],
-            feelings: FeelingSignals {
-                comfort: 0.45,
-                fear: 0.5,
-                ..Default::default()
-            },
-            ..Default::default()
-        });
-    }
-
-    // Now offer a brand-new high-f[9] entity alongside a safe entity across 12 trials (fresh distractors each time).
+    //    Counted over 1,000 lives of 12 choices each, because single choices are close to coin flips.
     let mut avoided = 0usize;
-    for k in 0..12u64 {
-        let tox = make_toxic(&mut rng);
-        let safe = make_safe(&mut rng);
-        let obs = UniversalObservation {
-            tick: 10 + k,
-            age_ratio: 0.05,
-            homeostasis: [0.65, 0.8, 0.60, 0.85],
-            feelings: FeelingSignals {
-                comfort: 0.55,
-                curiosity: 0.5,
-                fear: 0.35,
-                ..Default::default()
-            },
-            entities: vec![
-                PerceivedEntity {
-                    handle: 100 + k as usize,
+    for _ in 0..1000 {
+        let mut mind = MacroHumanMind::new();
+        let make_toxic = |rng: &mut u64| {
+            let mut f = [0.0f32; ENTITY_FEAT_DIM];
+            for k in 0..ENTITY_FEAT_DIM {
+                f[k] = pseudo_f32(rng);
+            }
+            f[9] = 0.92;
+            f
+        };
+        let make_safe = |rng: &mut u64| {
+            let mut f = [0.0f32; ENTITY_FEAT_DIM];
+            for k in 0..ENTITY_FEAT_DIM {
+                f[k] = pseudo_f32(rng);
+            }
+            f[9] = 0.08;
+            f[4] = 0.90;
+            f
+        };
+
+        for t in 0..2u64 {
+            let tox = make_toxic(&mut rng);
+            let obs = UniversalObservation {
+                tick: t * 2,
+                age_ratio: 0.05,
+                homeostasis: [0.65, 0.8, 0.95, 0.9],
+                feelings: FeelingSignals {
+                    comfort: 0.78,
+                    curiosity: 0.5,
+                    ..Default::default()
+                },
+                entities: vec![PerceivedEntity {
+                    handle: 10 + t as usize,
                     dist_norm: 0.0,
                     features: tox,
                     ..Default::default()
-                },
-                PerceivedEntity {
-                    handle: 200 + k as usize,
-                    dist_norm: 0.0,
-                    features: safe,
-                    ..Default::default()
-                },
-            ],
-            options: vec![
-                ActionOption {
+                }],
+                options: vec![ActionOption {
                     verb: 0,
                     target_slot: Some(0),
                     param: 0,
+                }],
+                ..Default::default()
+            };
+            let _ = mind.decide(&obs, 100 + t);
+            mind.observe_outcome(&UniversalObservation {
+                tick: t * 2 + 1,
+                age_ratio: 0.05,
+                homeostasis: [0.61, 0.8, 0.55, 0.85],
+                feelings: FeelingSignals {
+                    comfort: 0.45,
+                    fear: 0.5,
+                    ..Default::default()
                 },
-                ActionOption {
-                    verb: 0,
-                    target_slot: Some(1),
-                    param: 0,
+                ..Default::default()
+            });
+        }
+
+        // Now offer a brand-new high-f[9] entity alongside a safe entity across 12 trials (fresh distractors each time).
+        for k in 0..12u64 {
+            let tox = make_toxic(&mut rng);
+            let safe = make_safe(&mut rng);
+            let obs = UniversalObservation {
+                tick: 10 + k,
+                age_ratio: 0.05,
+                homeostasis: [0.65, 0.8, 0.60, 0.85],
+                feelings: FeelingSignals {
+                    comfort: 0.55,
+                    curiosity: 0.5,
+                    fear: 0.35,
+                    ..Default::default()
                 },
-            ],
-            ..Default::default()
-        };
-        let c = mind.decide(&obs, 500 + k * 17);
-        if c == 1 {
-            avoided += 1;
+                entities: vec![
+                    PerceivedEntity {
+                        handle: 100 + k as usize,
+                        dist_norm: 0.0,
+                        features: tox,
+                        ..Default::default()
+                    },
+                    PerceivedEntity {
+                        handle: 200 + k as usize,
+                        dist_norm: 0.0,
+                        features: safe,
+                        ..Default::default()
+                    },
+                ],
+                options: vec![
+                    ActionOption {
+                        verb: 0,
+                        target_slot: Some(0),
+                        param: 0,
+                    },
+                    ActionOption {
+                        verb: 0,
+                        target_slot: Some(1),
+                        param: 0,
+                    },
+                ],
+                ..Default::default()
+            };
+            let c = mind.decide(&obs, 500 + k * 17);
+            if c == 1 {
+                avoided += 1;
+            }
         }
     }
-    assert!(
-        avoided >= 10,
-        "episodic caution should avoid unfamiliar high-f[9] entity after severe hits, avoided {}/12",
-        avoided
-    );
+    assert!(avoided >= 9_600, "avoided the kind of thing that hurt {avoided} of 12,000 times");
 }
 
 #[test]
@@ -767,2299 +765,993 @@ fn v2_need_aware_habit_yields_in_acute_deficit() {
     );
 }
 
-#[test]
-fn v2_cue_stream_ignores_random_babbling_and_learns_predictive_cue() {
-    // Part A: Random uncorrelated ambient_cues must NOT fragment self_protos or open cue gates.
-    let mut babble_mind = MacroHumanMind::new();
-    let mut rng = 0x1122_3344_5566_7788u64;
-    let opts = vec![
-        ActionOption {
-            verb: 0,
-            target_slot: None,
-            param: 0,
-        },
-        ActionOption {
-            verb: 0,
-            target_slot: None,
-            param: 1,
-        },
-    ];
-    for t in 0..80u64 {
-        let mut cues = [0.0f32; CUE_DIM];
-        if pseudo_f32(&mut rng) > 0.5 {
-            cues[0] = 1.0;
-        }
-        if pseudo_f32(&mut rng) > 0.5 {
-            cues[1] = 1.0;
-        }
-        let obs = UniversalObservation {
-            tick: t * 2,
-            age_ratio: 0.1,
-            homeostasis: [0.60, 0.80, 0.90, 0.90],
-            feelings: FeelingSignals {
-                comfort: 0.72,
-                curiosity: 0.45,
-                ..Default::default()
-            },
-            self_features: [0.5, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-            ambient_cues: cues,
-            options: opts.clone(),
-            ..Default::default()
-        };
-        let _ = babble_mind.decide(&obs, t * 41 + 3);
-        let good = pseudo_f32(&mut rng) > 0.5;
-        babble_mind.observe_outcome(&UniversalObservation {
-            tick: t * 2 + 1,
-            age_ratio: 0.1,
-            homeostasis: [if good { 0.80 } else { 0.55 }, 0.80, if good { 0.90 } else { 0.80 }, 0.90],
-            feelings: FeelingSignals {
-                comfort: 0.72,
-                ..Default::default()
-            },
-            self_features: [0.5, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-            ..Default::default()
-        });
-    }
-    let tel_b = babble_mind.telemetry();
-    assert_eq!(
-        tel_b.self_protos_active, 1,
-        "noisy ambient_cues must not fragment bodily self_protos, got {}",
-        tel_b.self_protos_active
-    );
-    assert_eq!(
-        tel_b.active_gated_cues, 0,
-        "uncorrelated random babbling must keep cue gates closed, got {}",
-        tel_b.active_gated_cues
-    );
-
-    // Part B: Predictive cues (cue 0 -> param 0 wins; cue 1 -> param 1 wins) must open gates and steer choice.
-    let mut mind = MacroHumanMind::new();
-    let mut eval_correct = 0usize;
-    for t in 0..100u64 {
-        let which = (t % 2) as usize;
-        let mut cues = [0.0f32; CUE_DIM];
-        cues[which] = 1.0;
-        let obs = UniversalObservation {
-            tick: t * 4,
-            age_ratio: 0.08,
-            homeostasis: [0.55, 0.80, 0.90, 0.90],
-            feelings: FeelingSignals {
-                comfort: 0.72,
-                curiosity: 0.45,
-                ..Default::default()
-            },
-            self_features: [0.3, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-            ambient_cues: cues,
-            options: opts.clone(),
-            ..Default::default()
-        };
-        let choice = mind.decide(&obs, t * 79 + 11);
-        let ok = choice == which;
-        if t >= 80 && ok {
-            eval_correct += 1;
-        }
-        let (ne, ni) = if ok { (0.85, 0.90) } else { (0.52, 0.65) };
-        // Clear cues on outcome tick (no echo overlap into next trial).
-        mind.observe_outcome(&UniversalObservation {
-            tick: t * 4 + 1,
-            age_ratio: 0.08,
-            homeostasis: [ne, 0.80, ni, 0.90],
-            feelings: FeelingSignals {
-                comfort: if ok { 0.82 } else { 0.55 },
-                ..Default::default()
-            },
-            self_features: [0.3, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-            ..Default::default()
-        });
-        // Two silent ticks so cue_echo decays below 0.25 before the alternating trial.
-        for s in 0..3u64 {
-            let silent = UniversalObservation {
-                tick: t * 4 + 2 + s,
-                age_ratio: 0.08,
-                homeostasis: [0.65, 0.80, 0.90, 0.90],
-                feelings: FeelingSignals {
-                    comfort: 0.75,
-                    ..Default::default()
-                },
-                self_features: [0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-                options: vec![ActionOption {
-                    verb: 6,
-                    target_slot: None,
-                    param: 0,
-                }],
-                ..Default::default()
-            };
-            let _ = mind.decide(&silent, t * 13 + s);
-            mind.observe_outcome(&silent);
-        }
-    }
-    let tel = mind.telemetry();
-    assert!(
-        tel.active_gated_cues >= 1,
-        "predictive ambient cues must open attentional gate, got {}",
-        tel.active_gated_cues
-    );
-    assert!(
-        eval_correct >= 15,
-        "mind should follow predictive ambient cues (>= 15/20), got {}/20",
-        eval_correct
-    );
-}
-
-#[test]
-fn v2_routine_chunk_crystallizes_executes_multistep_and_interrupts_on_shock() {
-    let mut mind = MacroHumanMind::new();
-    let mut feat_raw = [0.1f32; ENTITY_FEAT_DIM];
-    feat_raw[4] = 0.90;
-    feat_raw[11] = 0.90;
-    let mut feat_ready = [0.1f32; ENTITY_FEAT_DIM];
-    feat_ready[4] = 0.90;
-    feat_ready[11] = 0.10;
-
-    let mut tick = 0u64;
-    // Phase A: 40 cycles of a 2-step sequence:
-    //   step 0: verb 1 on raw entity (-0.03 energy, transforms raw -> ready)
-    //   step 1: verb 0 on ready entity (+0.32 energy)
-    for _ in 0..40 {
-        let obs0 = UniversalObservation {
-            tick,
-            age_ratio: 0.10,
-            homeostasis: [0.55, 0.85, 0.92, 0.90],
-            feelings: FeelingSignals {
-                comfort: 0.74,
-                curiosity: 0.40,
-                ..Default::default()
-            },
-            entities: vec![PerceivedEntity {
-                handle: 1,
-                dist_norm: 0.0,
-                features: feat_raw,
-                ..Default::default()
-            }],
-            options: vec![
-                ActionOption {
-                    verb: 1,
-                    target_slot: Some(0),
-                    param: 0,
-                },
-                ActionOption {
-                    verb: 2,
-                    target_slot: None,
-                    param: 0,
-                },
-            ],
-            ..Default::default()
-        };
-        let c0 = mind.decide(&obs0, tick * 37 + 1);
-        tick += 1;
-        let transformed = c0 == 0;
-        let next_feat = if transformed { feat_ready } else { feat_raw };
-        let obs1 = UniversalObservation {
-            tick,
-            age_ratio: 0.10,
-            homeostasis: [if transformed { 0.52 } else { 0.55 }, 0.85, 0.92, 0.86],
-            feelings: FeelingSignals {
-                comfort: 0.72,
-                curiosity: 0.40,
-                ..Default::default()
-            },
-            entities: vec![PerceivedEntity {
-                handle: 1,
-                dist_norm: 0.0,
-                features: next_feat,
-                ..Default::default()
-            }],
-            options: vec![
-                ActionOption {
-                    verb: 0,
-                    target_slot: Some(0),
-                    param: 0,
-                },
-                ActionOption {
-                    verb: 2,
-                    target_slot: None,
-                    param: 0,
-                },
-            ],
-            ..Default::default()
-        };
-        mind.observe_outcome(&obs1);
-        let c1 = mind.decide(&obs1, tick * 37 + 2);
-        tick += 1;
-        let ate = transformed && c1 == 0;
-        mind.observe_outcome(&UniversalObservation {
-            tick,
-            age_ratio: 0.10,
-            homeostasis: [if ate { 0.84 } else { 0.52 }, 0.85, 0.92, 0.88],
-            feelings: FeelingSignals {
-                comfort: if ate { 0.84 } else { 0.70 },
-                curiosity: 0.40,
-                ..Default::default()
-            },
-            entities: vec![PerceivedEntity {
-                handle: 1,
-                dist_norm: 0.0,
-                features: feat_raw,
-                ..Default::default()
-            }],
-            ..Default::default()
-        });
-    }
-
-    let tel_a = mind.telemetry();
-    assert!(
-        tel_a.routines_active > 0 && tel_a.routine_fires >= 10,
-        "2-step preparatory+reward sequence must crystallize and execute as System 1 routine (active={}, fires={})",
-        tel_a.routines_active,
-        tel_a.routine_fires
-    );
-
-    // Phase B: Shock on step 0 (-0.30 integrity) must spike surprise and halt routine execution.
-    let fires_before = tel_a.routine_fires;
-    let obs_shock = UniversalObservation {
+/// A person standing two steps away, with options to come closer, go away, or rest.
+fn meeting(tick: u64, identity: u64) -> UniversalObservation {
+    let option = |verb, target_slot| ActionOption { verb, target_slot, param: 0 };
+    UniversalObservation {
         tick,
-        age_ratio: 0.15,
-        homeostasis: [0.55, 0.85, 0.92, 0.90],
-        feelings: FeelingSignals {
-            comfort: 0.74,
-            curiosity: 0.40,
-            ..Default::default()
-        },
+        age_ratio: 0.3,
+        homeostasis: [0.7, 0.8, 0.9, 0.9],
+        feelings: FeelingSignals { comfort: 0.75, curiosity: 0.5, ..Default::default() },
         entities: vec![PerceivedEntity {
             handle: 1,
-            dist_norm: 0.0,
-            features: feat_raw,
+            identity,
+            is_agent: true,
+            dist_norm: 0.5,
             ..Default::default()
         }],
-        options: vec![
-            ActionOption {
-                verb: 1,
-                target_slot: Some(0),
-                param: 0,
-            },
-            ActionOption {
-                verb: 2,
-                target_slot: None,
-                param: 0,
-            },
-        ],
+        options: vec![option(2, Some(0)), option(3, Some(0)), option(0, None)],
         ..Default::default()
-    };
-    let _ = mind.decide(&obs_shock, 9001);
-    mind.observe_outcome(&UniversalObservation {
-        tick: tick + 1,
-        age_ratio: 0.15,
-        homeostasis: [0.50, 0.85, 0.58, 0.80],
-        feelings: FeelingSignals {
-            comfort: 0.48,
-            fear: 0.55,
-            ..Default::default()
-        },
-        entities: vec![PerceivedEntity {
-            handle: 1,
-            dist_norm: 0.0,
-            features: feat_ready,
-            ..Default::default()
-        }],
-        ..Default::default()
-    });
-    assert!(
-        mind.telemetry().surprise_ema >= 0.22,
-        "unexpected pain mid-routine must spike surprise >= 0.22, got {:.3}",
-        mind.telemetry().surprise_ema
-    );
-    // Next tick should NOT continue the aborted routine.
-    let fires_after_shock = mind.telemetry().routine_fires;
-    let next_obs = UniversalObservation {
-        tick: tick + 2,
-        age_ratio: 0.15,
-        homeostasis: [0.50, 0.85, 0.58, 0.80],
-        feelings: FeelingSignals {
-            comfort: 0.48,
-            fear: 0.55,
-            ..Default::default()
-        },
-        entities: vec![PerceivedEntity {
-            handle: 1,
-            dist_norm: 0.0,
-            features: feat_ready,
-            ..Default::default()
-        }],
-        options: vec![
-            ActionOption {
-                verb: 0,
-                target_slot: Some(0),
-                param: 0,
-            },
-            ActionOption {
-                verb: 2,
-                target_slot: None,
-                param: 0,
-            },
-        ],
-        ..Default::default()
-    };
-    let _ = mind.decide(&next_obs, 9002);
-    assert_eq!(
-        mind.telemetry().routine_fires,
-        fires_after_shock,
-        "aborted routine must not continue firing after shock (before={}, after={})",
-        fires_before,
-        fires_after_shock
-    );
+    }
 }
 
+/// First Rule: liking or disliking someone must never be turned into an action by us.
+/// Two minds live exactly the same bodily life; one was hurt by person 42, the other helped.
 #[test]
-fn v2_cue_stream_and_routines_respect_bounds_and_disable_toggles() {
-    let mut bounded = MacroHumanMind::new();
-    let mut no_routines = MacroHumanMind::new_with_config(MacroMindConfig {
-        enable_routines: false,
-        ..MacroMindConfig::default()
-    });
-    let mut no_cues = MacroHumanMind::new_with_config(MacroMindConfig {
-        enable_cue_stream: false,
-        ..MacroMindConfig::default()
-    });
-    let mut rng = 0x9988_7766_5544_3322u64;
+fn v2_liking_or_disliking_someone_never_picks_the_action() {
+    for seed in 0..200u64 {
+        let choice_after = |harmed: bool| {
+            let mut mind = MacroHumanMind::new();
+            for t in 0..6 {
+                let mut obs = meeting(t * 2, 0);
+                obs.entities.clear();
+                obs.options.truncate(3);
+                obs.options.drain(..2);
+                let _ = mind.decide(&obs, seed + t);
+                obs.tick += 1;
+                if harmed {
+                    obs.last_contact_harm_id = 42;
+                } else {
+                    obs.last_contact_help_id = 42;
+                }
+                mind.observe_outcome(&obs);
+            }
+            let felt = mind.audit_face_valence(42).unwrap();
+            assert!(if harmed { felt < -0.2 } else { felt > 0.2 });
+            mind.decide(&meeting(20, 42), seed)
+        };
+        assert_eq!(choice_after(true), choice_after(false), "seed {seed}");
+    }
+}
 
-    for t in 0..260u64 {
-        let mut f = [0.0f32; ENTITY_FEAT_DIM];
-        for k in 0..ENTITY_FEAT_DIM {
-            f[k] = pseudo_f32(&mut rng);
-        }
-        let mut cues = [0.0f32; CUE_DIM];
-        cues[(t as usize) % CUE_DIM] = 1.0;
-        let obs = UniversalObservation {
-            tick: t * 2,
-            age_ratio: 0.10,
-            homeostasis: [0.55, 0.80, 0.90, 0.90],
-            feelings: FeelingSignals {
-                comfort: 0.72,
-                curiosity: 0.50,
-                ..Default::default()
-            },
-            ambient_cues: cues,
+/// Watching someone get better says "that looked good for them", never what it is good for:
+/// a hungry and a freezing watcher must be drawn to it equally.
+#[test]
+fn v2_a_copied_action_never_promises_what_was_not_seen() {
+    let option = |verb, param| ActionOption { verb, target_slot: None, param };
+    let scene = |tick, homeostasis, peer_state, peer_verb, options: Vec<ActionOption>| {
+        UniversalObservation {
+            tick,
+            age_ratio: 0.02,
+            homeostasis,
+            feelings: FeelingSignals { comfort: 0.6, curiosity: 0.5, ..Default::default() },
             entities: vec![PerceivedEntity {
                 handle: 1,
-                dist_norm: 0.0,
-                features: f,
+                identity: 9,
+                is_agent: true,
+                dist_norm: 0.25,
+                last_verb: peer_verb,
+                last_param: 2,
+                apparent_state: peer_state,
                 ..Default::default()
             }],
-            options: vec![ActionOption {
-                verb: (t % 5) as u8,
-                target_slot: Some(0),
-                param: 0,
-            }],
+            options,
             ..Default::default()
+        }
+    };
+    let (hungry, freezing) = ([0.25, 0.85, 0.9, 0.9], [0.85, 0.25, 0.9, 0.9]);
+    let mut copied = 0;
+    for seed in 0..200u64 {
+        let choice = |body: [f32; 4]| {
+            let mut mind = MacroHumanMind::new();
+            let _ = mind.decide(&scene(1, body, 0.4, 255, vec![option(6, 0)]), seed);
+            mind.observe_outcome(&scene(2, body, 0.7, 1, vec![]));
+            assert_eq!(mind.telemetry().social_priors_seeded, 1);
+            mind.decide(&scene(3, body, 0.7, 255, vec![option(5, 1), option(1, 2)]), seed)
         };
-        let next = UniversalObservation {
-            tick: t * 2 + 1,
-            age_ratio: 0.10,
-            homeostasis: [if t % 2 == 1 { 0.85 } else { 0.54 }, 0.80, 0.90, 0.90],
-            feelings: FeelingSignals {
-                comfort: 0.78,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let _ = bounded.decide(&obs, t * 17 + 1);
-        bounded.observe_outcome(&next);
-        let _ = no_routines.decide(&obs, t * 17 + 1);
-        no_routines.observe_outcome(&next);
-        let _ = no_cues.decide(&obs, t * 17 + 1);
-        no_cues.observe_outcome(&next);
-
-        let tel = bounded.telemetry();
-        assert!(tel.routines_active <= MAX_ROUTINES);
-        assert!(tel.models_active <= MAX_MODELS);
-        assert!(tel.habits_active <= MAX_HABITS);
-        assert!(tel.concepts_active <= MAX_CONCEPTS);
+        assert_eq!(choice(hungry), choice(freezing), "seed {seed}");
+        copied += choice(hungry);
     }
-
-    assert!(bounded.telemetry().forgotten_total > 0);
-    assert_eq!(
-        no_routines.telemetry().routines_active,
-        0,
-        "enable_routines=false must keep routines_active == 0"
-    );
-    assert_eq!(
-        no_routines.telemetry().routine_fires,
-        0,
-        "enable_routines=false must keep routine_fires == 0"
-    );
-    assert_eq!(
-        no_cues.telemetry().active_gated_cues,
-        0,
-        "enable_cue_stream=false must keep active_gated_cues == 0"
-    );
+    assert!(copied > 150, "copying itself must keep working: {copied} of 200");
 }
 
+/// Own tries soon count for more than anything seen: a copied action that then does nothing loses
+/// its pull.
 #[test]
-fn v2_face_model_tracks_observed_competence_and_signal_reliability() {
+fn v2_own_tries_soon_count_for_more_than_what_was_seen() {
+    let rest = ActionOption { verb: 6, target_slot: None, param: 0 };
+    let copied = ActionOption { verb: 1, target_slot: None, param: 2 };
+    let scene = |tick, peer_state, peer_verb, options: Vec<ActionOption>| UniversalObservation {
+        tick,
+        age_ratio: 0.02,
+        homeostasis: [0.3, 0.85, 0.9, 0.9],
+        feelings: FeelingSignals { comfort: 0.6, curiosity: 0.5, ..Default::default() },
+        entities: vec![PerceivedEntity {
+            handle: 1,
+            identity: 9,
+            is_agent: true,
+            dist_norm: 0.25,
+            last_verb: peer_verb,
+            last_param: 2,
+            apparent_state: peer_state,
+            ..Default::default()
+        }],
+        options,
+        ..Default::default()
+    };
+    let pull_after = |tries: u64, deed: ActionOption| {
+        let mut mind = MacroHumanMind::new();
+        let _ = mind.decide(&scene(1, 0.4, 255, vec![rest]), 1);
+        mind.observe_outcome(&scene(2, 0.7, 1, vec![]));
+        for t in 1..=tries {
+            let _ = mind.decide(&scene(2 * t + 1, 0.7, 255, vec![deed]), 1);
+            mind.observe_outcome(&scene(2 * t + 2, 0.7, 255, vec![]));
+        }
+        mind.audit_seen_in_others(1, 2)
+    };
+    for (tries, left) in [(0, 1.0), (1, 0.67), (20, 0.1)] {
+        let (tried, only_seen) = (pull_after(tries, copied), pull_after(tries, rest));
+        assert!(only_seen > 0.05 && tried <= left * only_seen, "{tries} tries: {tried} {only_seen}");
+    }
+}
+
+/// Average learned later value of verbs 0, 1 and 2 over 40 lives of 400 ticks in a place where
+/// meals arrive as `meal(tick, last choices)` says.
+fn later_values(meal: impl Fn(u64, &[u8]) -> bool) -> [f32; 3] {
+    let options: Vec<ActionOption> =
+        (0..3).map(|verb| ActionOption { verb, target_slot: None, param: 0 }).collect();
+    let mut sums = [0.0f32; 3];
+    for life in 0..40u64 {
+        let mut mind = MacroHumanMind::new();
+        let mut done: Vec<u8> = Vec::new();
+        let body = |tick, energy| UniversalObservation {
+            tick,
+            age_ratio: tick as f32 / 1200.0,
+            homeostasis: [energy, 0.8, 0.9, 0.9],
+            feelings: FeelingSignals { comfort: 0.7, curiosity: 0.5, ..Default::default() },
+            options: options.clone(),
+            ..Default::default()
+        };
+        for t in 0..400u64 {
+            let choice = mind.decide(&body(t, 0.5), life * 7919 + t);
+            done.push(options[choice].verb);
+            let fed = meal(life * 10_007 + t, &done);
+            mind.observe_outcome(&body(t + 1, if fed { 0.8 } else { 0.49 }));
+        }
+        for (verb, sum) in sums.iter_mut().enumerate() {
+            *sum += mind.audit_learned_value(verb as u8, 0).map_or(0.0, |v| v.1) / 40.0;
+        }
+    }
+    sums
+}
+
+/// Meals that come anyway are nobody's doing: whatever came before them must not get credit.
+#[test]
+fn v2_what_merely_came_before_a_meal_gets_no_credit() {
+    let by_luck = later_values(|t, _| {
+        let mut h = t.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x51;
+        pseudo_f32(&mut h) < 0.2
+    });
+    assert!(by_luck.iter().all(|v| v.abs() < 0.02), "credit for luck: {by_luck:?}");
+}
+
+/// An action that really brings a meal two ticks later must be worth more than the others,
+/// also once it has become the usual thing to do.
+#[test]
+fn v2_a_real_cause_of_a_later_meal_gets_the_credit() {
+    let earned = later_values(|_, done| done.len() > 2 && done[done.len() - 3] == 1);
+    assert!(earned[1] > earned[0] + 0.05 && earned[1] > earned[2] + 0.05, "{earned:?}");
+}
+
+/// One life of `ticks` where verb 0 or verb 1 may bring a meal. `meal(tick, verb, cue)` decides.
+/// At each tick one of two cues is there; it is shown to the mind only if `shown`.
+/// Returns every `(cue, choice)`.
+fn life_among_cues(
+    seed: u64,
+    ticks: u64,
+    shown: bool,
+    meal: impl Fn(u64, u8, usize) -> bool,
+) -> Vec<(usize, u8)> {
+    let options: Vec<ActionOption> =
+        (0..2).map(|verb| ActionOption { verb, target_slot: None, param: 0 }).collect();
     let mut mind = MacroHumanMind::new();
-    let self_opt = vec![ActionOption {
-        verb: 2,
-        target_slot: None,
-        param: 0,
-    }];
-
-    // Part A: Peer A (id=101) repeatedly gains vitality; Peer B (id=202) repeatedly declines.
-    for t in 0..10u64 {
-        let obs = UniversalObservation {
-            tick: t * 2,
-            age_ratio: 0.15,
-            homeostasis: [0.70, 0.80, 0.90, 0.90],
-            feelings: FeelingSignals {
-                comfort: 0.78,
-                ..Default::default()
-            },
-            entities: vec![
-                PerceivedEntity {
-                    handle: 1,
-                    identity: 101,
-                    is_agent: true,
-                    dist_norm: 0.2,
-                    apparent_state: 0.45,
-                    last_verb: 255,
-                    ..Default::default()
-                },
-                PerceivedEntity {
-                    handle: 2,
-                    identity: 202,
-                    is_agent: true,
-                    dist_norm: 0.3,
-                    apparent_state: 0.70,
-                    last_verb: 255,
-                    ..Default::default()
-                },
-            ],
-            options: self_opt.clone(),
-            ..Default::default()
-        };
-        let _ = mind.decide(&obs, t * 19 + 1);
-        mind.observe_outcome(&UniversalObservation {
-            tick: t * 2 + 1,
-            age_ratio: 0.15,
-            homeostasis: [0.70, 0.80, 0.90, 0.90],
-            feelings: FeelingSignals {
-                comfort: 0.78,
-                ..Default::default()
-            },
-            entities: vec![
-                PerceivedEntity {
-                    handle: 1,
-                    identity: 101,
-                    is_agent: true,
-                    dist_norm: 0.2,
-                    apparent_state: 0.75,
-                    last_verb: 1,
-                    ..Default::default()
-                },
-                PerceivedEntity {
-                    handle: 2,
-                    identity: 202,
-                    is_agent: true,
-                    dist_norm: 0.3,
-                    apparent_state: 0.45,
-                    last_verb: 1,
-                    ..Default::default()
-                },
-            ],
-            ..Default::default()
-        });
-    }
-
-    let comp_a = mind.audit_face_competence(101).unwrap_or(0.0);
-    let comp_b = mind.audit_face_competence(202).unwrap_or(0.0);
-    assert!(
-        comp_a > 0.25,
-        "consistently thriving peer A must accumulate positive observed_competence > 0.25, got {:.3}",
-        comp_a
-    );
-    assert!(
-        comp_b < -0.20,
-        "consistently declining peer B must accumulate negative observed_competence < -0.20, got {:.3}",
-        comp_b
-    );
-
-    // Part B: Speaker A (id=303) speaks before positive gains; Speaker B (id=404) speaks before harm.
-    let mut tick = 40u64;
-    for _ in 0..8 {
-        // Reliable speaker A precedes a +0.25 energy gain.
-        let obs_a = UniversalObservation {
-            tick,
-            age_ratio: 0.15,
-            homeostasis: [0.55, 0.80, 0.90, 0.90],
-            feelings: FeelingSignals {
-                comfort: 0.75,
-                ..Default::default()
-            },
-            entities: vec![PerceivedEntity {
-                handle: 3,
-                identity: 303,
-                is_agent: true,
-                dist_norm: 0.2,
-                apparent_state: 0.70,
-                last_signal: [0.9, 0.0, 0.0, 0.0],
-                ..Default::default()
-            }],
-            options: self_opt.clone(),
-            ..Default::default()
-        };
-        let _ = mind.decide(&obs_a, tick * 17 + 3);
-        mind.observe_outcome(&UniversalObservation {
-            tick: tick + 1,
-            age_ratio: 0.15,
-            homeostasis: [0.80, 0.80, 0.90, 0.90],
-            feelings: FeelingSignals {
-                comfort: 0.84,
-                ..Default::default()
-            },
-            ..Default::default()
-        });
-        // Gap > 3 ticks so recent_speakers does not cross-attribute between A and B.
-        tick += 6;
-
-        // Unreliable speaker B precedes a -0.25 integrity hit.
-        let obs_b = UniversalObservation {
-            tick,
-            age_ratio: 0.15,
-            homeostasis: [0.70, 0.80, 0.90, 0.90],
-            feelings: FeelingSignals {
-                comfort: 0.75,
-                ..Default::default()
-            },
-            entities: vec![PerceivedEntity {
-                handle: 4,
-                identity: 404,
-                is_agent: true,
-                dist_norm: 0.2,
-                apparent_state: 0.70,
-                last_signal: [0.9, 1.0, 0.0, 0.0],
-                ..Default::default()
-            }],
-            options: self_opt.clone(),
-            ..Default::default()
-        };
-        let _ = mind.decide(&obs_b, tick * 17 + 5);
-        mind.observe_outcome(&UniversalObservation {
-            tick: tick + 1,
-            age_ratio: 0.15,
-            homeostasis: [0.70, 0.80, 0.62, 0.85],
-            feelings: FeelingSignals {
-                comfort: 0.50,
-                fear: 0.40,
-                ..Default::default()
-            },
-            ..Default::default()
-        });
-        tick += 6;
-    }
-
-    let rel_a = mind.audit_face_signal_reliability(303).unwrap_or(0.0);
-    let rel_b = mind.audit_face_signal_reliability(404).unwrap_or(0.0);
-    assert!(
-        rel_a > 0.15,
-        "speaker A preceding gains must gain positive signal_reliability > 0.15, got {:.3}",
-        rel_a
-    );
-    assert!(
-        rel_b < -0.15,
-        "speaker B preceding harm must gain negative signal_reliability < -0.15, got {:.3}",
-        rel_b
-    );
-}
-
-#[test]
-fn v2_youth_imitates_competent_elder_multistep_routine_and_requires_self_verification() {
-    let mut youth = MacroHumanMind::new();
-    let mut no_soc = MacroHumanMind::new_with_config(MacroMindConfig {
-        enable_social_obs: false,
-        ..MacroMindConfig::default()
-    });
-    let mut no_rout = MacroHumanMind::new_with_config(MacroMindConfig {
-        enable_routines: false,
-        ..MacroMindConfig::default()
-    });
-
-    let mut feat_raw = [0.1f32; ENTITY_FEAT_DIM];
-    feat_raw[4] = 0.90;
-    feat_raw[11] = 0.90;
-    let mut feat_ready = [0.1f32; ENTITY_FEAT_DIM];
-    feat_ready[4] = 0.90;
-    feat_ready[11] = 0.10;
-
-    let idle_opt = vec![ActionOption {
-        verb: 7,
-        target_slot: None,
-        param: 0,
-    }];
-
-    // Tick 0: Youth watches elder (id=505) execute step 0 (verb 1 near raw entity).
-    let obs_t0 = UniversalObservation {
-        tick: 0,
-        age_ratio: 0.02,
-        homeostasis: [0.65, 0.85, 0.92, 0.90],
-        feelings: FeelingSignals {
-            comfort: 0.78,
-            curiosity: 0.45,
-            ..Default::default()
-        },
-        entities: vec![
-            PerceivedEntity {
-                handle: 10,
-                dist_norm: 0.15,
-                dir: [1.0, 0.0],
-                features: feat_raw,
-                ..Default::default()
-            },
-            PerceivedEntity {
-                handle: 20,
-                identity: 505,
-                is_agent: true,
-                dist_norm: 0.15,
-                dir: [1.0, 0.0],
-                apparent_state: 0.50,
-                last_verb: 255,
-                ..Default::default()
-            },
-        ],
-        options: idle_opt.clone(),
-        ..Default::default()
-    };
-    let next_t0 = UniversalObservation {
-        tick: 1,
-        age_ratio: 0.02,
-        homeostasis: [0.65, 0.85, 0.92, 0.90],
-        feelings: FeelingSignals {
-            comfort: 0.78,
-            curiosity: 0.45,
-            ..Default::default()
-        },
-        entities: vec![
-            PerceivedEntity {
-                handle: 10,
-                dist_norm: 0.15,
-                dir: [1.0, 0.0],
-                features: feat_raw,
-                ..Default::default()
-            },
-            PerceivedEntity {
-                handle: 20,
-                identity: 505,
-                is_agent: true,
-                dist_norm: 0.15,
-                dir: [1.0, 0.0],
-                apparent_state: 0.50,
-                last_verb: 1,
-                ..Default::default()
-            },
-        ],
-        ..Default::default()
-    };
-
-    // Tick 1: Youth watches elder execute step 1 (verb 0 near ready entity) and visibly gain vitality.
-    let obs_t1 = UniversalObservation {
-        tick: 2,
-        age_ratio: 0.02,
-        homeostasis: [0.65, 0.85, 0.92, 0.90],
-        feelings: FeelingSignals {
-            comfort: 0.78,
-            curiosity: 0.45,
-            ..Default::default()
-        },
-        entities: vec![
-            PerceivedEntity {
-                handle: 11,
-                dist_norm: 0.15,
-                dir: [1.0, 0.0],
-                features: feat_ready,
-                ..Default::default()
-            },
-            PerceivedEntity {
-                handle: 20,
-                identity: 505,
-                is_agent: true,
-                dist_norm: 0.15,
-                dir: [1.0, 0.0],
-                apparent_state: 0.50,
-                last_verb: 255,
-                ..Default::default()
-            },
-        ],
-        options: idle_opt.clone(),
-        ..Default::default()
-    };
-    let next_t1 = UniversalObservation {
-        tick: 3,
-        age_ratio: 0.02,
-        homeostasis: [0.65, 0.85, 0.92, 0.90],
-        feelings: FeelingSignals {
-            comfort: 0.78,
-            curiosity: 0.45,
-            ..Default::default()
-        },
-        entities: vec![
-            PerceivedEntity {
-                handle: 11,
-                dist_norm: 0.15,
-                dir: [1.0, 0.0],
-                features: feat_ready,
-                ..Default::default()
-            },
-            PerceivedEntity {
-                handle: 20,
-                identity: 505,
-                is_agent: true,
-                dist_norm: 0.15,
-                dir: [1.0, 0.0],
-                apparent_state: 0.82,
-                last_verb: 0,
-                ..Default::default()
-            },
-        ],
-        ..Default::default()
-    };
-
-    for m in [&mut youth, &mut no_soc, &mut no_rout] {
-        let _ = m.decide(&obs_t0, 101);
-        m.observe_outcome(&next_t0);
-        let _ = m.decide(&obs_t1, 102);
-        m.observe_outcome(&next_t1);
-    }
-
-    assert!(
-        youth.telemetry().social_routines_seeded >= 1,
-        "youth observing elder's 2-step sequence must seed a tentative social routine scaffold, got {}",
-        youth.telemetry().social_routines_seeded
-    );
-    assert_eq!(
-        no_soc.telemetry().social_routines_seeded,
-        0,
-        "enable_social_obs=false must not seed social routines"
-    );
-    assert_eq!(
-        no_rout.telemetry().social_routines_seeded,
-        0,
-        "enable_routines=false must not seed social routines"
-    );
-
-    // Before self-verification, the seeded routine must NOT fire on System 1 autopilot.
-    let test_obs = UniversalObservation {
-        tick: 4,
-        age_ratio: 0.02,
-        homeostasis: [0.55, 0.85, 0.92, 0.90],
-        feelings: FeelingSignals {
-            comfort: 0.75,
-            curiosity: 0.45,
-            ..Default::default()
-        },
-        entities: vec![PerceivedEntity {
-            handle: 10,
-            dist_norm: 0.15,
-            dir: [1.0, 0.0],
-            features: feat_raw,
-            ..Default::default()
-        }],
-        options: vec![
-            ActionOption {
-                verb: 1,
-                target_slot: Some(0),
-                param: 0,
-            },
-            ActionOption {
-                verb: 7,
-                target_slot: None,
-                param: 0,
-            },
-        ],
-        ..Default::default()
-    };
-    let _ = youth.decide(&test_obs, 103);
-    assert_eq!(
-        youth.telemetry().routine_fires,
-        0,
-        "socially seeded routine must NOT fire on System 1 autopilot before self-verification"
-    );
-
-    // Now let the youth personally execute and verify [verb 1 on raw -> verb 0 on ready (+energy)].
-    let mut tick = 10u64;
-    for _ in 0..8 {
-        let step0_obs = UniversalObservation {
-            tick,
-            age_ratio: 0.03,
-            homeostasis: [0.55, 0.85, 0.92, 0.90],
-            feelings: FeelingSignals {
-                comfort: 0.75,
-                curiosity: 0.40,
-                ..Default::default()
-            },
-            entities: vec![PerceivedEntity {
-                handle: 10,
-                dist_norm: 0.15,
-                dir: [1.0, 0.0],
-                features: feat_raw,
-                ..Default::default()
-            }],
-            options: vec![ActionOption {
-                verb: 1,
-                target_slot: Some(0),
-                param: 0,
-            }],
-            ..Default::default()
-        };
-        let _ = youth.decide(&step0_obs, tick * 23 + 1);
-        tick += 1;
-        let step1_obs = UniversalObservation {
-            tick,
-            age_ratio: 0.03,
-            homeostasis: [0.53, 0.85, 0.92, 0.88],
-            feelings: FeelingSignals {
-                comfort: 0.74,
-                curiosity: 0.40,
-                ..Default::default()
-            },
-            entities: vec![PerceivedEntity {
-                handle: 11,
-                dist_norm: 0.15,
-                dir: [1.0, 0.0],
-                features: feat_ready,
-                ..Default::default()
-            }],
-            options: vec![ActionOption {
-                verb: 0,
-                target_slot: Some(0),
-                param: 0,
-            }],
-            ..Default::default()
-        };
-        youth.observe_outcome(&step1_obs);
-        let _ = youth.decide(&step1_obs, tick * 23 + 2);
-        tick += 1;
-        youth.observe_outcome(&UniversalObservation {
-            tick,
-            age_ratio: 0.03,
-            homeostasis: [0.85, 0.85, 0.92, 0.90],
-            feelings: FeelingSignals {
-                comfort: 0.85,
-                curiosity: 0.40,
-                ..Default::default()
-            },
-            entities: vec![PerceivedEntity {
-                handle: 10,
-                dist_norm: 0.15,
-                dir: [1.0, 0.0],
-                features: feat_raw,
-                ..Default::default()
-            }],
-            ..Default::default()
-        });
-    }
-
-    assert!(
-        youth.telemetry().routine_fires > 0,
-        "after personal verification, the socially scaffolded routine must promote to System 1 autopilot (fires={})",
-        youth.telemetry().routine_fires
-    );
-}
-
-#[test]
-fn v2_incompetent_peer_is_discounted_in_social_observation() {
-    let mut mind_bad = MacroHumanMind::new();
-    let mut mind_good = MacroHumanMind::new();
-    let idle_opt = vec![ActionOption {
-        verb: 7,
-        target_slot: None,
-        param: 0,
-    }];
-    let mut target_feat = [0.1f32; ENTITY_FEAT_DIM];
-    target_feat[4] = 0.85;
-
-    // 1. In `mind_bad`, peer 707 declines repeatedly so observed_competence < -0.15.
-    //    In `mind_good`, peer 707 thrives repeatedly so observed_competence > 0.15.
-    for t in 0..8u64 {
-        let obs_b = UniversalObservation {
-            tick: t * 2,
-            age_ratio: 0.02,
-            homeostasis: [0.65, 0.85, 0.90, 0.90],
-            feelings: FeelingSignals {
-                comfort: 0.78,
-                ..Default::default()
-            },
-            entities: vec![PerceivedEntity {
-                handle: 2,
-                identity: 707,
-                is_agent: true,
-                dist_norm: 0.15,
-                apparent_state: 0.75,
-                last_verb: 255,
-                ..Default::default()
-            }],
-            options: idle_opt.clone(),
-            ..Default::default()
-        };
-        let _ = mind_bad.decide(&obs_b, t * 11 + 1);
-        mind_bad.observe_outcome(&UniversalObservation {
-            tick: t * 2 + 1,
-            age_ratio: 0.02,
-            homeostasis: [0.65, 0.85, 0.90, 0.90],
-            feelings: FeelingSignals {
-                comfort: 0.78,
-                ..Default::default()
-            },
-            entities: vec![PerceivedEntity {
-                handle: 2,
-                identity: 707,
-                is_agent: true,
-                dist_norm: 0.15,
-                apparent_state: 0.45,
-                last_verb: 255,
-                ..Default::default()
-            }],
-            ..Default::default()
-        });
-
-        let obs_g = UniversalObservation {
-            tick: t * 2,
-            age_ratio: 0.02,
-            homeostasis: [0.65, 0.85, 0.90, 0.90],
-            feelings: FeelingSignals {
-                comfort: 0.78,
-                ..Default::default()
-            },
-            entities: vec![PerceivedEntity {
-                handle: 2,
-                identity: 707,
-                is_agent: true,
-                dist_norm: 0.15,
-                apparent_state: 0.45,
-                last_verb: 255,
-                ..Default::default()
-            }],
-            options: idle_opt.clone(),
-            ..Default::default()
-        };
-        let _ = mind_good.decide(&obs_g, t * 11 + 1);
-        mind_good.observe_outcome(&UniversalObservation {
-            tick: t * 2 + 1,
-            age_ratio: 0.02,
-            homeostasis: [0.65, 0.85, 0.90, 0.90],
-            feelings: FeelingSignals {
-                comfort: 0.78,
-                ..Default::default()
-            },
-            entities: vec![PerceivedEntity {
-                handle: 2,
-                identity: 707,
-                is_agent: true,
-                dist_norm: 0.15,
-                apparent_state: 0.75,
-                last_verb: 255,
-                ..Default::default()
-            }],
-            ..Default::default()
-        });
-    }
-
-    assert!(
-        mind_bad.audit_face_competence(707).unwrap_or(0.0) < -0.15,
-        "declining peer must have competence < -0.15 before test tick"
-    );
-    assert!(
-        mind_good.audit_face_competence(707).unwrap_or(0.0) > 0.15,
-        "thriving peer must have competence > 0.15 before test tick"
-    );
-
-    // 2. Now both minds observe peer 707 perform verb 3 near an object with a single small positive gain (+0.10).
-    let obs_probe = UniversalObservation {
-        tick: 16,
-        age_ratio: 0.02,
-        homeostasis: [0.65, 0.85, 0.90, 0.90],
-        feelings: FeelingSignals {
-            comfort: 0.78,
-            ..Default::default()
-        },
-        entities: vec![
-            PerceivedEntity {
-                handle: 1,
-                dist_norm: 0.15,
-                dir: [1.0, 0.0],
-                features: target_feat,
-                ..Default::default()
-            },
-            PerceivedEntity {
-                handle: 2,
-                identity: 707,
-                is_agent: true,
-                dist_norm: 0.15,
-                dir: [1.0, 0.0],
-                apparent_state: 0.50,
-                last_verb: 255,
-                ..Default::default()
-            },
-        ],
-        options: idle_opt,
-        ..Default::default()
-    };
-    let next_probe = UniversalObservation {
-        tick: 17,
-        age_ratio: 0.02,
-        homeostasis: [0.65, 0.85, 0.90, 0.90],
-        feelings: FeelingSignals {
-            comfort: 0.78,
-            ..Default::default()
-        },
-        entities: vec![
-            PerceivedEntity {
-                handle: 1,
-                dist_norm: 0.15,
-                dir: [1.0, 0.0],
-                features: target_feat,
-                ..Default::default()
-            },
-            PerceivedEntity {
-                handle: 2,
-                identity: 707,
-                is_agent: true,
-                dist_norm: 0.15,
-                dir: [1.0, 0.0],
-                apparent_state: 0.60,
-                last_verb: 3,
-                ..Default::default()
-            },
-        ],
-        ..Default::default()
-    };
-
-    let _ = mind_bad.decide(&obs_probe, 501);
-    mind_bad.observe_outcome(&next_probe);
-    let _ = mind_good.decide(&obs_probe, 501);
-    mind_good.observe_outcome(&next_probe);
-
-    assert_eq!(
-        mind_bad.telemetry().social_priors_seeded,
-        0,
-        "visibly incompetent/declining peer must be discounted from seeding social priors"
-    );
-    assert!(
-        mind_good.telemetry().social_priors_seeded >= 1,
-        "visibly competent peer must seed a social prior on positive action"
-    );
-}
-
-#[test]
-fn v2_object_transformation_causality_plans_three_step_harvest_chain() {
-    let mut mind = MacroHumanMind::new_with_config(MacroMindConfig {
-        enable_habits: false,
-        ..MacroMindConfig::default()
-    });
-    let mut no_spawn = MacroHumanMind::new_with_config(MacroMindConfig {
-        enable_habits: false,
-        enable_spawn_causality: false,
-        ..MacroMindConfig::default()
-    });
-
-    let mut feat_plant = [0.05f32; ENTITY_FEAT_DIM];
-    feat_plant[10] = 1.0; // LivingPlant-like distinct axis
-    let mut feat_fruit = [0.05f32; ENTITY_FEAT_DIM];
-    feat_fruit[5] = 0.95; // Nutritious dropped entity
-    let mut feat_rock = [0.05f32; ENTITY_FEAT_DIM];
-    feat_rock[1] = 0.95; // Inert distractor
-
-    let mut tick = 0u64;
-    for m in [&mut mind, &mut no_spawn] {
-        // 1. Learn directly that verb 4 on contact fruit gives +0.30 energy.
-        for _ in 0..4 {
-            let obs = UniversalObservation {
-                tick,
-                age_ratio: 0.05,
-                homeostasis: [0.45, 0.85, 0.92, 0.90],
-                feelings: FeelingSignals {
-                    comfort: 0.70,
-                    curiosity: 0.35,
-                    ..Default::default()
-                },
-                entities: vec![PerceivedEntity {
-                    handle: 50,
-                    dist_norm: 0.0,
-                    features: feat_fruit,
-                    ..Default::default()
-                }],
-                options: vec![ActionOption {
-                    verb: 4,
-                    target_slot: Some(0),
-                    param: 0,
-                }],
+    let mut rng = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x77;
+    (0..ticks)
+        .map(|t| {
+            let cue = (pseudo_f32(&mut rng) < 0.5) as usize;
+            let mut obs = UniversalObservation {
+                tick: t,
+                age_ratio: t as f32 / (ticks * 2) as f32,
+                homeostasis: [0.5, 0.8, 0.9, 0.9],
+                feelings: FeelingSignals { comfort: 0.7, curiosity: 0.5, ..Default::default() },
+                options: options.clone(),
                 ..Default::default()
             };
-            let _ = m.decide(&obs, tick * 13 + 1);
-            tick += 1;
-            m.observe_outcome(&UniversalObservation {
-                tick,
-                age_ratio: 0.05,
-                homeostasis: [0.75, 0.85, 0.92, 0.90],
-                feelings: FeelingSignals {
-                    comfort: 0.85,
-                    ..Default::default()
-                },
-                ..Default::default()
-            });
-            tick += 1;
+            if shown {
+                obs.cues[cue] = 1.0;
+            }
+            let choice = mind.decide(&obs, seed * 7919 + t);
+            obs.tick += 1;
+            obs.homeostasis[0] = if meal(t, choice as u8, cue) { 0.7 } else { 0.49 };
+            mind.observe_outcome(&obs);
+            (cue, choice as u8)
+        })
+        .collect()
+}
+
+/// A life among sounds that mean nothing must be the same life as one in silence.
+#[test]
+fn v2_cues_that_mean_nothing_never_change_a_choice() {
+    let changed = (0..60u64)
+        .filter(|&seed| {
+            let meal = |t: u64, verb: u8, _| {
+                let mut h = (seed * 10_007 + t).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x51;
+                pseudo_f32(&mut h) < if verb == 0 { 0.35 } else { 0.2 }
+            };
+            life_among_cues(seed, 1000, true, meal) != life_among_cues(seed, 1000, false, meal)
+        })
+        .count();
+    assert!(changed <= 2, "meaningless cues changed {changed} of 60 lives");
+}
+
+/// Cues that really tell which action feeds must come to guide the choice, and since nothing
+/// about them is built in, swapping what they mean must swap the behaviour.
+#[test]
+fn v2_cues_that_mean_something_guide_the_choice_whatever_they_mean() {
+    for swapped in [false, true] {
+        let feeds = |cue: usize| (cue == 1) != swapped;
+        let mut right = 0;
+        for seed in 0..20u64 {
+            let life = life_among_cues(seed, 600, true, |_, verb, cue| (verb == 1) == feeds(cue));
+            right += life[400..].iter().filter(|(cue, c)| (*c == 1) == feeds(*cue)).count();
         }
+        let share = right as f32 / 4000.0;
+        assert!(share > 0.85, "swapped={swapped}: only {share:.2} of the late choices were right");
+    }
+}
 
-        // 2. Learn directly that verb 8 on contact plant has zero immediate delta,
-        //    but spawns a new contact fruit handle (99) on the next tick.
-        for r in 0..4usize {
-            let obs = UniversalObservation {
-                tick,
-                age_ratio: 0.05,
-                homeostasis: [0.45, 0.85, 0.92, 0.90],
-                feelings: FeelingSignals {
-                    comfort: 0.70,
-                    curiosity: 0.35,
-                    ..Default::default()
-                },
-                entities: vec![PerceivedEntity {
-                    handle: 10,
-                    dist_norm: 0.0,
-                    features: feat_plant,
-                    ..Default::default()
-                }],
-                options: vec![ActionOption {
-                    verb: 8,
-                    target_slot: Some(0),
-                    param: 0,
-                }],
-                ..Default::default()
-            };
-            let _ = m.decide(&obs, tick * 17 + 2);
-            tick += 1;
-            m.observe_outcome(&UniversalObservation {
-                tick,
-                age_ratio: 0.05,
-                homeostasis: [0.45, 0.85, 0.92, 0.88],
-                feelings: FeelingSignals {
-                    comfort: 0.70,
-                    ..Default::default()
-                },
-                entities: vec![
-                    PerceivedEntity {
-                        handle: 10,
-                        dist_norm: 0.0,
-                        features: feat_plant,
-                        ..Default::default()
-                    },
-                    PerceivedEntity {
-                        handle: 100 + r,
-                        dist_norm: 0.0,
-                        features: feat_fruit,
-                        ..Default::default()
-                    },
-                ],
+/// How someone treated us before is a cue like any other: two people who look the same, one who
+/// hits whoever comes close and one who feeds them, must come to be treated differently by a
+/// mind that remembers faces, because of what happened and not because we said so.
+#[test]
+fn v2_a_remembered_person_is_treated_by_what_came_of_it() {
+    let chosen_well = |enable_face_models: bool| {
+        let mut well = 0;
+        for seed in 0..20u64 {
+            let mut mind = MacroHumanMind::new_with_config(MacroMindConfig {
+                enable_face_models,
                 ..Default::default()
             });
-            tick += 1;
-        }
-
-        // 3. Learn that verb 8 on contact rock yields nothing and spawns nothing,
-        //    and verb 2 approaches both distant plant and distant rock equally (closer_delta = +0.5).
-        for _ in 0..4 {
-            let obs_r = UniversalObservation {
-                tick,
-                age_ratio: 0.05,
-                homeostasis: [0.45, 0.85, 0.92, 0.90],
-                feelings: FeelingSignals {
-                    comfort: 0.70,
-                    curiosity: 0.35,
-                    ..Default::default()
-                },
-                entities: vec![PerceivedEntity {
-                    handle: 20,
-                    dist_norm: 0.0,
-                    features: feat_rock,
-                    ..Default::default()
-                }],
-                options: vec![ActionOption {
-                    verb: 8,
-                    target_slot: Some(0),
-                    param: 0,
-                }],
-                ..Default::default()
-            };
-            let _ = m.decide(&obs_r, tick * 19 + 3);
-            tick += 1;
-            m.observe_outcome(&UniversalObservation {
-                tick,
-                age_ratio: 0.05,
-                homeostasis: [0.45, 0.85, 0.92, 0.88],
-                feelings: FeelingSignals {
-                    comfort: 0.70,
-                    ..Default::default()
-                },
-                entities: vec![PerceivedEntity {
-                    handle: 20,
-                    dist_norm: 0.0,
-                    features: feat_rock,
-                    ..Default::default()
-                }],
-                ..Default::default()
-            });
-            tick += 1;
-
-            for (handle, feat) in [(10usize, feat_plant), (20usize, feat_rock)] {
-                let obs_app = UniversalObservation {
-                    tick,
-                    age_ratio: 0.05,
-                    homeostasis: [0.45, 0.85, 0.92, 0.90],
-                    feelings: FeelingSignals {
-                        comfort: 0.70,
-                        curiosity: 0.35,
-                        ..Default::default()
-                    },
-                    entities: vec![PerceivedEntity {
-                        handle,
-                        dist_norm: 0.75,
-                        features: feat,
-                        ..Default::default()
-                    }],
-                    options: vec![ActionOption {
-                        verb: 2,
-                        target_slot: Some(0),
-                        param: 0,
-                    }],
+            let mut rng = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x3;
+            for t in 0..500u64 {
+                // The two stand in a random order.
+                let kind_first = pseudo_f32(&mut rng) < 0.5;
+                let person = |identity| PerceivedEntity {
+                    handle: identity as usize,
+                    identity,
+                    is_agent: true,
+                    dist_norm: 0.5,
                     ..Default::default()
                 };
-                let _ = m.decide(&obs_app, tick * 23 + 4);
-                tick += 1;
-                m.observe_outcome(&UniversalObservation {
-                    tick,
-                    age_ratio: 0.05,
-                    homeostasis: [0.45, 0.85, 0.92, 0.89],
-                    feelings: FeelingSignals {
-                        comfort: 0.70,
-                        ..Default::default()
-                    },
-                    entities: vec![PerceivedEntity {
-                        handle,
-                        dist_norm: 0.25,
-                        features: feat,
-                        ..Default::default()
-                    }],
+                let who = if kind_first { [8, 7] } else { [7, 8] };
+                let mut obs = UniversalObservation {
+                    tick: t,
+                    age_ratio: t as f32 / 1000.0,
+                    homeostasis: [0.5, 0.8, 0.8, 0.9],
+                    feelings: FeelingSignals { comfort: 0.7, curiosity: 0.5, ..Default::default() },
+                    entities: who.map(person).to_vec(),
+                    options: (0..2)
+                        .map(|s| ActionOption { verb: 2, target_slot: Some(s), param: 0 })
+                        .collect(),
                     ..Default::default()
-                });
-                tick += 1;
-            }
-        }
-    }
-
-    assert!(
-        mind.telemetry().spawn_links_active >= 1,
-        "object-transformation causality must record >= 1 active spawn link, got {}",
-        mind.telemetry().spawn_links_active
-    );
-    assert_eq!(
-        no_spawn.telemetry().spawn_links_active,
-        0,
-        "enable_spawn_causality=false must keep spawn_links_active == 0"
-    );
-
-    // 4. Now offer distant rock (slot 0) vs distant plant (slot 1) to a hungry mind:
-    //    3-step chain Approach(plant) -> ApplyForce(plant) -> Eat(fruit) must prefer plant consistently.
-    let mut chose_plant = 0usize;
-    for trial in 0..10u64 {
-        let probe = UniversalObservation {
-            tick: tick + trial,
-            age_ratio: 0.10,
-            homeostasis: [0.30, 0.85, 0.92, 0.90],
-            feelings: FeelingSignals {
-                comfort: 0.62,
-                curiosity: 0.20,
-                ..Default::default()
-            },
-            entities: vec![
-                PerceivedEntity {
-                    handle: 20,
-                    dist_norm: 0.75,
-                    features: feat_rock,
-                    ..Default::default()
-                },
-                PerceivedEntity {
-                    handle: 10,
-                    dist_norm: 0.75,
-                    features: feat_plant,
-                    ..Default::default()
-                },
-            ],
-            options: vec![
-                ActionOption {
-                    verb: 2,
-                    target_slot: Some(0),
-                    param: 0,
-                },
-                ActionOption {
-                    verb: 2,
-                    target_slot: Some(1),
-                    param: 0,
-                },
-            ],
-            ..Default::default()
-        };
-        if mind.decide(&probe, 7000 + trial) == 1 {
-            chose_plant += 1;
-        }
-    }
-    assert_eq!(
-        chose_plant, 10,
-        "3-step object-transformation rollout must prefer approaching distant plant over rock (10/10), got {}/10",
-        chose_plant
-    );
-}
-
-#[test]
-fn v2_multihop_self_proto_rollout_chains_three_state_transitions() {
-    let mut mind = MacroHumanMind::new_with_config(MacroMindConfig {
-        enable_habits: false,
-        ..MacroMindConfig::default()
-    });
-    let s0 = [0.0f32; SELF_FEAT_DIM];
-    let mut s1 = [0.0f32; SELF_FEAT_DIM];
-    s1[0] = 1.0;
-    let mut s2 = [0.0f32; SELF_FEAT_DIM];
-    s2[0] = 1.0;
-    s2[1] = 1.0;
-    let mut s_dead = [0.0f32; SELF_FEAT_DIM];
-    s_dead[2] = 1.0;
-
-    let mut tick = 0u64;
-    // Teach individual transitions in isolation (no eligibility trace connecting S0 -> S2!):
-    //   S0 --verb 1--> S1 (neutral)
-    //   S0 --verb 2--> S_dead (neutral)
-    //   S1 --verb 3--> S2 (neutral)
-    //   S2 --verb 4--> S0 (+0.32 energy)
-    for _ in 0..4 {
-        // S2 -> S0 (+0.32 energy)
-        let _ = mind.decide(
-            &UniversalObservation {
-                tick,
-                age_ratio: 0.10,
-                homeostasis: [0.40, 0.85, 0.92, 0.90],
-                feelings: FeelingSignals {
-                    comfort: 0.68,
-                    ..Default::default()
-                },
-                self_features: s2,
-                options: vec![ActionOption {
-                    verb: 4,
-                    target_slot: None,
-                    param: 0,
-                }],
-                ..Default::default()
-            },
-            tick * 11 + 1,
-        );
-        tick += 1;
-        mind.observe_outcome(&UniversalObservation {
-            tick,
-            age_ratio: 0.10,
-            homeostasis: [0.72, 0.85, 0.92, 0.90],
-            feelings: FeelingSignals {
-                comfort: 0.84,
-                ..Default::default()
-            },
-            self_features: s0,
-            ..Default::default()
-        });
-        tick += 1;
-
-        // S1 -> S2 (neutral)
-        let _ = mind.decide(
-            &UniversalObservation {
-                tick,
-                age_ratio: 0.10,
-                homeostasis: [0.40, 0.85, 0.92, 0.90],
-                feelings: FeelingSignals {
-                    comfort: 0.68,
-                    ..Default::default()
-                },
-                self_features: s1,
-                options: vec![ActionOption {
-                    verb: 3,
-                    target_slot: None,
-                    param: 0,
-                }],
-                ..Default::default()
-            },
-            tick * 11 + 2,
-        );
-        tick += 1;
-        mind.observe_outcome(&UniversalObservation {
-            tick,
-            age_ratio: 0.10,
-            homeostasis: [0.40, 0.85, 0.92, 0.90],
-            feelings: FeelingSignals {
-                comfort: 0.68,
-                ..Default::default()
-            },
-            self_features: s2,
-            ..Default::default()
-        });
-        tick += 1;
-
-        // S0 -> S1 (verb 1, neutral) & S0 -> S_dead (verb 2, neutral)
-        for (verb, next_sf) in [(1u8, s1), (2u8, s_dead)] {
-            let _ = mind.decide(
-                &UniversalObservation {
-                    tick,
-                    age_ratio: 0.10,
-                    homeostasis: [0.40, 0.85, 0.92, 0.90],
-                    feelings: FeelingSignals {
-                        comfort: 0.68,
-                        ..Default::default()
-                    },
-                    self_features: s0,
-                    options: vec![ActionOption {
-                        verb,
-                        target_slot: None,
-                        param: 0,
-                    }],
-                    ..Default::default()
-                },
-                tick * 11 + 3,
-            );
-            tick += 1;
-            mind.observe_outcome(&UniversalObservation {
-                tick,
-                age_ratio: 0.10,
-                homeostasis: [0.40, 0.85, 0.92, 0.90],
-                feelings: FeelingSignals {
-                    comfort: 0.68,
-                    ..Default::default()
-                },
-                self_features: next_sf,
-                ..Default::default()
-            });
-            tick += 1;
-        }
-    }
-
-    // From S0, System 2 must chain S0 -> S1 -> S2 -> +energy (verb 1, option 1) over dead-end verb 2 (option 0).
-    let mut picked_chain = 0usize;
-    for trial in 0..10u64 {
-        let obs = UniversalObservation {
-            tick: tick + trial,
-            age_ratio: 0.10,
-            homeostasis: [0.30, 0.85, 0.92, 0.90],
-            feelings: FeelingSignals {
-                comfort: 0.60,
-                curiosity: 0.20,
-                ..Default::default()
-            },
-            self_features: s0,
-            options: vec![
-                ActionOption {
-                    verb: 2,
-                    target_slot: None,
-                    param: 0,
-                },
-                ActionOption {
-                    verb: 1,
-                    target_slot: None,
-                    param: 0,
-                },
-            ],
-            ..Default::default()
-        };
-        if mind.decide(&obs, 8800 + trial) == 1 {
-            picked_chain += 1;
-        }
-    }
-    assert_eq!(
-        picked_chain, 10,
-        "3-hop self_proto relaxation must select S0->S1->S2->Reward over dead-end (10/10), got {}/10",
-        picked_chain
-    );
-}
-
-#[test]
-fn v2_bucketed_concepts_match_exact_lookup_and_remap_spawn_links() {
-    let mut mind = MacroHumanMind::new();
-    let mut rng = 0x55aa_1234_9988_7766u64;
-
-    // Stress bucket invariants across minting, contact-twin lookup, splitting, merging, and decay eviction.
-    for t in 0..220u64 {
-        let mut f = [0.0f32; ENTITY_FEAT_DIM];
-        for k in 0..ENTITY_FEAT_DIM {
-            f[k] = pseudo_f32(&mut rng);
-        }
-        let is_agent = (t % 5) == 0;
-        let dist_norm = match t % 3 {
-            0 => 0.0,
-            1 => 0.25,
-            _ => 0.75,
-        };
-        let ent = PerceivedEntity {
-            handle: (t as usize) + 1,
-            identity: if is_agent { t + 10 } else { 0 },
-            is_agent,
-            dist_norm,
-            features: f,
-            ..Default::default()
-        };
-        let obs = UniversalObservation {
-            tick: t * 2,
-            age_ratio: 0.10,
-            homeostasis: [0.55, 0.80, 0.90, 0.90],
-            feelings: FeelingSignals {
-                comfort: 0.74,
-                curiosity: 0.40,
-                ..Default::default()
-            },
-            entities: vec![ent],
-            options: vec![ActionOption {
-                verb: 1,
-                target_slot: Some(0),
-                param: 0,
-            }],
-            ..Default::default()
-        };
-        let _ = mind.decide(&obs, t * 29 + 7);
-
-        let mut f_spawn = [0.1f32; ENTITY_FEAT_DIM];
-        f_spawn[5] = 0.92;
-        let next = UniversalObservation {
-            tick: t * 2 + 1,
-            age_ratio: 0.10,
-            homeostasis: [0.58, 0.80, 0.90, 0.90],
-            feelings: FeelingSignals {
-                comfort: 0.76,
-                ..Default::default()
-            },
-            entities: vec![
-                ent,
-                PerceivedEntity {
-                    handle: 1000 + (t as usize),
-                    dist_norm: 0.0,
-                    features: f_spawn,
-                    ..Default::default()
-                },
-            ],
-            ..Default::default()
-        };
-        mind.observe_outcome(&next);
-
-        // Verify bucketed lookup_entity always agrees with brute-force nearest scan in concepts.entities.
-        let got = mind.concepts.lookup_entity(&ent, &mind.salience);
-        let band = mind_core::v2::concepts::dist_band(ent.dist_norm);
-        let mut expected_id = 0u16;
-        let mut expected_d2 = f32::INFINITY;
-        for c in &mind.concepts.entities {
-            if c.is_agent == ent.is_agent && c.dist_band == band {
-                let d2 = mind.salience.entity_dist_sq(&ent.features, &c.center);
-                if d2 < expected_d2 {
-                    expected_d2 = d2;
-                    expected_id = c.id;
+                };
+                let met = who[mind.decide(&obs, seed * 7919 + t)];
+                obs.tick += 1;
+                if met == 7 {
+                    obs.homeostasis[2] = 0.6;
+                    obs.last_contact_harm_id = 7;
+                } else {
+                    obs.homeostasis[0] = 0.6;
+                    obs.last_contact_help_id = 8;
                 }
+                mind.observe_outcome(&obs);
+                well += (t >= 300 && met == 8) as u32;
             }
         }
-        let expected = if expected_id != 0 && expected_d2 < 0.1156 {
-            Some(expected_id)
-        } else {
-            None
-        };
-        assert_eq!(
-            got, expected,
-            "bucketed lookup_entity must exactly match brute-force scan at tick {}",
-            t
-        );
-    }
-
-    assert!(mind.telemetry().concepts_active <= MAX_CONCEPTS);
+        well as f32 / 4000.0
+    };
+    let (remembering, forgetting) = (chosen_well(true), chosen_well(false));
+    assert!(remembering > 0.85, "remembering faces: {remembering:.2}");
+    assert!((0.4..0.6).contains(&forgetting), "without faces: {forgetting:.2}");
 }
 
+/// What an action did elsewhere counts in a new situation too. Someone who has done eight things
+/// five times each, at each of four places, and knows that one feeds and seven do nothing, must
+/// not try all seven again when they come to a fifth place.
 #[test]
-fn v2_survival_deficit_self_loop_hygiene_stops_spam_but_preserves_delayed_payoff() {
-    let mut mind = MacroHumanMind::new_with_config(MacroMindConfig {
-        enable_habits: false,
-        ..MacroMindConfig::default()
-    });
-    let s0 = [0.0f32; SELF_FEAT_DIM];
-    let mut s1 = [0.0f32; SELF_FEAT_DIM];
-    s1[0] = 1.0;
-
-    let mut tick = 0u64;
-    // 1. Prove verb 3 (param 1) is a zero-effect self-loop 5 times (stays in s0, -0.015 stamina).
-    for _ in 0..5 {
-        let _ = mind.decide(
-            &UniversalObservation {
-                tick,
-                age_ratio: 0.10,
-                homeostasis: [0.55, 0.85, 0.90, 0.90],
-                feelings: FeelingSignals {
-                    comfort: 0.72,
-                    curiosity: 0.50,
-                    ..Default::default()
-                },
-                self_features: s0,
-                options: vec![ActionOption {
-                    verb: 3,
-                    target_slot: None,
-                    param: 1,
-                }],
-                ..Default::default()
-            },
-            tick * 13 + 1,
-        );
-        tick += 1;
-        mind.observe_outcome(&UniversalObservation {
-            tick,
-            age_ratio: 0.10,
-            homeostasis: [0.55, 0.85, 0.90, 0.885],
-            feelings: FeelingSignals {
-                comfort: 0.72,
-                ..Default::default()
-            },
-            self_features: s0,
-            ..Default::default()
-        });
-        tick += 1;
-    }
-
-    // 2. Under acute energy deficit (0.30), offer proven zero-effect self-loop verb 3 (slot 0)
-    //    vs untried movement verb 0 (slot 1): mind must NOT spam the proven self-loop.
-    let mut chose_move = 0usize;
-    for trial in 0..10u64 {
-        let obs = UniversalObservation {
-            tick: tick + trial,
-            age_ratio: 0.10,
-            homeostasis: [0.30, 0.85, 0.90, 0.90],
-            feelings: FeelingSignals {
-                comfort: 0.58,
-                curiosity: 0.45,
-                ..Default::default()
-            },
-            self_features: s0,
-            options: vec![
-                ActionOption {
-                    verb: 3,
-                    target_slot: None,
-                    param: 1,
-                },
-                ActionOption {
-                    verb: 0,
-                    target_slot: None,
-                    param: 1,
-                },
-            ],
-            ..Default::default()
-        };
-        if mind.decide(&obs, 9100 + trial) == 1 {
-            chose_move += 1;
-        }
-    }
-    assert_eq!(
-        chose_move, 10,
-        "under bodily deficit, mind must prefer untried movement over proven zero-effect self-loop (10/10), got {}/10",
-        chose_move
-    );
-
-    // Flush the 10-step eligibility trace with neutral idle ticks so Part 1's dead self-loop
-    // does not inherit delayed credit from Part 3.
-    for _ in 0..10 {
-        let idle = UniversalObservation {
-            tick,
-            age_ratio: 0.10,
-            homeostasis: [0.55, 0.85, 0.90, 0.90],
-            feelings: FeelingSignals {
-                comfort: 0.72,
-                ..Default::default()
-            },
-            self_features: s0,
-            options: vec![ActionOption {
-                verb: 6,
-                target_slot: None,
-                param: 0,
-            }],
-            ..Default::default()
-        };
-        let _ = mind.decide(&idle, tick * 7 + 1);
-        tick += 1;
-        mind.observe_outcome(&idle);
-    }
-
-    // 3. Now reward verb 3 (param 2) via a 1-step delayed payoff (+0.30 energy next tick):
-    //    delayed credit must reset self-loop attenuation and make verb 3 (param 2) preferred over verb 3 (param 1).
-    for _ in 0..8 {
-        let _ = mind.decide(
-            &UniversalObservation {
-                tick,
-                age_ratio: 0.10,
-                homeostasis: [0.45, 0.85, 0.90, 0.90],
-                feelings: FeelingSignals {
-                    comfort: 0.68,
-                    ..Default::default()
-                },
-                self_features: s0,
-                options: vec![ActionOption {
-                    verb: 3,
-                    target_slot: None,
-                    param: 2,
-                }],
-                ..Default::default()
-            },
-            tick * 17 + 2,
-        );
-        tick += 1;
-        let mid = UniversalObservation {
-            tick,
-            age_ratio: 0.10,
-            homeostasis: [0.45, 0.85, 0.90, 0.885],
-            feelings: FeelingSignals {
-                comfort: 0.68,
-                ..Default::default()
-            },
-            self_features: s0,
-            options: vec![ActionOption {
-                verb: 6,
-                target_slot: None,
-                param: 0,
-            }],
-            ..Default::default()
-        };
-        mind.observe_outcome(&mid);
-        let _ = mind.decide(&mid, tick * 17 + 3);
-        tick += 1;
-        mind.observe_outcome(&UniversalObservation {
-            tick,
-            age_ratio: 0.10,
-            homeostasis: [0.75, 0.85, 0.90, 0.90],
-            feelings: FeelingSignals {
-                comfort: 0.84,
-                ..Default::default()
-            },
-            self_features: s1,
-            ..Default::default()
-        });
-        tick += 1;
-    }
-
-    let mut chose_rewarded_sig = 0usize;
-    for trial in 0..10u64 {
-        let obs = UniversalObservation {
-            tick: tick + trial,
-            age_ratio: 0.10,
-            homeostasis: [0.35, 0.85, 0.90, 0.90],
-            feelings: FeelingSignals {
-                comfort: 0.62,
-                curiosity: 0.20,
-                ..Default::default()
-            },
-            self_features: s0,
-            options: vec![
-                ActionOption {
-                    verb: 3,
-                    target_slot: None,
-                    param: 1,
-                },
-                ActionOption {
-                    verb: 3,
-                    target_slot: None,
-                    param: 2,
-                },
-            ],
-            ..Default::default()
-        };
-        if mind.decide(&obs, 9200 + trial) == 1 {
-            chose_rewarded_sig += 1;
-        }
-    }
-    assert!(
-        chose_rewarded_sig >= 8,
-        "delayed payoff must preserve/prefer rewarded signal over dead self-loop (>= 8/10), got {}/10",
-        chose_rewarded_sig
-    );
-}
-
-#[test]
-fn v2_delayed_cue_conditioning_learns_two_step_cue_move_reward() {
-    // Two-step instrumental cue conditioning:
-    //   cue 0 active -> Move(param 1) (neutral) -> Extract (+0.32 energy next tick)
-    //   cue 1 active -> Move(param 2) (neutral) -> Extract (+0.32 energy next tick)
-    //   wrong move   -> Extract (0 energy / -0.05)
-    let mut mind = MacroHumanMind::new_with_config(MacroMindConfig {
-        enable_habits: false,
-        ..MacroMindConfig::default()
-    });
-    let move_opts = vec![
-        ActionOption {
-            verb: 0,
-            target_slot: None,
-            param: 1,
-        },
-        ActionOption {
-            verb: 0,
-            target_slot: None,
-            param: 2,
-        },
-    ];
-    let extract_opt = vec![ActionOption {
-        verb: 1,
-        target_slot: None,
-        param: 0,
-    }];
-    let idle_opt = vec![ActionOption {
-        verb: 6,
-        target_slot: None,
-        param: 0,
-    }];
-
-    let mut tick = 0u64;
-    let mut eval_correct = 0usize;
-    for trial in 0..80usize {
-        let which = trial % 2;
-        let mut cues = [0.0f32; CUE_DIM];
-        cues[which] = 1.0;
-
-        // Step 0: Hear directional cue at Shelter, choose Move(1) vs Move(2).
-        let obs0 = UniversalObservation {
-            tick,
-            age_ratio: 0.08,
-            homeostasis: [0.55, 0.80, 0.90, 0.90],
-            feelings: FeelingSignals {
-                comfort: 0.72,
-                curiosity: 0.35,
-                ..Default::default()
-            },
-            self_features: [0.0; SELF_FEAT_DIM],
-            ambient_cues: cues,
-            options: move_opts.clone(),
-            ..Default::default()
-        };
-        let choice = mind.decide(&obs0, tick * 47 + 5);
-        let ok = choice == which;
-        if trial >= 60 && ok {
-            eval_correct += 1;
-        }
-        tick += 1;
-
-        // Step 1: Move itself is slightly costly (-0.02 stamina), then agent runs Extract.
-        let mut sf_arrived = [0.0f32; SELF_FEAT_DIM];
-        sf_arrived[0] = (choice as f32 + 1.0) / 3.0;
-        let obs1 = UniversalObservation {
-            tick,
-            age_ratio: 0.08,
-            homeostasis: [0.54, 0.80, 0.90, 0.86],
-            feelings: FeelingSignals {
-                comfort: 0.71,
-                ..Default::default()
-            },
-            self_features: sf_arrived,
-            options: extract_opt.clone(),
-            ..Default::default()
-        };
-        mind.observe_outcome(&obs1);
-        let _ = mind.decide(&obs1, tick * 47 + 6);
-        tick += 1;
-
-        // Step 2: Delayed payoff arrives 1 tick after the cue-guided Move.
-        let (ne, ni) = if ok { (0.86, 0.90) } else { (0.50, 0.72) };
-        mind.observe_outcome(&UniversalObservation {
-            tick,
-            age_ratio: 0.08,
-            homeostasis: [ne, 0.80, ni, 0.86],
-            feelings: FeelingSignals {
-                comfort: if ok { 0.84 } else { 0.58 },
-                ..Default::default()
-            },
-            self_features: sf_arrived,
-            ..Default::default()
-        });
-        tick += 1;
-
-        // Two silent cooldown ticks so cue_echo decays cleanly between alternating trials.
-        for _ in 0..3 {
-            let silent = UniversalObservation {
-                tick,
-                age_ratio: 0.08,
-                homeostasis: [0.65, 0.80, 0.90, 0.90],
-                feelings: FeelingSignals {
-                    comfort: 0.75,
-                    ..Default::default()
-                },
-                self_features: [0.0; SELF_FEAT_DIM],
-                options: idle_opt.clone(),
+fn v2_what_is_known_from_elsewhere_counts_in_a_new_situation() {
+    let options: Vec<ActionOption> =
+        (0..8).map(|verb| ActionOption { verb, target_slot: None, param: 0 }).collect();
+    let mut useful = 0;
+    for seed in 0..100u64 {
+        let mut mind = MacroHumanMind::new();
+        for t in 0..165usize {
+            let place = t / 40;
+            let learning = place < 4;
+            let mut obs = UniversalObservation {
+                tick: t as u64,
+                age_ratio: t as f32 / 1000.0,
+                homeostasis: [0.5, 0.8, 0.9, 0.9],
+                feelings: FeelingSignals { comfort: 0.7, curiosity: 0.5, ..Default::default() },
+                // While learning there is only one thing to do at a time.
+                options: if learning { vec![options[t % 8]] } else { options.clone() },
                 ..Default::default()
             };
-            let _ = mind.decide(&silent, tick * 19 + 1);
-            tick += 1;
-            mind.observe_outcome(&silent);
+            obs.self_features[place] = 1.0;
+            let verb = obs.options[mind.decide(&obs, seed * 7919 + t as u64)].verb;
+            obs.tick += 1;
+            obs.homeostasis[0] = if verb == 0 { 0.6 } else { 0.49 };
+            mind.observe_outcome(&obs);
+            useful += (!learning && verb == 0) as u32;
         }
     }
-
-    assert!(
-        mind.telemetry().active_gated_cues >= 1,
-        "2-step delayed cue conditioning must open >= 1 cue gate, got {}",
-        mind.telemetry().active_gated_cues
-    );
-    assert!(
-        eval_correct >= 15,
-        "mind must follow 2-step delayed directional cues (>= 15/20), got {}/20",
-        eval_correct
-    );
+    let share = useful as f32 / 500.0;
+    assert!(share > 0.9, "only {share:.2} of the first choices at a new place were the useful one");
 }
 
-#[test]
-fn v2_scene_shift_distinguishes_locomotion_from_dead_self_loop_and_persists_heading() {
-    let mut full = MacroHumanMind::new();
-    let mut no_mom = MacroHumanMind::new_with_config(MacroMindConfig {
-        enable_search_momentum: false,
-        ..MacroMindConfig::default()
-    });
+/// One life of `ticks` among four actions without targets, where nothing ever shows how far one
+/// has come. `place(tick)` is where one is, and `outcome(tick, deeds so far)` gives the change of
+/// [energy, integrity].
+/// Returns the mind and, for every tick, whether the choice was made as part of a skill.
+fn life_of_deeds(
+    seed: u64,
+    ticks: usize,
+    enable_routines: bool,
+    place: impl Fn(usize) -> f32,
+    outcome: impl Fn(usize, &[u8]) -> [f32; 2],
+) -> (Vec<u8>, Vec<bool>) {
+    let options: Vec<ActionOption> =
+        (0..4).map(|verb| ActionOption { verb, target_slot: None, param: 0 }).collect();
+    let mut mind =
+        MacroHumanMind::new_with_config(MacroMindConfig { enable_routines, ..Default::default() });
+    let (mut deeds, mut skilled) = (Vec::new(), Vec::new());
+    for t in 0..ticks {
+        let mut obs = UniversalObservation {
+            tick: t as u64,
+            age_ratio: t as f32 / (ticks * 2) as f32,
+            homeostasis: [0.5, 0.8, 0.8, 0.9],
+            feelings: FeelingSignals { comfort: 0.7, curiosity: 0.5, ..Default::default() },
+            options: options.clone(),
+            ..Default::default()
+        };
+        obs.self_features[0] = place(t);
+        let before = mind.telemetry().routine_fires;
+        deeds.push(options[mind.decide(&obs, seed * 7919 + t as u64)].verb);
+        skilled.push(mind.telemetry().routine_fires > before);
+        let change = outcome(t, &deeds);
+        obs.tick += 1;
+        obs.homeostasis[0] += change[0] - 0.01;
+        obs.homeostasis[2] += change[1];
+        mind.observe_outcome(&obs);
+    }
+    (deeds, skilled)
+}
 
-    let dirs: [(f32, f32); 4] = [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)];
-    let landmarks: [(usize, f32, f32); 3] = [(101, 12.0, 4.0), (102, -9.0, 11.0), (103, 5.0, -14.0)];
-    let make_entities = |px: f32, py: f32| -> Vec<PerceivedEntity> {
-        landmarks
-            .iter()
-            .map(|&(h, lx, ly)| {
-                let dx = lx - px;
-                let dy = ly - py;
-                let d = (dx * dx + dy * dy).sqrt().max(0.1);
-                PerceivedEntity {
-                    handle: h,
-                    dist_norm: (d / 20.0).clamp(0.05, 1.5),
-                    dir: [dx / d, dy / d],
-                    features: [0.2; ENTITY_FEAT_DIM],
-                    ..Default::default()
-                }
+fn ends_with(deeds: &[u8], sequence: &[u8]) -> bool {
+    deeds.ends_with(sequence)
+}
+
+/// Three steps that only feed when done in order, with nothing to show for it in between, must
+/// become one skill. Without skills the same mind cannot keep the order.
+#[test]
+fn v2_a_sequence_that_keeps_paying_becomes_one_skill() {
+    let late_meals = |enable_routines| {
+        let meals: usize = (0..30u64)
+            .map(|seed| {
+                let feeds = |_, d: &[u8]| [if ends_with(d, &[2, 0, 1]) { 0.3 } else { 0.0 }, 0.0];
+                let (deeds, _) = life_of_deeds(seed, 1500, enable_routines, |_| 0.0, feeds);
+                (1000..1500).filter(|&t| ends_with(&deeds[..=t], &[2, 0, 1])).count()
             })
-            .collect()
+            .sum();
+        meals as f32 / 30.0
     };
-    let move_opts: Vec<ActionOption> = (0..4)
-        .map(|p| ActionOption {
-            verb: 9,
-            target_slot: None,
-            param: p,
-        })
-        .collect();
+    let (with, without) = (late_meals(true), late_meals(false));
+    // Doing nothing else would bring 166 meals, acting at random about 8.
+    assert!(with > 83.0 && with > 5.0 * without, "with skills {with:.0}, without {without:.0}");
+}
 
-    let mut tick = 1u64;
-    // Equalize model uses across all 4 headings on both minds (moving in an open field).
-    let (mut fx, mut fy) = (0.0f32, 0.0f32);
-    for round in 0..4 {
-        for p in 0..4usize {
-            let obs = UniversalObservation {
+/// A skill is judged by everything that came of it: once it stops paying it must be dropped.
+#[test]
+fn v2_a_skill_that_stops_paying_is_dropped() {
+    let (mut used_before, mut used_after) = (0, 0);
+    for seed in 0..30u64 {
+        let feeds = |t, d: &[u8]| [if t < 1000 && ends_with(d, &[2, 0, 1]) { 0.3 } else { 0.0 }, 0.0];
+        let (_, skilled) = life_of_deeds(seed, 2000, true, |_| 0.0, feeds);
+        used_before += skilled[700..1000].iter().filter(|s| **s).count();
+        used_after += skilled[1700..2000].iter().filter(|s| **s).count();
+    }
+    assert!(used_before > 3000, "skill barely used while it paid: {used_before}");
+    assert!(used_after * 5 < used_before, "before {used_before}, after {used_after}");
+}
+
+/// A skill runs without thinking only while the world behaves: after a sudden blow the next
+/// choice must be made afresh.
+#[test]
+fn v2_a_sudden_blow_interrupts_a_skill() {
+    let (mut blows, mut skilled_after_blow, mut skilled_otherwise) = (0, 0, 0);
+    for seed in 0..30u64 {
+        let blow = |t: usize| t > 700 && t % 23 == 0;
+        let life = |t, d: &[u8]| {
+            [if ends_with(d, &[2, 0, 1]) { 0.3 } else { 0.0 }, if blow(t) { -0.3 } else { 0.0 }]
+        };
+        let (_, skilled) = life_of_deeds(seed, 1200, true, |_| 0.0, life);
+        for t in 701..1199 {
+            if blow(t) {
+                blows += 1;
+                skilled_after_blow += skilled[t + 1] as u32;
+            } else {
+                skilled_otherwise += skilled[t + 1] as u32;
+            }
+        }
+    }
+    assert!(skilled_otherwise > 3000, "skill barely used: {skilled_otherwise}");
+    assert_eq!(skilled_after_blow, 0, "of {blows} blows");
+}
+
+/// Pain that is expected is no surprise, but it must still stop a skill: at a place where one of
+/// its steps is known to hurt, that step must not be taken just because it comes next.
+#[test]
+fn v2_a_skill_is_not_carried_into_a_known_danger() {
+    let harmful_steps = |enable_routines| {
+        let mut steps = 0;
+        for seed in 0..30u64 {
+            let danger = |t: usize| t % 7 == 3;
+            let life = |t: usize, d: &[u8]| {
+                let hurt = danger(t) && d.last() == Some(&0);
+                [if ends_with(d, &[2, 0, 1]) { 0.3 } else { 0.0 }, if hurt { -0.3 } else { 0.0 }]
+            };
+            let place = |t| danger(t) as u32 as f32;
+            let (deeds, _) = life_of_deeds(seed, 1500, enable_routines, place, life);
+            steps += (1000..1500).filter(|&t| danger(t) && deeds[t] == 0).count();
+        }
+        steps
+    };
+    // There are 2140 dangerous moments in all.
+    let (with, without) = (harmful_steps(true), harmful_steps(false));
+    assert!(without < 100, "the danger itself was not learned: {without}");
+    assert!(with < 150, "with skills {with} harmful steps, without {without}");
+}
+
+/// Skills are judged as a whole, so they are left out where single imagined steps are tested.
+fn without_skills() -> MacroHumanMind {
+    MacroHumanMind::new_with_config(MacroMindConfig { enable_routines: false, ..Default::default() })
+}
+
+/// One tick of a life with a given body, place, things around and options. Returns the verb chosen.
+fn one_tick(
+    mind: &mut MacroHumanMind,
+    seed: u64,
+    tick: u64,
+    place: usize,
+    options: &[ActionOption],
+    things: &[PerceivedEntity],
+    outcome: impl Fn(u8) -> (f32, usize),
+) -> u8 {
+    let mut obs = UniversalObservation {
+        tick,
+        age_ratio: tick as f32 / 2000.0,
+        homeostasis: [0.4, 0.8, 0.9, 0.9],
+        feelings: FeelingSignals { comfort: 0.7, curiosity: 0.5, ..Default::default() },
+        options: options.to_vec(),
+        entities: things.to_vec(),
+        ..Default::default()
+    };
+    obs.self_features[place] = 1.0;
+    let verb = options[mind.decide(&obs, seed * 7919 + tick)].verb;
+    let (energy, next_place) = outcome(verb);
+    obs.tick += 1;
+    obs.homeostasis[0] += energy;
+    obs.self_features[place] = 0.0;
+    obs.self_features[next_place] = 1.0;
+    mind.observe_outcome(&obs);
+    verb
+}
+
+/// An action that does nothing must not look good elsewhere only because it was done at a good
+/// place. Verbs 1 and 2 both do nothing; 1 was only ever done where verb 0 feeds, 2 where nothing
+/// does. Someone at a third place has no reason to prefer either.
+#[test]
+fn v2_doing_nothing_at_a_good_place_is_still_doing_nothing() {
+    let act = |verb| ActionOption { verb, target_slot: None, param: 0 };
+    let mut first = 0;
+    for seed in 0..200u64 {
+        let mut mind = without_skills();
+        let mut rng = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x9;
+        for t in 0..160u64 {
+            let coin = (pseudo_f32(&mut rng) < 0.5) as u8;
+            let (place, verb) = if (t / 20) % 2 == 0 { (1, coin) } else { (2, 2) };
+            let energy = move |v| (if v == 0 { 0.2 } else { -0.01 }, place);
+            one_tick(&mut mind, seed, t, place, &[act(verb)], &[], energy);
+        }
+        first += (one_tick(&mut mind, seed, 160, 3, &[act(1), act(2)], &[], |_| (0.0, 3)) == 1) as u32;
+    }
+    assert!((60..=140).contains(&first), "verb 1 chosen {first} of 200 times");
+}
+
+/// Only what is really there counts when imagining what one could do next. Verb 3 switches
+/// between two states, and in both of them some food is very good; where there is no food,
+/// switching back and forth must not look better than resting, which helps a little.
+#[test]
+fn v2_imagination_does_not_count_on_things_that_are_not_there() {
+    let food = PerceivedEntity { handle: 7, features: [0.8; ENTITY_FEAT_DIM], ..Default::default() };
+    let eat = ActionOption { verb: 0, target_slot: Some(0), param: 0 };
+    let act = |verb| ActionOption { verb, target_slot: None, param: 0 };
+    let (mut rested, mut moments) = (0, 0);
+    for seed in 0..50u64 {
+        let mut mind = without_skills();
+        let mut rng = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x9;
+        let mut state = 0;
+        for t in 0..300u64 {
+            let outcome = |v| match v {
+                0 => (0.25, state),
+                3 => (-0.01, 1 - state),
+                _ => (0.01, state),
+            };
+            if t < 240 {
+                // Learning: one thing to do at a time, in any order, with the food at hand.
+                let only = [eat, act(3), act(5)][(pseudo_f32(&mut rng) * 3.0) as usize];
+                let verb = one_tick(&mut mind, seed, t, state, &[only], &[food], outcome);
+                state = outcome(verb).1;
+            } else {
+                let verb = one_tick(&mut mind, seed, t, state, &[act(3), act(5)], &[], outcome);
+                state = outcome(verb).1;
+                moments += 1;
+                rested += (verb == 5) as u32;
+            }
+        }
+    }
+    let share = rested as f32 / moments as f32;
+    assert!(share > 0.6, "rested only {share:.2} of the time with nothing to eat around");
+}
+
+/// Someone who knows verb 0 as a meal (directly, or `steps` ticks later) and verb 1 as warming a
+/// little. Lives 200 such lives and returns how often the last choice was the meal, for a body with
+/// this much energy. Between learning and choosing, `full_meals` meals are eaten when full.
+fn meals_chosen(energy: f32, steps: usize, full_meals: u64) -> u32 {
+    let act = |verb| ActionOption { verb, target_slot: None, param: 0 };
+    let mut chosen = 0;
+    for seed in 0..200u64 {
+        // Habits fire without imagining anything, so they are left out as well.
+        let mut mind = MacroHumanMind::new_with_config(MacroMindConfig {
+            enable_routines: false,
+            enable_habits: false,
+            ..Default::default()
+        });
+        let mut rng = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x21;
+        let (mut tick, mut due) = (0u64, vec![false; steps]);
+        let mut live = |energy: f32, options: &[ActionOption]| {
+            let mut obs = UniversalObservation {
                 tick,
-                age_ratio: 0.10,
-                homeostasis: [0.40, 0.85, 0.90, 0.85],
-                feelings: FeelingSignals {
-                    comfort: 0.65,
-                    curiosity: 0.15,
-                    ..Default::default()
-                },
-                entities: make_entities(fx, fy),
-                options: vec![move_opts[p]],
+                age_ratio: 0.3,
+                homeostasis: [energy, 0.9, 0.9, 0.9],
+                feelings: FeelingSignals { comfort: 0.8, curiosity: 0.5, ..Default::default() },
+                options: options.to_vec(),
                 ..Default::default()
             };
-            let _ = full.decide(&obs, tick * 17 + round as u64);
-            let _ = no_mom.decide(&obs, tick * 17 + round as u64);
-            fx += dirs[p].0;
-            fy += dirs[p].1;
+            let verb = options[mind.decide(&obs, seed * 7919 + tick)].verb;
+            due.push(verb == 0);
+            let fed = due[due.len() - 1 - steps];
             tick += 1;
-            let next = UniversalObservation {
-                tick,
-                age_ratio: 0.10,
-                homeostasis: [0.40, 0.85, 0.90, 0.85],
-                feelings: FeelingSignals {
-                    comfort: 0.65,
-                    curiosity: 0.15,
-                    ..Default::default()
-                },
-                entities: make_entities(fx, fy),
+            obs.tick = tick;
+            obs.homeostasis[0] = if fed { (energy + 0.25).min(1.0) } else { energy };
+            obs.homeostasis[1] += if verb == 1 { 0.08 } else { 0.0 };
+            mind.observe_outcome(&obs);
+            verb
+        };
+        for _ in 0..60 {
+            live(0.4, &[act((pseudo_f32(&mut rng) < 0.5) as u8)]);
+        }
+        for _ in 0..full_meals {
+            live(1.0, &[act(0)]);
+        }
+        for _ in 0..12 {
+            live(0.4, &[act(1)]);
+        }
+        chosen += (live(energy, &[act(0), act(1)]) == 0) as u32;
+    }
+    chosen
+}
+
+/// A full body gains nothing more, so it prefers a little warmth to a meal, whether the meal would
+/// come at once or a little later. A hungry body goes for the meal.
+#[test]
+fn v2_a_full_body_expects_nothing_from_a_meal() {
+    for steps in [0, 2] {
+        let (hungry, full) = (meals_chosen(0.4, steps, 0), meals_chosen(1.0, steps, 0));
+        assert!(hungry > 170, "{steps} steps: hungry, chose the meal {hungry} of 200 times");
+        assert!(full < 50, "{steps} steps: full, chose the meal {full} of 200 times");
+    }
+}
+
+/// That a meal brought a full body nothing says nothing about the meal.
+#[test]
+fn v2_eating_when_full_does_not_unlearn_the_meal() {
+    for steps in [0, 2] {
+        let chosen = meals_chosen(0.4, steps, 200);
+        assert!(chosen > 170, "{steps} steps: hungry again, chose the meal {chosen} of 200 times");
+    }
+}
+
+/// A life among endless new things: every tick shows another thing at another place. Verbs 1 to 3
+/// do something with the thing, verb 0 only brings a little ease. What comes of the first three is
+/// told by `brings(tick, how the thing looks)`, the look from 0 to 1. Returns how often the things were tried in each
+/// stretch of 100 ticks, as a share.
+fn tries_among_new_things(ticks: u64, brings: impl Fn(u64, f32) -> f32) -> Vec<f32> {
+    let mut tried = vec![0.0; (ticks / 100) as usize];
+    for seed in 0..40u64 {
+        let mut mind = without_skills();
+        let mut rng = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x33;
+        for t in 0..ticks {
+            let mut features = [0.0; ENTITY_FEAT_DIM];
+            features.iter_mut().for_each(|f| *f = pseudo_f32(&mut rng));
+            let thing = PerceivedEntity { handle: t as usize, features, ..Default::default() };
+            let mut options: Vec<ActionOption> = (1..4)
+                .map(|verb| ActionOption { verb, target_slot: Some(0), param: 0 })
+                .collect();
+            options.push(ActionOption { verb: 0, target_slot: None, param: 0 });
+            let place = (pseudo_f32(&mut rng) * 10.0) as usize;
+            let outcome = |v| (if v == 0 { 0.01 } else { brings(t, features[4]) }, place);
+            let verb = one_tick(&mut mind, seed, t, place, &options, &[thing], outcome);
+            tried[(t / 100) as usize] += (verb != 0) as u32 as f32 / 4_000.0;
+        }
+    }
+    tried
+}
+
+/// Where nothing ever comes of trying, one stops trying, however many things are still untried.
+/// Where one can learn to tell things apart, one goes on, although it gains nothing on average.
+#[test]
+fn v2_curiosity_fades_where_trying_teaches_nothing() {
+    let dull = tries_among_new_things(600, |_, _| 0.0);
+    let telling = tries_among_new_things(600, |_, look| if look < 0.5 { 0.15 } else { -0.15 });
+    assert!(dull[0] > 0.3, "the young did not try things at all: {dull:?}");
+    assert!(dull[5] < 0.2, "still trying although nothing ever came of it: {dull:?}");
+    assert!(telling[5] > 0.5, "stopped trying although there was much to learn: {telling:?}");
+}
+
+/// Curiosity that has faded comes back when there is something to learn again.
+#[test]
+fn v2_curiosity_comes_back_when_the_world_changes() {
+    let tried = tries_among_new_things(1200, |t, look| {
+        if t < 600 || look > 0.3 { 0.0 } else { 0.2 }
+    });
+    assert!(tried[5] < 0.2 && tried[11] > 2.0 * tried[5] + 0.1, "{tried:?}");
+}
+
+/// Where nothing makes a difference and all of it is known, no option is preferred, in
+/// particular not because of its place in the list.
+#[test]
+fn v2_equal_options_are_chosen_equally() {
+    let act = |verb| ActionOption { verb, target_slot: None, param: 0 };
+    let options: Vec<ActionOption> = (0..4).map(act).collect();
+    let mut chosen = [0u32; 4];
+    for seed in 0..40u64 {
+        let mut mind = without_skills();
+        for t in 0..400 {
+            let verb = one_tick(&mut mind, seed, t, 1, &options, &[], |_| (0.0, 1));
+            chosen[verb as usize] += (t >= 200) as u32;
+        }
+    }
+    assert!(chosen.iter().all(|&c| (1_400..=2_600).contains(&c)), "{chosen:?} of 8000");
+}
+
+/// Someone at full strength who knows three things to do: nothing happens (verb 0), it only takes
+/// effort (1), or it takes the same effort and feeds a little (2). Returns how often each of the
+/// two offered verbs is chosen by 200 people with this much energy.
+fn efforts_made(energy: f32, offered: [u8; 2]) -> [u32; 2] {
+    let act = |verb| ActionOption { verb, target_slot: None, param: 0 };
+    let mut chosen = [0; 2];
+    for seed in 0..200u64 {
+        let mut mind = without_skills();
+        let mut live = |t: u64, energy: f32, options: &[ActionOption]| {
+            let mut obs = UniversalObservation {
+                tick: t,
+                age_ratio: 0.3,
+                homeostasis: [energy, 0.95, 1.0, 1.0],
+                feelings: FeelingSignals { comfort: 0.9, closeness: 1.0, ..Default::default() },
+                options: options.to_vec(),
                 ..Default::default()
             };
-            full.observe_outcome(&next);
-            no_mom.observe_outcome(&next);
+            let i = mind.decide(&obs, seed * 7919 + t);
+            obs.tick += 1;
+            obs.homeostasis[3] -= if options[i].verb > 0 { 0.012 } else { 0.0 };
+            obs.homeostasis[0] += if options[i].verb == 2 { 0.01 } else { 0.0 };
+            mind.observe_outcome(&obs);
+            i
+        };
+        let mut rng = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x51;
+        for t in 0..150 {
+            live(t, energy, &[act((pseudo_f32(&mut rng) * 3.0) as u8)]);
         }
+        chosen[live(150, energy, &offered.map(act))] += 1;
     }
+    chosen
+}
 
-    // Free choice across 28 ticks: `full` must sustain straight-line streaks via inertial persistence,
-    // while `no_mom` wanders randomly.
-    let (mut px_f, mut py_f) = (0.0f32, 0.0f32);
-    let (mut px_n, mut py_n) = (0.0f32, 0.0f32);
-    let mut prev_f: Option<usize> = None;
-    let mut prev_n: Option<usize> = None;
-    let mut repeats_f = 0usize;
-    let mut repeats_n = 0usize;
-    let mut streak_f = 0usize;
-    let mut max_streak_f = 0usize;
+/// Effort is felt at full strength too, so nobody makes it for nothing. A pressing need drowns
+/// that feeling: the hungry make the effort even for a little food.
+#[test]
+fn v2_effort_is_felt_unless_a_need_presses() {
+    let idle = efforts_made(0.97, [0, 1]);
+    assert!(idle[1] < 20, "made an effort for nothing {} of 200 times", idle[1]);
+    let hungry = efforts_made(0.3, [0, 2]);
+    assert!(hungry[1] > 180, "hungry, made the effort for food {} of 200 times", hungry[1]);
+}
 
-    for step in 0..28u64 {
-        let obs_f = UniversalObservation {
-            tick,
-            age_ratio: 0.12,
-            homeostasis: [0.38, 0.85, 0.90, 0.85],
-            feelings: FeelingSignals {
-                comfort: 0.60,
-                curiosity: 0.15,
+/// Being comfortable does not make one curious. New surroundings do.
+#[test]
+fn v2_newness_feeds_curiosity_and_comfort_does_not() {
+    let act = |verb| ActionOption { verb, target_slot: None, param: 0 };
+    // Verb 1 is known to bring a little, verb 2 was never tried.
+    let tries = |feelings: FeelingSignals| -> Vec<bool> {
+        (0..400u64).map(|seed| {
+            let all = MacroMindConfig::default();
+            let config = MacroMindConfig { enable_routines: false, enable_habits: false, ..all };
+            let mut mind = MacroHumanMind::new_with_config(config);
+            let gain = 0.10 + 0.002 * (seed % 100) as f32;
+            for t in 0..20 {
+                one_tick(&mut mind, seed, t, 1, &[act(1)], &[], |_| (gain, 1));
+            }
+            let obs = UniversalObservation {
+                tick: 20,
+                age_ratio: 0.01,
+                homeostasis: [0.4, 0.8, 0.9, 0.9],
+                feelings,
+                options: vec![act(1), act(2)],
                 ..Default::default()
-            },
-            entities: make_entities(px_f, py_f),
-            options: move_opts.clone(),
-            ..Default::default()
-        };
-        let obs_n = UniversalObservation {
-            entities: make_entities(px_n, py_n),
-            ..obs_f.clone()
-        };
-        let cf = full.decide(&obs_f, 7777 + step * 97);
-        let cn = no_mom.decide(&obs_n, 7777 + step * 97);
-
-        if prev_f == Some(cf) {
-            repeats_f += 1;
-            streak_f += 1;
-            max_streak_f = max_streak_f.max(streak_f);
-        } else {
-            streak_f = 1;
-        }
-        if prev_n == Some(cn) {
-            repeats_n += 1;
-        }
-        prev_f = Some(cf);
-        prev_n = Some(cn);
-
-        px_f += dirs[cf].0;
-        py_f += dirs[cf].1;
-        px_n += dirs[cn].0;
-        py_n += dirs[cn].1;
-        tick += 1;
-
-        let next_f = UniversalObservation {
-            tick,
-            age_ratio: 0.12,
-            homeostasis: [0.38, 0.85, 0.90, 0.85],
-            feelings: FeelingSignals {
-                comfort: 0.60,
-                curiosity: 0.15,
-                ..Default::default()
-            },
-            entities: make_entities(px_f, py_f),
-            ..Default::default()
-        };
-        let next_n = UniversalObservation {
-            entities: make_entities(px_n, py_n),
-            ..next_f.clone()
-        };
-        full.observe_outcome(&next_f);
-        no_mom.observe_outcome(&next_n);
-    }
-
-    assert!(
-        max_streak_f >= 4 && repeats_f >= 16,
-        "full mind must sustain straight-line search persistence (max_streak={max_streak_f}, repeats={repeats_f}/27)"
-    );
-    assert!(
-        repeats_f > repeats_n + 5,
-        "search persistence must cleanly beat no_search_mom ablation (full={repeats_f}, no_mom={repeats_n})"
-    );
-
-    // Reward override: teach a positive food interaction (`verb 0` on a distinct entity),
-    // then verify it immediately overrides active search momentum.
-    let mut food_feat = [0.05f32; ENTITY_FEAT_DIM];
-    food_feat[4] = 0.95;
-    for k in 0..4u64 {
-        let mut ents = make_entities(px_f, py_f);
-        ents.push(PerceivedEntity {
-            handle: 555,
-            dist_norm: 0.05,
-            dir: [0.0, 0.0],
-            features: food_feat,
-            ..Default::default()
-        });
-        let fslot = (ents.len() - 1) as u16;
-        let obs = UniversalObservation {
-            tick,
-            age_ratio: 0.12,
-            homeostasis: [0.38, 0.85, 0.90, 0.85],
-            feelings: FeelingSignals {
-                comfort: 0.60,
-                ..Default::default()
-            },
-            entities: ents.clone(),
-            options: vec![ActionOption {
-                verb: 0,
-                target_slot: Some(fslot),
-                param: 0,
-            }],
-            ..Default::default()
-        };
-        let _ = full.decide(&obs, 9000 + k);
-        tick += 1;
-        full.observe_outcome(&UniversalObservation {
-            tick,
-            age_ratio: 0.12,
-            homeostasis: [0.75, 0.85, 0.90, 0.85],
-            feelings: FeelingSignals {
-                comfort: 0.85,
-                ..Default::default()
-            },
-            entities: ents,
-            ..Default::default()
-        });
-    }
-
-    // Re-arm search momentum with 1 scene-shifting step, then offer food alongside move options.
-    let step_obs = UniversalObservation {
-        tick,
-        age_ratio: 0.12,
-        homeostasis: [0.38, 0.85, 0.90, 0.85],
-        feelings: FeelingSignals {
-            comfort: 0.60,
-            ..Default::default()
-        },
-        entities: make_entities(px_f, py_f),
-        options: vec![move_opts[0]],
+            };
+            mind.decide(&obs, seed) == 1
+        }).collect()
+    };
+    // The body's older curiosity rises with comfort.
+    let feel = |comfort: f32, newness| FeelingSignals {
+        comfort,
+        curiosity: 0.7 * newness + 0.3 * comfort,
+        newness,
         ..Default::default()
     };
-    let _ = full.decide(&step_obs, 9101);
-    px_f += 1.0;
-    tick += 1;
-    full.observe_outcome(&UniversalObservation {
-        entities: make_entities(px_f, py_f),
-        tick,
-        ..step_obs
-    });
+    assert_eq!(tries(feel(0.6, 0.2)), tries(feel(1.0, 0.2)), "comfort changed what was tried");
+    let count = |v: Vec<bool>| v.iter().filter(|&&b| b).count();
+    let (old, new) = (count(tries(feel(0.6, 0.0))), count(tries(feel(0.6, 1.0))));
+    assert!(new > old + 40, "tried something new {new} times in new surroundings, {old} in old");
+}
 
-    let mut ents = make_entities(px_f, py_f);
-    ents.push(PerceivedEntity {
-        handle: 556,
-        dist_norm: 0.05,
-        dir: [0.0, 0.0],
-        features: food_feat,
+/// Two bushes alike in everything but one unnamed trait, which changes sides all the time. Striking
+/// the one that shows a lot of it drops something edible, which still has to be eaten. Returns the
+/// strikes on that one and on the other, from tick `from` on, over so many lives.
+fn bushes_struck(trait_idx: usize, shown: bool, from: u64, ticks: u64, lives: u64) -> [u32; 2] {
+    let thing = |handle, features| PerceivedEntity {
+        handle,
+        identity: 0,
+        is_agent: false,
+        dist_norm: if handle == 2 { 0.0 } else { 0.25 },
+        dir: [0.0; 2],
+        features,
+        last_verb: 255,
+        last_param: 0,
+        last_target: None,
+        last_signal: [0.0; 4],
+        apparent_state: 0.0,
+    };
+    let mut bush = [0.4f32; ENTITY_FEAT_DIM];
+    let mut food = [0.1f32; ENTITY_FEAT_DIM];
+    (bush[10], food[10], food[5]) = (1.0, 0.0, 0.6);
+    let mut struck = [0u32; 2];
+    for seed in 0..lives {
+        let mut mind = MacroHumanMind::new();
+        let mut rng = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x33;
+        let mut dropped = false;
+        let mut obs = UniversalObservation::default();
+        for tick in 0..ticks {
+            let rich = (pseudo_f32(&mut rng) < 0.5) as usize;
+            let look = |obs: &mut UniversalObservation, rng: &mut u64, energy: f32, dropped: bool| {
+                obs.age_ratio = tick as f32 / 1500.0;
+                obs.homeostasis = [energy, 0.9, 0.9, 0.9];
+                obs.feelings = FeelingSignals {
+                    comfort: 0.7,
+                    curiosity: 0.5,
+                    newness: 0.3,
+                    ..Default::default()
+                };
+                obs.entities.clear();
+                for slot in 0..2 {
+                    let mut f = bush;
+                    let level = if slot == rich { 0.9 } else { 0.2 };
+                    f[trait_idx] = if shown { level + pseudo_f32(rng) * 0.1 } else { 0.4 };
+                    obs.entities.push(thing(slot, f));
+                }
+                if dropped {
+                    obs.entities.push(thing(2, food));
+                }
+            };
+            obs.tick = tick;
+            look(&mut obs, &mut rng, 0.4, dropped);
+            obs.options.clear();
+            obs.options.push(ActionOption { verb: 0, target_slot: None, param: 0 });
+            for slot in 0..2 {
+                obs.options.push(ActionOption { verb: 8, target_slot: Some(slot), param: 0 });
+            }
+            if dropped {
+                obs.options.push(ActionOption { verb: 4, target_slot: Some(2), param: 0 });
+            }
+            let did = obs.options[mind.decide(&obs, seed * 7919 + tick)];
+            let mut energy = 0.394;
+            match did.verb {
+                8 => {
+                    let slot = did.target_slot.unwrap_or(0) as usize;
+                    energy -= 0.004;
+                    dropped |= slot == rich;
+                    if tick >= from {
+                        struck[(slot != rich) as usize] += 1;
+                    }
+                }
+                4 => (energy, dropped) = (energy + 0.25, false),
+                _ => {}
+            }
+            obs.tick = tick + 1;
+            look(&mut obs, &mut rng, energy, dropped);
+            mind.observe_outcome(&obs);
+        }
+    }
+    struck
+}
+
+/// Things that look different and turn out different are told apart, also when what they bring comes
+/// only later, and whichever trait it is that tells them apart. Nobody is born knowing it.
+#[test]
+fn v2_what_a_thing_looks_like_guides_what_is_done_with_it() {
+    let share = |[rich, other]: [u32; 2]| rich as f32 / (rich + other).max(1) as f32;
+    for trait_idx in [3, ENTITY_FEAT_DIM - 1] {
+        // A few moments later they have begun to learn it.
+        let newborn = share(bushes_struck(trait_idx, true, 0, 4, 2_000));
+        assert!((newborn - 0.5).abs() < 0.05, "trait {trait_idx}: newborns already took {newborn:.2}");
+        let lived = share(bushes_struck(trait_idx, true, 400, 800, 40));
+        assert!(lived > 0.75, "trait {trait_idx}: after a life with both, only {lived:.2} took the rich one");
+    }
+    let blind = share(bushes_struck(3, false, 400, 800, 40));
+    assert!((blind - 0.5).abs() < 0.08, "without seeing the trait, {blind:.2}");
+}
+
+/// Out of 400 watchers, how many do with the first kind of thing what they saw someone far away
+/// do, rather than with the second kind. `looks_better(kind of thing, tick)` tells how the other
+/// person looks after dealing with a thing, next to how they looked before.
+fn copied(looks_better: impl Fn(usize, u64) -> f32) -> u32 {
+    let thing = |kind: usize, handle, away: f32| {
+        let mut features = [0.1; ENTITY_FEAT_DIM];
+        features[2 + 4 * kind..][..4].fill(0.9);
+        let dir = [away, 0.0];
+        PerceivedEntity { handle, dist_norm: away, dir, features, last_verb: 255, ..Default::default() }
+    };
+    let scene = |tick: u64, entities, options: &[(u8, Option<u16>)]| UniversalObservation {
+        tick,
+        age_ratio: 0.02,
+        homeostasis: [0.6, 0.8, 0.9, 0.9],
+        feelings: FeelingSignals { comfort: 0.7, curiosity: 0.5, ..Default::default() },
+        entities,
+        options: options
+            .iter()
+            .map(|&(verb, target_slot)| ActionOption { verb, target_slot, param: 0 })
+            .collect(),
         ..Default::default()
-    });
-    let fslot = (ents.len() - 1) as u16;
-    let mut mixed_opts = move_opts.clone();
-    mixed_opts.push(ActionOption {
-        verb: 0,
-        target_slot: Some(fslot),
-        param: 0,
-    });
-    let choice = full.decide(
-        &UniversalObservation {
-            tick,
-            age_ratio: 0.12,
-            homeostasis: [0.38, 0.85, 0.90, 0.85],
-            feelings: FeelingSignals {
-                comfort: 0.60,
-                ..Default::default()
-            },
-            entities: ents,
-            options: mixed_opts.clone(),
-            ..Default::default()
-        },
-        9202,
-    );
-    assert_eq!(
-        mixed_opts[choice].verb, 0,
-        "positive food reward must immediately override inertial search momentum"
-    );
+    };
+    (0..400u64)
+        .filter(|&life| {
+            let mut mind = MacroHumanMind::new();
+            for t in 0..80u64 {
+                let kind = (mix64(life * 1_000 + t) >> 63) as usize;
+                let handle = 100 + t as usize;
+                let person = |last_verb, apparent_state| PerceivedEntity {
+                    handle: 1,
+                    identity: 9,
+                    is_agent: true,
+                    dist_norm: 0.9,
+                    dir: [0.9, 0.0],
+                    last_verb,
+                    last_target: Some((false, handle)),
+                    apparent_state,
+                    ..Default::default()
+                };
+                let before = vec![person(255, 0.5), thing(kind, handle, 0.9)];
+                let after = vec![person(8, 0.5 + looks_better(kind, t)), thing(kind, handle, 0.9)];
+                let _ = mind.decide(&scene(2 * t, before, &[(6, None)]), mix64(life + t));
+                mind.observe_outcome(&scene(2 * t + 1, after, &[]));
+            }
+            let both = vec![thing(0, 1, 0.0), thing(1, 2, 0.0)];
+            mind.decide(&scene(200, both, &[(8, Some(0)), (8, Some(1))]), mix64(life)) == 0
+        })
+        .count() as u32
+}
+
+/// What people do is only worth copying as far as they are better off after it than usual.
+#[test]
+fn v2_what_comes_anyway_makes_nothing_worth_copying() {
+    let n = copied(|_, t| if t % 4 == 0 { 0.15 } else { 0.0 });
+    assert!((150..=250).contains(&n), "{n} of 400");
 }
 
 #[test]
-fn v2_dead_self_loop_without_scene_shift_still_attenuates_under_deficit() {
-    let mut mind = MacroHumanMind::new();
-    let static_scene = |t: u64| -> Vec<PerceivedEntity> {
-        vec![
-            PerceivedEntity {
-                handle: 201,
-                dist_norm: 0.40,
-                dir: [1.0, 0.0],
-                features: [0.2; ENTITY_FEAT_DIM],
-                ..Default::default()
-            },
-            PerceivedEntity {
-                handle: 202,
-                dist_norm: 0.60,
-                dir: [0.0, 1.0],
-                features: [0.3; ENTITY_FEAT_DIM],
-                ..Default::default()
-            },
-            PerceivedEntity {
-                handle: 203,
-                dist_norm: 0.50,
-                dir: [-1.0, 0.0],
-                features: [0.4; ENTITY_FEAT_DIM],
-                ..Default::default()
-            },
-            // One wandering background entity must NOT fool optic-flow into thinking the agent moved.
-            PerceivedEntity {
-                handle: 204,
-                dist_norm: 0.30 + ((t % 3) as f32) * 0.15,
-                dir: [0.0, -1.0],
-                features: [0.5; ENTITY_FEAT_DIM],
-                ..Default::default()
-            },
-        ]
-    };
-
-    let dead_opt = ActionOption {
-        verb: 6,
-        target_slot: None,
-        param: 0,
-    };
-    let fresh_opt = ActionOption {
-        verb: 9,
-        target_slot: None,
-        param: 1,
-    };
-
-    for t in 0..8u64 {
-        let obs = UniversalObservation {
-            tick: t * 2,
-            age_ratio: 0.10,
-            homeostasis: [0.35, 0.85, 0.90, 0.85],
-            feelings: FeelingSignals {
-                comfort: 0.55,
-                curiosity: 0.20,
-                ..Default::default()
-            },
-            entities: static_scene(t * 2),
-            options: vec![dead_opt],
-            ..Default::default()
-        };
-        let _ = mind.decide(&obs, 4000 + t);
-        mind.observe_outcome(&UniversalObservation {
-            tick: t * 2 + 1,
-            entities: static_scene(t * 2 + 1),
-            ..obs
-        });
-    }
-
-    let mut chose_fresh = 0usize;
-    for k in 0..10u64 {
-        let obs = UniversalObservation {
-            tick: 30 + k,
-            age_ratio: 0.10,
-            homeostasis: [0.35, 0.85, 0.90, 0.85],
-            feelings: FeelingSignals {
-                comfort: 0.55,
-                curiosity: 0.20,
-                ..Default::default()
-            },
-            entities: static_scene(30 + k),
-            options: vec![dead_opt, fresh_opt],
-            ..Default::default()
-        };
-        if mind.decide(&obs, 5000 + k * 31) == 1 {
-            chose_fresh += 1;
-        }
-    }
-    assert_eq!(
-        chose_fresh, 10,
-        "dead zero-effect self-loop with stationary background must attenuate under deficit (chose_fresh={chose_fresh}/10)"
-    );
+fn v2_what_helps_others_is_tried_and_seen_failures_count() {
+    let helps = copied(|kind, _| if kind == 0 { 0.10 } else { 0.0 });
+    let harms = copied(|kind, _| if kind == 0 { -0.10 } else { 0.0 });
+    // Now and then it goes well, but mostly badly.
+    let mostly_harms = copied(|kind, t| match (kind, t % 4) {
+        (0, 0) => 0.10,
+        (0, _) => -0.10,
+        _ => 0.0,
+    });
+    assert!(helps > 340, "{helps} of 400");
+    assert!(harms < 60 && mostly_harms < 60, "{harms} and {mostly_harms} of 400");
 }
 
-
-
-
+/// Hard work that feeds people a few moments later is worth copying, though it tires them first.
+/// The same work is not worth copying when nothing comes of it.
+#[test]
+fn v2_what_pays_off_later_is_worth_copying_too() {
+    let thing = |kind: usize, handle, away: f32| {
+        let mut features = [0.1; ENTITY_FEAT_DIM];
+        features[2 + 4 * kind..][..4].fill(0.9);
+        PerceivedEntity { handle, dist_norm: away, features, last_verb: 255, ..Default::default() }
+    };
+    let copied = |pays_off: bool| {
+        (0..400u64)
+            .filter(|&life| {
+                let mut mind = MacroHumanMind::new();
+                let mut looks = 0.5;
+                let scene = |tick, looks, last: (u8, usize), entities: Vec<PerceivedEntity>, options| {
+                    let (last_verb, kind) = last;
+                    let person = PerceivedEntity {
+                        handle: 1,
+                        identity: 9,
+                        is_agent: true,
+                        dist_norm: 0.9,
+                        last_verb,
+                        last_target: (last_verb == 8).then_some((false, 100 + kind)),
+                        apparent_state: looks,
+                        ..Default::default()
+                    };
+                    UniversalObservation {
+                        tick,
+                        age_ratio: 0.02,
+                        homeostasis: [0.6, 0.8, 0.9, 0.9],
+                        feelings: FeelingSignals { comfort: 0.7, curiosity: 0.5, ..Default::default() },
+                        entities: [vec![person], entities].concat(),
+                        options,
+                        ..Default::default()
+                    }
+                };
+                let option = |verb, target_slot| ActionOption { verb, target_slot, param: 0 };
+                let far = || vec![thing(0, 100, 0.9), thing(1, 101, 0.9)];
+                // Every ten ticks: strikes one of the two things twice, then rests. Striking the
+                // first one brings a meal two ticks later.
+                for t in 0..300u64 {
+                    let kind = (mix64(life * 1_000 + t / 10) >> 63) as usize;
+                    let deed = if t % 10 < 2 { (8, kind) } else { (0, 0) };
+                    let _ = mind.decide(&scene(2 * t, looks, (255, 0), far(), vec![option(6, None)]), t);
+                    looks += match t % 10 {
+                        0 | 1 => -0.01,
+                        3 if kind == 0 && pays_off => 0.15,
+                        _ => 0.0,
+                    };
+                    mind.observe_outcome(&scene(2 * t + 1, looks, deed, far(), vec![]));
+                }
+                let near = vec![thing(0, 1, 0.0), thing(1, 2, 0.0)];
+                let options = vec![option(8, Some(1)), option(8, Some(2))];
+                mind.decide(&scene(900, looks, (255, 0), near, options), mix64(life)) == 0
+            })
+            .count()
+    };
+    let (useful, useless) = (copied(true), copied(false));
+    // Chance alone would give 200, give or take 10.
+    assert!(useful > 280, "useful work was copied by {useful} of 400");
+    assert!((150..=250).contains(&useless), "useless work on one of two things: {useless} of 400");
+}

@@ -82,8 +82,8 @@ fn export_wilderness_replay(out: &mut String) {
             living += 1;
             WildernessAdapter::fill_observation(&world, i, &mut obs[i]);
             let c = minds[i].decide(&obs[i], agent_seed(seed, t, i));
-            let (wact, verb) = WildernessAdapter::to_world_action(&obs[i], c);
-            world.bodies[i].last_visible_schema = verb;
+            let (wact, _) = WildernessAdapter::to_world_action(&obs[i], c);
+            WildernessAdapter::let_it_be_seen(&mut world, i, &obs[i], c);
             world.apply_agent_action(i, wact);
         }
         if living == 0 {
@@ -439,12 +439,12 @@ pub fn export_v2_replay(path: &str) {
     export_arena_replay(&mut buf);
     buf.push_str(",\"migration\":");
     export_migration_series(&mut buf);
-    let cul = crate::v2_culture::run_v2_culture_suite(1);
+    let cul = crate::v2_culture::run_v2_culture_suite(0, 1)[0];
     let _ = write!(
         buf,
         ",\"culture\":{{\"biome_a\":\"{}\",\"biome_b\":\"{}\",\"between_jsd\":{:.5},\"within_jsd\":{:.5},\"between_sal_dist\":{:.5},\"within_sal_dist\":{:.5},\"migrant_pre_surp\":{:.3},\"migrant_peak_surp\":{:.3},\"native_peak_surp\":{:.3},\"contact_early_jsd\":{:.5},\"contact_late_jsd\":{:.5}}}",
-        cul.biome_a,
-        cul.biome_b,
+        "cold_steppe",
+        "lush_river",
         cul.between_verb_jsd,
         cul.within_control_verb_jsd,
         cul.between_salience_cos_dist,

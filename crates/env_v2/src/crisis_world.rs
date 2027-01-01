@@ -44,7 +44,11 @@ pub struct CrisisAgent {
     pub repro_cooldown: u32,
     pub last_verb: u8,
     pub last_param: u8,
+    pub last_target: Option<(bool, usize)>,
+    /// Sound others can currently hear: made last tick, audible for exactly one decision.
     pub last_signal: u8,
+    /// Sound made during the current tick; becomes audible when the tick finishes.
+    pub voiced_signal: u8,
     pub last_harmed_by: u64,
     pub last_received_from: u64,
 }
@@ -73,6 +77,8 @@ pub struct CrisisFrontierEnv {
     pub cave_mark_token: u8,
     pub cave_mark_clarity: f32,
     pub enable_signals: bool,
+    /// When false, sounds can still be made at the usual cost but nobody perceives them.
+    pub enable_hearing: bool,
     pub enable_marks: bool,
     pub enable_reproduction: bool,
     pub births_this_tick: Vec<CrisisBirthEvent>,
@@ -102,7 +108,9 @@ impl CrisisFrontierEnv {
                 repro_cooldown: 0,
                 last_verb: 255,
                 last_param: 0,
+                last_target: None,
                 last_signal: 0,
+                voiced_signal: 0,
                 last_harmed_by: 0,
                 last_received_from: 0,
             });
@@ -121,6 +129,7 @@ impl CrisisFrontierEnv {
             cave_mark_token: 0,
             cave_mark_clarity: 0.0,
             enable_signals: true,
+            enable_hearing: true,
             enable_marks: true,
             enable_reproduction: false,
             births_this_tick: Vec::new(),
@@ -145,9 +154,9 @@ impl CrisisFrontierEnv {
             if ag.alive {
                 ag.last_harmed_by = 0;
                 ag.last_received_from = 0;
-                ag.last_signal = 0;
                 ag.last_verb = 255;
                 ag.last_param = 0;
+                ag.last_target = None;
             }
         }
     }
@@ -171,17 +180,15 @@ impl CrisisFrontierEnv {
             + if hazard_here { 0.45 } else { 0.0 })
         .clamp(0.0, 1.0);
 
-        // Two-ear directional acoustics: encode heard token (1 or 2) by source ridge (locs 1..=3).
-        let mut heard_dir = [0.0f32; 6];
+        // Cues 0-1: the two sounds. Cues 2-3: the two marks, at the place that holds them.
+        out.cues = [0.0; CUE_DIM];
         for (j, o) in self.agents.iter().enumerate() {
-            if j != agent_idx && o.alive && o.loc >= 1 && o.loc < CRISIS_LOCATIONS {
-                let ridge_idx = o.loc - 1;
-                if o.last_signal == 1 {
-                    heard_dir[ridge_idx] = 1.0;
-                } else if o.last_signal == 2 {
-                    heard_dir[3 + ridge_idx] = 1.0;
-                }
+            if self.enable_hearing && j != agent_idx && o.alive && o.last_signal > 0 {
+                out.cues[o.last_signal as usize - 1] = 1.0;
             }
+        }
+        if ag.loc == 0 && self.cave_mark_token > 0 {
+            out.cues[1 + self.cave_mark_token as usize] = self.cave_mark_clarity;
         }
 
         out.tick = self.tick;
@@ -191,6 +198,7 @@ impl CrisisFrontierEnv {
             closeness: (co_located as f32 / 4.0).clamp(0.0, 1.0),
             fear,
             curiosity: (0.45 + comfort * 0.35).clamp(0.0, 1.0),
+            newness: 0.45,
             anger: (1.0 - ag.integrity).clamp(0.0, 1.0),
             pride: 0.0,
             care: 0.0,
@@ -207,18 +215,6 @@ impl CrisisFrontierEnv {
         out.self_features[4] = if windfall_here { 1.0 } else { 0.0 };
         out.self_features[5] = (co_located as f32 / 6.0).clamp(0.0, 1.0);
 
-        out.ambient_cues = [0.0; CUE_DIM];
-        for k in 0..6 {
-            out.ambient_cues[k] = heard_dir[k];
-        }
-        if ag.loc == 0 && self.cave_mark_clarity > 0.01 {
-            if self.cave_mark_token == 1 {
-                out.ambient_cues[6] = self.cave_mark_clarity;
-            } else if self.cave_mark_token == 2 {
-                out.ambient_cues[7] = self.cave_mark_clarity;
-            }
-        }
-
         out.last_contact_harm_id = ag.last_harmed_by;
         out.last_contact_help_id = ag.last_received_from;
 
@@ -229,6 +225,10 @@ impl CrisisFrontierEnv {
         nf[4] = if windfall_here { 1.0 } else if ag.loc == 0 { 0.0 } else { 0.30 };
         nf[5] = if hazard_here { 1.0 } else { 0.0 };
         nf[6] = (co_located as f32 / 4.0).clamp(0.0, 1.0);
+        if ag.loc == 0 {
+            nf[7] = self.cave_mark_clarity;
+            nf[8] = (self.cave_mark_token as f32 / 2.0).clamp(0.0, 1.0);
+        }
         out.entities.push(PerceivedEntity {
             handle: 2000 + ag.loc,
             identity: 0,
@@ -238,6 +238,7 @@ impl CrisisFrontierEnv {
             features: nf,
             last_verb: 255,
             last_param: 0,
+            last_target: None,
             last_signal: [0.0; SIGNAL_DIM],
             apparent_state: 0.0,
         });
@@ -250,13 +251,14 @@ impl CrisisFrontierEnv {
             let oc =
                 (o.energy * 0.35 + o.warmth * 0.25 + o.integrity * 0.30 + o.stamina * 0.10)
                     .clamp(0.0, 1.0);
+            let heard = if self.enable_hearing { o.last_signal } else { 0 };
             let mut af = [0.0f32; ENTITY_FEAT_DIM];
             af[0] = if o.carrying_food > 0 { 1.0 } else { 0.0 };
             af[1] = (o.carrying_food as f32 / 3.0).clamp(0.0, 1.0);
             af[2] = oc;
             let mut sig = [0.0f32; SIGNAL_DIM];
-            if o.last_signal > 0 {
-                sig[0] = o.last_signal as f32 / 4.0;
+            if heard > 0 {
+                sig[0] = heard as f32 / 4.0;
             }
             out.entities.push(PerceivedEntity {
                 handle: j,
@@ -267,6 +269,7 @@ impl CrisisFrontierEnv {
                 features: af,
                 last_verb: o.last_verb,
                 last_param: o.last_param,
+                last_target: o.last_target,
                 last_signal: sig,
                 apparent_state: oc,
             });
@@ -356,6 +359,7 @@ impl CrisisFrontierEnv {
         };
         self.agents[agent_idx].last_verb = opt.verb;
         self.agents[agent_idx].last_param = opt.param;
+        self.agents[agent_idx].last_target = obs.target_of(opt);
 
         match opt.verb {
             0 => {
@@ -399,7 +403,7 @@ impl CrisisFrontierEnv {
                 let tok = if opt.param == 2 { 2 } else { 1 };
                 self.agents[agent_idx].stamina =
                     (self.agents[agent_idx].stamina - 0.015).max(0.0);
-                self.agents[agent_idx].last_signal = tok;
+                self.agents[agent_idx].voiced_signal = tok;
                 let loc = self.agents[agent_idx].loc;
                 let ctx = if loc == self.hazard_loc {
                     0
@@ -555,7 +559,9 @@ impl CrisisFrontierEnv {
                     repro_cooldown: 0,
                     last_verb: 255,
                     last_param: 0,
+                    last_target: None,
                     last_signal: 0,
+                    voiced_signal: 0,
                     last_harmed_by: 0,
                     last_received_from: 0,
                 };
@@ -583,6 +589,10 @@ impl CrisisFrontierEnv {
             }
         }
 
+        // Sound travels at the tick boundary, so turn order never decides who hears it.
+        for ag in &mut self.agents {
+            ag.last_signal = std::mem::take(&mut ag.voiced_signal);
+        }
         self.tick += 1;
         if self.tick % 20 == 0 {
             self.rotate_events();

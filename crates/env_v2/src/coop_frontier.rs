@@ -44,6 +44,7 @@ pub struct CoopAgent {
     pub repro_cooldown: u32,
     pub last_verb: u8,
     pub last_param: u8,
+    pub last_target: Option<(bool, usize)>,
     /// Signal emitted during the previous tick, audible symmetrically to all agents this tick.
     pub heard_signal: u8,
     /// Signal emitted during the current tick, promoted to `heard_signal` at next `begin_tick`.
@@ -76,6 +77,8 @@ pub struct CoopFrontierEnv {
     pub quarry_first_actor: Option<usize>,
     pub quarry_pending_ttl: u8,
     pub enable_signals: bool,
+    /// Toggle for the no_hearing control: sounds can be made, but nobody hears them.
+    pub enable_hearing: bool,
     pub enable_reproduction: bool,
     pub births_this_tick: Vec<CoopBirthEvent>,
     next_agent_id: u64,
@@ -104,6 +107,7 @@ impl CoopFrontierEnv {
                 repro_cooldown: 0,
                 last_verb: 255,
                 last_param: 0,
+                last_target: None,
                 heard_signal: 0,
                 pending_signal: 0,
                 last_harmed_by: 0,
@@ -124,6 +128,7 @@ impl CoopFrontierEnv {
             quarry_first_actor: None,
             quarry_pending_ttl: 0,
             enable_signals: true,
+            enable_hearing: true,
             enable_reproduction: false,
             births_this_tick: Vec::new(),
             next_agent_id: (n_agents + 1) as u64,
@@ -153,6 +158,7 @@ impl CoopFrontierEnv {
                 ag.pending_signal = 0;
                 ag.last_verb = 255;
                 ag.last_param = 0;
+                ag.last_target = None;
             } else {
                 ag.heard_signal = 0;
                 ag.pending_signal = 0;
@@ -181,7 +187,7 @@ impl CoopFrontierEnv {
 
         // Two-ear directional acoustics: encode heard token (1 or 2) by source valley (locs 1..=3).
         let mut heard_dir = [0.0f32; 6];
-        if self.enable_signals {
+        if self.enable_signals && self.enable_hearing {
             for (j, o) in self.agents.iter().enumerate() {
                 if j != agent_idx && o.alive && o.loc >= 1 && o.loc < COOP_LOCATIONS {
                     let v_idx = o.loc - 1;
@@ -201,6 +207,7 @@ impl CoopFrontierEnv {
             closeness: (co_located as f32 / 4.0).clamp(0.0, 1.0),
             fear,
             curiosity: (0.45 + comfort * 0.35).clamp(0.0, 1.0),
+            newness: 0.45,
             anger: (1.0 - ag.integrity).clamp(0.0, 1.0),
             pride: 0.0,
             care: 0.0,
@@ -222,9 +229,9 @@ impl CoopFrontierEnv {
             0.0
         };
 
-        out.ambient_cues = [0.0; CUE_DIM];
+        out.cues = [0.0; CUE_DIM];
         for k in 0..6 {
-            out.ambient_cues[k] = heard_dir[k];
+            out.cues[k] = heard_dir[k];
         }
 
         out.last_contact_harm_id = ag.last_harmed_by;
@@ -257,6 +264,7 @@ impl CoopFrontierEnv {
             features: nf,
             last_verb: 255,
             last_param: 0,
+            last_target: None,
             last_signal: [0.0; SIGNAL_DIM],
             apparent_state: 0.0,
         });
@@ -274,7 +282,7 @@ impl CoopFrontierEnv {
             af[1] = (o.carrying_food as f32 / 3.0).clamp(0.0, 1.0);
             af[2] = oc;
             let mut sig = [0.0f32; SIGNAL_DIM];
-            if o.heard_signal > 0 {
+            if o.heard_signal > 0 && self.enable_hearing {
                 sig[0] = o.heard_signal as f32 / 4.0;
             }
             out.entities.push(PerceivedEntity {
@@ -286,6 +294,7 @@ impl CoopFrontierEnv {
                 features: af,
                 last_verb: o.last_verb,
                 last_param: o.last_param,
+                last_target: o.last_target,
                 last_signal: sig,
                 apparent_state: oc,
             });
@@ -360,6 +369,7 @@ impl CoopFrontierEnv {
         };
         self.agents[agent_idx].last_verb = opt.verb;
         self.agents[agent_idx].last_param = opt.param;
+        self.agents[agent_idx].last_target = obs.target_of(opt);
 
         match opt.verb {
             0 => {
@@ -574,6 +584,7 @@ impl CoopFrontierEnv {
                     repro_cooldown: 0,
                     last_verb: 255,
                     last_param: 0,
+                    last_target: None,
                     heard_signal: 0,
                     pending_signal: 0,
                     last_harmed_by: 0,

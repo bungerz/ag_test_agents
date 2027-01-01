@@ -46,7 +46,11 @@ pub struct ArenaAgent {
     pub repro_cooldown: u32,
     pub last_verb: u8,
     pub last_param: u8,
+    pub last_target: Option<(bool, usize)>,
+    /// Sound others can currently hear: made last tick, audible for exactly one decision.
     pub last_signal: u8,
+    /// Sound made during the current tick; becomes audible when the tick finishes.
+    pub voiced_signal: u8,
     pub last_harmed_by: u64,
     pub last_received_from: u64,
 }
@@ -112,7 +116,9 @@ impl MacroArenaEnv {
                 repro_cooldown: 0,
                 last_verb: 255,
                 last_param: 0,
+                last_target: None,
                 last_signal: 0,
+                voiced_signal: 0,
                 last_harmed_by: 0,
                 last_received_from: 0,
             });
@@ -159,9 +165,9 @@ impl MacroArenaEnv {
             if ag.alive {
                 ag.last_harmed_by = 0;
                 ag.last_received_from = 0;
-                ag.last_signal = 0;
                 ag.last_verb = 255;
                 ag.last_param = 0;
+                ag.last_target = None;
             }
         }
     }
@@ -190,6 +196,7 @@ impl MacroArenaEnv {
             closeness: (co_located as f32 / 4.0).clamp(0.0, 1.0),
             fear,
             curiosity: (0.45 + comfort * 0.35).clamp(0.0, 1.0),
+            newness: 0.45,
             anger: (1.0 - ag.integrity).clamp(0.0, 1.0),
             pride: 0.0,
             care: 0.0,
@@ -198,15 +205,11 @@ impl MacroArenaEnv {
             homeostatic_delta: 0.0,
         };
 
-        let mut heard_a = 0.0f32;
-        let mut heard_b = 0.0f32;
+        // Cues 0-1: the two sounds.
+        out.cues = [0.0; CUE_DIM];
         for (j, o) in self.agents.iter().enumerate() {
-            if j != agent_idx && o.alive {
-                if o.last_signal == 1 {
-                    heard_a = 1.0;
-                } else if o.last_signal == 2 {
-                    heard_b = 1.0;
-                }
+            if j != agent_idx && o.alive && o.last_signal > 0 {
+                out.cues[o.last_signal as usize - 1] = 1.0;
             }
         }
 
@@ -218,10 +221,6 @@ impl MacroArenaEnv {
         out.self_features[4] = if self.is_cold_wave() { 1.0 } else { 0.0 };
         out.self_features[5] = (co_located as f32 / 6.0).clamp(0.0, 1.0);
         out.self_features[6] = (ag.strength / 1.5).clamp(0.0, 1.0);
-
-        out.ambient_cues = [0.0; CUE_DIM];
-        out.ambient_cues[0] = heard_a;
-        out.ambient_cues[1] = heard_b;
 
         out.last_contact_harm_id = ag.last_harmed_by;
         out.last_contact_help_id = ag.last_received_from;
@@ -251,6 +250,7 @@ impl MacroArenaEnv {
             features: node_f,
             last_verb: 255,
             last_param: 0,
+            last_target: None,
             last_signal: [0.0; SIGNAL_DIM],
             apparent_state: 0.0,
         });
@@ -282,6 +282,7 @@ impl MacroArenaEnv {
                 features: af,
                 last_verb: o.last_verb,
                 last_param: o.last_param,
+                last_target: o.last_target,
                 last_signal: sig,
                 apparent_state: o_comfort,
             });
@@ -362,6 +363,7 @@ impl MacroArenaEnv {
         };
         self.agents[agent_idx].last_verb = opt.verb;
         self.agents[agent_idx].last_param = opt.param;
+        self.agents[agent_idx].last_target = obs.target_of(opt);
 
         match opt.verb {
             0 => {
@@ -476,7 +478,7 @@ impl MacroArenaEnv {
                 let tok = if opt.param == 2 { 2 } else { 1 };
                 self.agents[agent_idx].stamina =
                     (self.agents[agent_idx].stamina - 0.015).max(0.0);
-                self.agents[agent_idx].last_signal = tok;
+                self.agents[agent_idx].voiced_signal = tok;
                 let ctx = self.agents[agent_idx].loc.min(3);
                 if tok == 1 {
                     self.stats.signals_a += 1;
@@ -675,7 +677,9 @@ impl MacroArenaEnv {
                     repro_cooldown: 0,
                     last_verb: 255,
                     last_param: 0,
+                    last_target: None,
                     last_signal: 0,
+                    voiced_signal: 0,
                     last_harmed_by: 0,
                     last_received_from: 0,
                 };
@@ -711,6 +715,10 @@ impl MacroArenaEnv {
             }
         }
         self.stats.reciprocal_pairs = recip;
+        // Sound travels at the tick boundary, so turn order never decides who hears it.
+        for ag in &mut self.agents {
+            ag.last_signal = std::mem::take(&mut ag.voiced_signal);
+        }
         self.tick += 1;
     }
 

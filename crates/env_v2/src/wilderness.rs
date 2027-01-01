@@ -6,18 +6,45 @@ use mind_core::v2::{
     ActionOption, PerceivedEntity, UniversalObservation, CUE_DIM, ENTITY_FEAT_DIM, SIGNAL_DIM,
 };
 use mind_core::FeelingSignals;
-use world_core::scales::{CHILDHOOD_TICKS, LIFT_RATIO};
-use world_core::{MatterKind, MatterObject, World, WorldAction};
+use world_core::scales::{CHILDHOOD_TICKS, DAY_TICKS, LIFT_RATIO, YEAR_TICKS};
+use world_core::{FeelingState, MatterKind, MatterObject, World, WorldAction};
 
 pub const VIEW_RADIUS: usize = 4;
 pub const HEAR_RADIUS: usize = 6;
+/// Things made out at once.
+const MATTER_IN_VIEW: usize = 10;
+
+const TILES_IN_VIEW: usize = (2 * VIEW_RADIUS + 1) * (2 * VIEW_RADIUS + 1);
+/// Every tile in view as `(dx, dy, distance)`, ring after ring. Within a ring the four sides take
+/// turns, so that wherever one stops looking, no side was favoured.
+static LOOK_ORDER: [(i32, i32, usize); TILES_IN_VIEW] = {
+    let mut order = [(0, 0, 0); TILES_IN_VIEW];
+    let (mut n, mut d) = (1, 1);
+    while d <= VIEW_RADIUS as i32 {
+        let mut along = 0;
+        while along < 2 * d {
+            // One step further along each side, starting straight ahead and going round the corner.
+            let (a, b) = if along < d { (d, along) } else { (2 * d - along, d) };
+            let sides = [(a, b), (-a, -b), (-b, a), (b, -a)];
+            let mut side = 0;
+            while side < 4 {
+                order[n] = (sides[side].0, sides[side].1, d as usize);
+                n += 1;
+                side += 1;
+            }
+            along += 1;
+        }
+        d += 1;
+    }
+    order
+};
 
 /// Stateless adapter mapping `world_core::World` to/from `UniversalObservation` / `ActionOption`.
 pub struct WildernessAdapter;
 
 impl WildernessAdapter {
     #[inline]
-    fn matter_features(obj: &MatterObject) -> [f32; ENTITY_FEAT_DIM] {
+    fn matter_features(world: &World, obj: &MatterObject) -> [f32; ENTITY_FEAT_DIM] {
         let p = obj.props;
         [
             (p.mass / 3.0).clamp(0.0, 1.0),
@@ -40,7 +67,18 @@ impl WildernessAdapter {
             } else {
                 0.0
             },
+            // How full a living plant is: little when stripped or just sprouted, much when laden.
+            if world.enable_fullness_sight { obj.growth } else { 0.0 },
         ]
+    }
+
+    /// Lets others see what someone is doing, and to what.
+    pub fn let_it_be_seen(world: &mut World, agent_idx: usize, obs: &UniversalObservation, choice: usize) {
+        let option = obs.options[choice];
+        let body = &mut world.bodies[agent_idx];
+        body.last_visible_schema = option.verb;
+        body.last_visible_param = option.param;
+        body.last_visible_target = obs.target_of(option);
     }
 
     /// Populates a reusable `UniversalObservation` for `agent_idx` with raw entities and valid primitive options.
@@ -77,11 +115,13 @@ impl WildernessAdapter {
             closeness: b.feelings.closeness,
             fear: b.feelings.fear,
             curiosity: b.feelings.curiosity,
+            newness: b.feelings.newness,
             anger: b.feelings.anger,
             pride: b.feelings.pride,
             care: b.feelings.care,
             unfairness: b.feelings.unfairness,
-            comfort: b.feelings.comfort,
+            // Feelings are only worked out at the end of a tick. Comfort is there from birth.
+            comfort: FeelingState::comfort_of(b.homeostasis()),
             homeostatic_delta: b.feelings.homeostatic_delta,
         };
         out.last_contact_harm_id = b.last_harmed_by;
@@ -97,14 +137,11 @@ impl WildernessAdapter {
                     None
                 }
             });
+        let season_phase = ((world.tick % YEAR_TICKS as u64) as f32) / YEAR_TICKS as f32;
+        let day_phase = ((world.tick % DAY_TICKS as u64) as f32) / DAY_TICKS as f32;
 
-        let mut heard_tok1 = 0.0f32;
-        let mut heard_tok2 = 0.0f32;
-        let mut heard_dir_pos_x = 0.0f32;
-        let mut heard_dir_neg_x = 0.0f32;
-        let mut heard_dir_pos_y = 0.0f32;
-        let mut heard_dir_neg_y = 0.0f32;
-        let mut best_sig_d = usize::MAX;
+        // Cues 0-1: the two sounds a body can make.
+        out.cues = [0.0; CUE_DIM];
         out.entities.clear();
 
         // 1. Collect nearby living bodies (up to 4 closest within VIEW_RADIUS) and check heard signals.
@@ -115,23 +152,12 @@ impl WildernessAdapter {
                 return;
             }
             let ob = &world.bodies[j];
+            if let (1.., token @ 1..=2) = (ob.audible_signal.1, ob.audible_signal.0[0]) {
+                out.cues[token as usize - 1] = 1.0;
+            }
             let dx = (ob.x as i32 - bx as i32).clamp(-127, 127) as i8;
             let dy = (ob.y as i32 - by as i32).clamp(-127, 127) as i8;
             let d = dx.unsigned_abs().max(dy.unsigned_abs()) as usize;
-            if ob.last_signal.1 > 0 {
-                if ob.last_signal.0[0] == 2 {
-                    heard_tok2 = 1.0;
-                } else {
-                    heard_tok1 = 1.0;
-                }
-                if d < best_sig_d {
-                    best_sig_d = d;
-                    heard_dir_pos_x = if dx > 0 { 1.0 } else { 0.0 };
-                    heard_dir_neg_x = if dx < 0 { 1.0 } else { 0.0 };
-                    heard_dir_pos_y = if dy > 0 { 1.0 } else { 0.0 };
-                    heard_dir_neg_y = if dy < 0 { 1.0 } else { 0.0 };
-                }
-            }
             if d <= VIEW_RADIUS && n_ag < 16 {
                 agent_candidates[n_ag] = (d, j, dx, dy);
                 n_ag += 1;
@@ -153,9 +179,9 @@ impl WildernessAdapter {
                 })
                 .unwrap_or((0.0, 0.0, 0.0));
             let mut sig = [0.0f32; SIGNAL_DIM];
-            if ob.last_signal.1 > 0 {
-                for k in 0..(ob.last_signal.1 as usize).min(SIGNAL_DIM) {
-                    sig[k] = (ob.last_signal.0[k] as f32 / 4.0).clamp(0.0, 1.0);
+            if ob.audible_signal.1 > 0 {
+                for k in 0..(ob.audible_signal.1 as usize).min(SIGNAL_DIM) {
+                    sig[k] = (ob.audible_signal.0[k] as f32 / 4.0).clamp(0.0, 1.0);
                 }
             }
             let mut feats = [0.0f32; ENTITY_FEAT_DIM];
@@ -164,7 +190,8 @@ impl WildernessAdapter {
             feats[2] = c_sharp;
             feats[5] = c_food;
             feats[7] = ob.warmth;
-            feats[9] = ob.feelings.comfort;
+            let comfort = FeelingState::comfort_of(ob.homeostasis());
+            feats[9] = comfort;
             feats[13] = if ob.age_ticks < CHILDHOOD_TICKS { 1.0 } else { 0.0 };
             feats[14] = c_any;
 
@@ -179,151 +206,41 @@ impl WildernessAdapter {
                 ],
                 features: feats,
                 last_verb: ob.last_visible_schema,
-                last_param: 0,
+                last_param: ob.last_visible_param,
+                last_target: ob.last_visible_target,
                 last_signal: sig,
-                apparent_state: ob.feelings.comfort,
+                apparent_state: comfort,
             });
         }
 
-        // 2. Ring-ordered early-stop scan for nearby matter (d = 0, 1, 2..=VIEW_RADIUS, cap 10, zero sort).
-        const MAX_MATTER: usize = 10;
-        let mut matter_candidates = [(0usize, 0usize, 0i8, 0i8); MAX_MATTER];
-        let mut n_mat = 0usize;
-        let w = world.width;
-        let h = world.height;
-        let mut local_mark1 = 0.0f32;
-        let mut local_mark2 = 0.0f32;
-
-        // Ring 0: exact tile (bx, by), up to 4 living objects.
-        let mut pushed0 = 0usize;
-        for &oidx in &world.tiles[by * w + bx].objects {
-            let obj = &world.objects[oidx];
-            if obj.alive {
-                if obj.marks.len > 0 && obj.marks.clarity > 0.01 {
-                    if obj.marks.tokens[0] == 2 {
-                        local_mark2 = local_mark2.max(obj.marks.clarity);
-                    } else {
-                        local_mark1 = local_mark1.max(obj.marks.clarity);
-                    }
-                }
-                if n_mat < MAX_MATTER && pushed0 < 4 {
-                    matter_candidates[n_mat] = (0, oidx, 0, 0);
-                    n_mat += 1;
-                    pushed0 += 1;
-                }
+        // 2. Nearby matter, from the nearest outwards. More is made out of a tile the closer it is.
+        let mut room = MATTER_IN_VIEW;
+        for &(dx, dy, d) in LOOK_ORDER.iter() {
+            let (x, y) = (bx as i32 + dx, by as i32 + dy);
+            if room == 0 {
+                break;
             }
-        }
-
-        // Ring 1: adjacent 8 neighbors (up to 2 objects per tile), breaking immediately at MAX_MATTER.
-        if n_mat < MAX_MATTER {
-            let i_min_x = bx.saturating_sub(1);
-            let i_max_x = (bx + 1).min(w - 1);
-            let i_min_y = by.saturating_sub(1);
-            let i_max_y = (by + 1).min(h - 1);
-            'ring1: for ty in i_min_y..=i_max_y {
-                let row = ty * w;
-                let dy = (ty as i32 - by as i32) as i8;
-                for tx in i_min_x..=i_max_x {
-                    if tx == bx && ty == by {
-                        continue;
-                    }
-                    let dx = (tx as i32 - bx as i32) as i8;
-                    let mut tp = 0usize;
-                    for &oidx in &world.tiles[row + tx].objects {
-                        if world.objects[oidx].alive {
-                            matter_candidates[n_mat] = (1, oidx, dx, dy);
-                            n_mat += 1;
-                            tp += 1;
-                            if n_mat >= MAX_MATTER {
-                                break 'ring1;
-                            }
-                            if tp >= 2 {
-                                break;
-                            }
-                        }
-                    }
-                }
+            if !world.in_bounds(x, y) {
+                continue;
             }
-        }
-
-        // Outer perimeter rings r = 2..=VIEW_RADIUS: walk only the Chebyshev ring perimeter,
-        // taking at most 1 living object per tile and stopping as soon as MAX_MATTER is reached.
-        if n_mat < MAX_MATTER {
-            let bx_i = bx as i32;
-            let by_i = by as i32;
-            let w_i = w as i32;
-            let h_i = h as i32;
-            'rings: for r in 2..=(VIEW_RADIUS as i32) {
-                let r_u = r as usize;
-                let min_x = (bx_i - r).max(0);
-                let max_x = (bx_i + r).min(w_i - 1);
-                let min_y = (by_i - r).max(0);
-                let max_y = (by_i + r).min(h_i - 1);
-                // Top and bottom edges of ring r
-                for &ty_i in &[by_i - r, by_i + r] {
-                    if ty_i < 0 || ty_i >= h_i {
-                        continue;
-                    }
-                    let row = (ty_i as usize) * w;
-                    let dy = (ty_i - by_i) as i8;
-                    for tx_i in min_x..=max_x {
-                        for &oidx in &world.tiles[row + (tx_i as usize)].objects {
-                            if world.objects[oidx].alive {
-                                matter_candidates[n_mat] = (r_u, oidx, (tx_i - bx_i) as i8, dy);
-                                n_mat += 1;
-                                if n_mat >= MAX_MATTER {
-                                    break 'rings;
-                                }
-                                break;
-                            }
-                        }
-                    }
-                }
-                // Left and right edges of ring r (excluding corners already scanned)
-                let inner_min_y = min_y.max(by_i - r + 1);
-                let inner_max_y = max_y.min(by_i + r - 1);
-                if inner_min_y <= inner_max_y {
-                    for &tx_i in &[bx_i - r, bx_i + r] {
-                        if tx_i < 0 || tx_i >= w_i {
-                            continue;
-                        }
-                        let tx_u = tx_i as usize;
-                        let dx = (tx_i - bx_i) as i8;
-                        for ty_i in inner_min_y..=inner_max_y {
-                            let row = (ty_i as usize) * w;
-                            for &oidx in &world.tiles[row + tx_u].objects {
-                                if world.objects[oidx].alive {
-                                    matter_candidates[n_mat] = (r_u, oidx, dx, (ty_i - by_i) as i8);
-                                    n_mat += 1;
-                                    if n_mat >= MAX_MATTER {
-                                        break 'rings;
-                                    }
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                }
+            let here = &world.tiles[world.tile_idx(x as usize, y as usize)].objects;
+            let alive = here.iter().filter(|&&o| world.objects[o].alive);
+            for &oidx in alive.take([4, 2, 1][d.min(2)].min(room)) {
+                room -= 1;
+                out.entities.push(PerceivedEntity {
+                    handle: oidx,
+                    identity: 0,
+                    is_agent: false,
+                    dist_norm: d as f32 / VIEW_RADIUS as f32,
+                    dir: [dx as f32 / VIEW_RADIUS as f32, dy as f32 / VIEW_RADIUS as f32],
+                    features: Self::matter_features(world, &world.objects[oidx]),
+                    last_verb: 255,
+                    last_param: 0,
+                    last_target: None,
+                    last_signal: [0.0; SIGNAL_DIM],
+                    apparent_state: 0.0,
+                });
             }
-        }
-
-        for &(d, oidx, dx, dy) in &matter_candidates[..n_mat] {
-            let obj = &world.objects[oidx];
-            out.entities.push(PerceivedEntity {
-                handle: oidx,
-                identity: 0,
-                is_agent: false,
-                dist_norm: (d as f32 / VIEW_RADIUS as f32).clamp(0.0, 1.0),
-                dir: [
-                    (dx as f32 / VIEW_RADIUS as f32).clamp(-1.0, 1.0),
-                    (dy as f32 / VIEW_RADIUS as f32).clamp(-1.0, 1.0),
-                ],
-                features: Self::matter_features(obj),
-                last_verb: 255,
-                last_param: 0,
-                last_signal: [0.0; SIGNAL_DIM],
-                apparent_state: 0.0,
-            });
         }
 
         out.self_features = [
@@ -336,19 +253,10 @@ impl WildernessAdapter {
             carry_feats.map(|p| p.temperature).unwrap_or(0.0),
             tile.temp,
             tile.shelter,
-            0.0,
-            0.0,
+            season_phase,
+            day_phase,
             0.0,
         ];
-        out.ambient_cues = [0.0; CUE_DIM];
-        out.ambient_cues[0] = heard_tok1;
-        out.ambient_cues[1] = heard_tok2;
-        out.ambient_cues[2] = local_mark1;
-        out.ambient_cues[3] = local_mark2;
-        out.ambient_cues[4] = heard_dir_pos_x;
-        out.ambient_cues[5] = heard_dir_neg_x;
-        out.ambient_cues[6] = heard_dir_pos_y;
-        out.ambient_cues[7] = heard_dir_neg_y;
 
         out.options.clear();
         if !build_options {
@@ -407,8 +315,6 @@ impl WildernessAdapter {
         let lift_cap = b.strength * LIFT_RATIO;
         let has_carry = b.carrying.is_some();
 
-        // Pass A: emit locomotion (Approach/Retreat) and same-tile Eat across all visible entities first
-        // so dense contact tiles never truncate Approach options to d = 2..=4 entities.
         for (slot, ent) in out.entities.iter().enumerate() {
             let slot_u16 = slot as u16;
             if ent.dist_norm > 0.01 {
@@ -426,80 +332,72 @@ impl WildernessAdapter {
                         param: 0,
                     });
                 }
-            } else if !ent.is_agent {
-                let is_plant = ent.features[10] > 0.5;
-                let is_fauna = ent.features[11] > 0.5;
-                // verb 4: Eat on same tile (dist == 0)
-                if !is_plant && !is_fauna {
+            }
+            // Adjacent/contact interactions (dist <= 1 => dist_norm <= 0.26 for VIEW_RADIUS=4)
+            if ent.dist_norm <= 0.26 {
+                if ent.is_agent {
+                    // verb 8: Force against agent
                     out.options.push(ActionOption {
-                        verb: 4,
+                        verb: 8,
                         target_slot: Some(slot_u16),
                         param: 0,
                     });
+                    // verb 10: Give carried to free-handed agent
+                    if has_carry && world.enable_give && ent.features[14] < 0.5 {
+                        out.options.push(ActionOption {
+                            verb: 10,
+                            target_slot: Some(slot_u16),
+                            param: 0,
+                        });
+                    }
+                } else {
+                    let is_plant = ent.features[10] > 0.5;
+                    let is_fauna = ent.features[11] > 0.5;
+                    // verb 4: Eat on same tile (dist == 0)
+                    if ent.dist_norm < 0.01 && !is_plant && !is_fauna {
+                        out.options.push(ActionOption {
+                            verb: 4,
+                            target_slot: Some(slot_u16),
+                            param: 0,
+                        });
+                    }
+                    // verb 5: PickUp if hands free and liftable
+                    if !has_carry
+                        && !is_plant
+                        && !is_fauna
+                        && ent.features[0] * 3.0 <= lift_cap
+                    {
+                        out.options.push(ActionOption {
+                            verb: 5,
+                            target_slot: Some(slot_u16),
+                            param: 0,
+                        });
+                    }
+                    // verb 8: ApplyForce on adjacent matter
+                    out.options.push(ActionOption {
+                        verb: 8,
+                        target_slot: Some(slot_u16),
+                        param: 0,
+                    });
+                    // verb 9: Bind if carrying and inanimate
+                    if has_carry && !is_plant && !is_fauna {
+                        out.options.push(ActionOption {
+                            verb: 9,
+                            target_slot: Some(slot_u16),
+                            param: 0,
+                        });
+                    }
+                    // verb 12: MarkSurface on inanimate matter
+                    if world.enable_marks && !is_plant && !is_fauna && ent.features[9] >= 0.25 {
+                        out.options.push(ActionOption {
+                            verb: 12,
+                            target_slot: Some(slot_u16),
+                            param: 1,
+                        });
+                    }
                 }
             }
-        }
-
-        // Pass B: contact/adjacent physical manipulations (dist <= 1 => dist_norm <= 0.26).
-        for (slot, ent) in out.entities.iter().enumerate() {
-            if ent.dist_norm > 0.26 {
-                continue;
-            }
-            let slot_u16 = slot as u16;
-            if ent.is_agent {
-                // verb 8: Force against agent
-                out.options.push(ActionOption {
-                    verb: 8,
-                    target_slot: Some(slot_u16),
-                    param: 0,
-                });
-                // verb 10: Give carried to free-handed agent
-                if has_carry && world.enable_give && ent.features[14] < 0.5 {
-                    out.options.push(ActionOption {
-                        verb: 10,
-                        target_slot: Some(slot_u16),
-                        param: 0,
-                    });
-                }
-            } else {
-                let is_plant = ent.features[10] > 0.5;
-                let is_fauna = ent.features[11] > 0.5;
-                // verb 5: PickUp if hands free and liftable
-                if !has_carry
-                    && !is_plant
-                    && !is_fauna
-                    && ent.features[0] * 3.0 <= lift_cap
-                {
-                    out.options.push(ActionOption {
-                        verb: 5,
-                        target_slot: Some(slot_u16),
-                        param: 0,
-                    });
-                }
-                // verb 8: ApplyForce on adjacent matter
-                out.options.push(ActionOption {
-                    verb: 8,
-                    target_slot: Some(slot_u16),
-                    param: 0,
-                });
-                // verb 9: Bind if carrying and inanimate
-                if has_carry && !is_plant && !is_fauna {
-                    out.options.push(ActionOption {
-                        verb: 9,
-                        target_slot: Some(slot_u16),
-                        param: 0,
-                    });
-                }
-                // verb 12: MarkSurface on inanimate matter
-                if world.enable_marks && !is_plant && !is_fauna && ent.features[9] >= 0.25 {
-                    out.options.push(ActionOption {
-                        verb: 12,
-                        target_slot: Some(slot_u16),
-                        param: 1,
-                    });
-                }
-            }
-            if out.options.len() >= 48 {
+            if out.options.len() >= 44 {
                 break;
             }
         }

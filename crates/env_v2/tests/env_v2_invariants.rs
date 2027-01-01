@@ -1,5 +1,5 @@
 use env_v2::{AlienChemistryEnv, AlienRegime, MacroArenaEnv, WildernessAdapter};
-use mind_core::v2::{MacroHumanMind, UniversalMind, UniversalObservation};
+use mind_core::v2::{MacroHumanMind, UniversalMind, UniversalObservation, CUE_DIM};
 use world_core::{Dna, World, WorldPreset};
 
 #[test]
@@ -218,44 +218,251 @@ fn crisis_frontier_deterministic_replay_and_asymmetric_mechanics() {
     assert!(env.cave_mark_clarity < 1.0 && env.cave_mark_clarity > 0.9, "surface mark must weather naturally");
 }
 
-#[test]
-fn crisis_and_wilderness_expose_two_ear_directional_acoustics() {
-    // Part A: CrisisFrontierEnv encodes heard token by source ridge (locs 1..=3) in ambient_cues[0..6]
-    //         and Shelter Cave weathered marks in ambient_cues[6..8].
-    let mut env = env_v2::CrisisFrontierEnv::new(3, 99);
-    env.agents[0].loc = 0; // Listener in Shelter Cave
-    env.agents[1].loc = 2; // Speaker A at South Valley (loc 2 -> ridge idx 1)
-    env.agents[2].loc = 3; // Speaker B at East Basin (loc 3 -> ridge idx 2)
-    env.begin_tick();
-    env.agents[1].last_signal = 1;
-    env.agents[2].last_signal = 2;
-    env.cave_mark_token = 1;
-    env.cave_mark_clarity = 0.80;
-
+/// Runs four ticks with two people where only `speaker` makes one sound, in the first tick.
+/// Returns whether the other one heard it at each decision.
+fn heard_at_each_decision(
+    speaker: usize,
+    mut begin: impl FnMut(),
+    mut perceive: impl FnMut(usize, &mut UniversalObservation) -> bool,
+    mut speak: impl FnMut(usize, &UniversalObservation),
+    mut finish: impl FnMut(),
+) -> Vec<bool> {
+    let mut heard = Vec::new();
     let mut obs = UniversalObservation::default();
-    env.fill_observation(0, &mut obs);
-    assert_eq!(obs.ambient_cues[1], 1.0, "token 1 from loc 2 must set ambient_cues[1]");
-    assert_eq!(obs.ambient_cues[5], 1.0, "token 2 from loc 3 must set ambient_cues[5]");
-    assert!(
-        obs.ambient_cues[6] > 0.75,
-        "Shelter Cave mark 1 must appear in ambient_cues[6], got {}",
-        obs.ambient_cues[6]
-    );
-    assert_eq!(obs.ambient_cues[0], 0.0, "silent ridge 1 must remain 0.0");
+    for tick in 0..4 {
+        begin();
+        for i in 0..2 {
+            let hears = perceive(i, &mut obs);
+            if i != speaker {
+                heard.push(hears);
+            } else if tick == 0 {
+                speak(i, &obs);
+            }
+        }
+        finish();
+    }
+    heard
+}
 
-    // Part B: WildernessAdapter encodes nearest vocalizer's cardinal direction in ambient_cues[4..8].
-    let mut world = World::new(24, 24, WorldPreset::TemperateValley, 77);
+/// Everyone in earshot must hear a sound when making exactly one decision, whether their turn
+/// comes before or after the speaker's.
+#[test]
+fn a_sound_is_heard_at_exactly_one_decision_whatever_the_turn_order() {
+    use env_v2::CrisisFrontierEnv;
+    use std::cell::RefCell;
+    use world_core::WorldAction;
+
+    for speaker in 0..2 {
+        let crisis = RefCell::new(CrisisFrontierEnv::new(2, 5));
+        let arena = RefCell::new(MacroArenaEnv::new(2, 5));
+        let wild = RefCell::new(World::new(24, 24, WorldPreset::TemperateValley, 1));
+        for x in [10, 12] {
+            let mut w = wild.borrow_mut();
+            let dna = Dna::sample_baseline(&mut w.rng);
+            w.spawn_body(x, 10, dna, true);
+        }
+        let in_crisis = heard_at_each_decision(
+            speaker,
+            || crisis.borrow_mut().begin_tick(),
+            |i, obs| {
+                crisis.borrow().fill_observation(i, obs);
+                obs.cues[0] > 0.0
+            },
+            |i, obs| {
+                let choice = obs.options.iter().position(|o| o.verb == 3 && o.param == 1).unwrap();
+                crisis.borrow_mut().apply_action(i, obs, choice);
+            },
+            || crisis.borrow_mut().finish_tick(),
+        );
+        let in_arena = heard_at_each_decision(
+            speaker,
+            || arena.borrow_mut().begin_tick(),
+            |i, obs| {
+                arena.borrow().fill_observation(i, obs);
+                obs.cues[0] > 0.0
+            },
+            |i, obs| {
+                let choice = obs.options.iter().position(|o| o.verb == 5 && o.param == 1).unwrap();
+                arena.borrow_mut().apply_action(i, obs, choice);
+            },
+            || arena.borrow_mut().finish_tick(),
+        );
+        let in_wilderness = heard_at_each_decision(
+            speaker,
+            || wild.borrow_mut().begin_tick(),
+            |i, obs| {
+                WildernessAdapter::fill_observation(&wild.borrow(), i, obs);
+                obs.cues[0] > 0.0
+            },
+            |i, _| wild.borrow_mut().apply_agent_action(i, WorldAction::EmitSignal([1, 0, 0, 0], 1)),
+            || wild.borrow_mut().finish_tick(),
+        );
+        let once = [false, true, false, false];
+        assert_eq!(in_crisis, once, "crisis world, speaker {speaker}");
+        assert_eq!(in_arena, once, "arena, speaker {speaker}");
+        assert_eq!(in_wilderness, once, "wilderness, speaker {speaker}");
+    }
+}
+
+/// Sounds and marks at a place are cues. They must leave a person's own situation and the looks
+/// of other people exactly as they were, or every sound would seem to be a new situation.
+#[test]
+fn sounds_and_place_marks_are_cues_and_nothing_else() {
+    use env_v2::CrisisFrontierEnv;
+    use world_core::WorldAction;
+
+    let same_but_for_cues = |quiet: &UniversalObservation, cued: &UniversalObservation, cue: usize| {
+        assert_eq!(quiet.cues, [0.0; CUE_DIM]);
+        assert!(cued.cues[cue] > 0.5, "cue {cue} missing: {:?}", cued.cues);
+        assert_eq!(quiet.self_features, cued.self_features);
+        for (a, b) in quiet.entities.iter().zip(&cued.entities).filter(|(a, _)| a.is_agent) {
+            assert_eq!(a.features, b.features);
+        }
+    };
+    let (mut quiet, mut cued) = (UniversalObservation::default(), UniversalObservation::default());
+    for token in 1..=2u8 {
+        let cue = token as usize - 1;
+
+        let mut crisis = CrisisFrontierEnv::new(2, 5);
+        for a in &mut crisis.agents {
+            a.loc = 0;
+        }
+        crisis.fill_observation(0, &mut quiet);
+        crisis.agents[1].last_signal = token;
+        crisis.fill_observation(0, &mut cued);
+        same_but_for_cues(&quiet, &cued, cue);
+        crisis.agents[1].last_signal = 0;
+        crisis.cave_mark_token = token;
+        crisis.cave_mark_clarity = 1.0;
+        crisis.fill_observation(0, &mut cued);
+        same_but_for_cues(&quiet, &cued, 2 + cue);
+
+        let mut arena = MacroArenaEnv::new(2, 5);
+        for a in &mut arena.agents {
+            a.loc = 0;
+        }
+        arena.fill_observation(0, &mut quiet);
+        arena.agents[1].last_signal = token;
+        arena.fill_observation(0, &mut cued);
+        same_but_for_cues(&quiet, &cued, cue);
+
+        let listen = |speak: bool, out: &mut UniversalObservation| {
+            let mut wild = World::new(24, 24, WorldPreset::TemperateValley, 1);
+            for x in [10, 12] {
+                let dna = Dna::sample_baseline(&mut wild.rng);
+                wild.spawn_body(x, 10, dna, true);
+            }
+            wild.begin_tick();
+            let sound = if speak { ([token, 0, 0, 0], 1) } else { ([0; 4], 0) };
+            wild.apply_agent_action(1, WorldAction::EmitSignal(sound.0, sound.1));
+            wild.finish_tick();
+            WildernessAdapter::fill_observation(&wild, 0, out);
+        };
+        listen(false, &mut quiet);
+        listen(true, &mut cued);
+        same_but_for_cues(&quiet, &cued, cue);
+    }
+}
+
+/// A laden plant and a stripped one do not look the same, and only that one trait tells them apart.
+#[test]
+fn eyes_can_tell_a_full_plant_from_a_stripped_one() {
+    let mut world = World::new(24, 24, WorldPreset::ALL[0], 3);
     let dna = Dna::sample_baseline(&mut world.rng);
-    let listener = world.spawn_body(10, 10, dna, true);
-    let speaker = world.spawn_body(13, 10, dna, true); // +x direction, dist=3 <= HEAR_RADIUS
-    world.begin_tick();
-    world.bodies[speaker].last_signal = ([1, 0, 0, 0], 1);
+    let slot = world.spawn_body(12, 12, dna, true);
+    world.rebuild_body_grid();
+    let plant_in = |world: &World| {
+        let mut obs = UniversalObservation::default();
+        WildernessAdapter::fill_observation(world, slot, &mut obs);
+        let p = obs.entities.iter().find(|e| !e.is_agent && e.features[10] > 0.5).copied();
+        p.expect("a plant is in view")
+    };
+    let plant = plant_in(&world).handle;
+    let look = |world: &mut World, growth: f32| {
+        world.objects[plant].growth = growth;
+        plant_in(world).features
+    };
+    let (full, stripped) = (look(&mut world, 0.9), look(&mut world, 0.2));
+    let differ: Vec<usize> = (0..full.len()).filter(|&k| full[k] != stripped[k]).collect();
+    assert_eq!(differ.len(), 1);
+    world.enable_fullness_sight = false;
+    assert_eq!(look(&mut world, 0.9), look(&mut world, 0.2));
+}
 
-    let mut wobs = UniversalObservation::default();
-    WildernessAdapter::fill_observation(&world, listener, &mut wobs);
-    assert_eq!(wobs.ambient_cues[0], 1.0, "heard token 1 must set ambient_cues[0]");
-    assert_eq!(wobs.ambient_cues[4], 1.0, "speaker at +x must set ambient_cues[4]");
-    assert_eq!(wobs.ambient_cues[5], 0.0, "opposite -x sector must remain 0.0");
+/// With more to see than one can take in, people see the nearest things, as many on every side.
+#[test]
+fn eyes_look_to_every_side_alike() {
+    let mut world = World::new(24, 24, WorldPreset::ALL[0], 3);
+    let dna = Dna::sample_baseline(&mut world.rng);
+    let slot = world.spawn_body(12, 12, dna, true);
+    world.rebuild_body_grid();
+    for near in 0..=4usize {
+        // One thing on every tile that is at least this far away, and nothing closer.
+        for (i, tile) in world.tiles.iter_mut().enumerate() {
+            let away = (i % 24).abs_diff(12).max((i / 24).abs_diff(12));
+            tile.objects = if away >= near { vec![i % 50] } else { vec![] };
+        }
+        world.objects[..50].iter_mut().for_each(|o| o.alive = true);
+        let mut obs = UniversalObservation::default();
+        WildernessAdapter::fill_observation(&world, slot, &mut obs);
+        let farthest = obs.entities.iter().map(|e| e.dist_norm).fold(0.0, f32::max);
+        assert!(farthest <= near.max(2) as f32 / 4.0, "the nearest come first");
+        let side = |f: &dyn Fn([f32; 2]) -> bool| obs.entities.iter().filter(|e| f(e.dir)).count();
+        let east_west = [side(&|d| d[0] > 0.0), side(&|d| d[0] < 0.0)];
+        let south_north = [side(&|d| d[1] > 0.0), side(&|d| d[1] < 0.0)];
+        for [a, b] in [east_west, south_north] {
+            assert!(a.abs_diff(b) <= 1, "from {near} on: {east_west:?} {south_north:?}");
+        }
+    }
+}
+
+/// Others can see what someone does, and to what.
+#[test]
+fn one_can_see_what_someone_has_their_hands_on() {
+    let mut world = World::new(24, 24, WorldPreset::ALL[0], 3);
+    let [a, b] = [12, 14].map(|x| {
+        let dna = Dna::sample_baseline(&mut world.rng);
+        world.spawn_body(x, 12, dna, true)
+    });
+    world.rebuild_body_grid();
+    let mut obs = UniversalObservation::default();
+    WildernessAdapter::fill_observation(&world, a, &mut obs);
+    let with_target = |o: &mind_core::v2::ActionOption| {
+        o.target_slot.is_some_and(|s| !obs.entities[s as usize].is_agent)
+    };
+    let choice = obs.options.iter().position(with_target).expect("something to deal with");
+    let done = obs.options[choice];
+    WildernessAdapter::let_it_be_seen(&mut world, a, &obs, choice);
+    let mut seen = UniversalObservation::default();
+    WildernessAdapter::fill_outcome_observation(&world, b, &mut seen);
+    let other = seen.entities.iter().find(|e| e.is_agent).expect("they see each other");
+    assert_eq!((other.last_verb, other.last_target), (done.verb, obs.target_of(done)));
+}
+
+/// Someone who has just been born, or has just arrived, looks and feels as well as they are. If
+/// it took them a moment, whatever they did first would seem to have made them well.
+#[test]
+fn people_look_and_feel_as_well_as_they_are_from_the_first_moment() {
+    for adult in [true, false] {
+        let mut world = World::new(24, 24, WorldPreset::ALL[0], 3);
+        let [a, b] = [12, 13].map(|x| {
+            let dna = Dna::sample_baseline(&mut world.rng);
+            world.spawn_body(x, 12, dna, adult)
+        });
+        world.rebuild_body_grid();
+        let look = |world: &World| {
+            let mut obs = UniversalObservation::default();
+            WildernessAdapter::fill_observation(world, a, &mut obs);
+            let other = obs.entities.iter().find(|e| e.handle == b && e.is_agent).unwrap();
+            [other.apparent_state, other.features[9], obs.feelings.comfort]
+        };
+        let at_first = look(&world);
+        world.begin_tick();
+        world.finish_tick();
+        for (first, then) in at_first.iter().zip(look(&world)) {
+            assert!((first - then).abs() < 0.02, "adult: {adult}, {first} became {then}");
+        }
+    }
 }
 
 #[test]
@@ -325,9 +532,9 @@ fn coop_frontier_deterministic_replay_and_heavy_quarry_physics() {
     env.begin_tick();
     env.fill_observation(2, &mut obs);
     assert_eq!(
-        obs.ambient_cues[ql - 1],
+        obs.cues[ql - 1],
         1.0,
-        "listener at Base Camp must hear token 1 from valley ql in ambient_cues[ql-1]"
+        "listener at Base Camp must hear token 1 from valley ql in cues[ql-1]"
     );
     env.fill_observation(1, &mut obs);
     let ex_idx = obs.options.iter().position(|o| o.verb == 1).unwrap();

@@ -155,6 +155,8 @@ pub struct World {
     pub enable_marks: bool,
     /// Toggle for Layer 5 no_give control (default true).
     pub enable_give: bool,
+    /// Toggle for the no_eyes control: whether bodies can see how full a plant is (default true).
+    pub enable_fullness_sight: bool,
     pub total_births: u64,
     pub total_deaths: u64,
     pub max_generation: u32,
@@ -256,6 +258,7 @@ impl World {
             enable_signals: true,
             enable_marks: true,
             enable_give: true,
+            enable_fullness_sight: true,
             total_births: 0,
             total_deaths: 0,
             max_generation: 0,
