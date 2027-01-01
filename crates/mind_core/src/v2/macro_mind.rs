@@ -9,7 +9,7 @@
 //!
 //! Zero domain predicates, zero macro-action names, zero social rules.
 
-use crate::v2::concepts::{dist_band, ConceptSpace, FeatureSalience, RunningMean};
+use crate::v2::concepts::{dist_band, Change, ConceptSpace, FeatureSalience, RunningMean};
 use crate::v2::cues::{ActionKind, CueSense, CUE_DISLIKED, CUE_LIKED};
 use crate::v2::routines::Routines;
 use crate::v2::protocol::{
@@ -32,6 +32,8 @@ const STARTLING: f32 = 0.25;
 const MUCH_WORSE: f32 = 0.10;
 /// How much later consequences count next to immediate ones.
 const LATER_WEIGHT: f32 = 0.55;
+/// The usual proportion of needs.
+const USUAL_NEEDS: Change = [2.2, 1.6, 2.5, 0.35, 0.10];
 const MODEL_HASH_CAP: usize = 512;
 const MODEL_HASH_MASK: usize = MODEL_HASH_CAP - 1;
 const VAL_CACHE_CAP: usize = 128;
@@ -47,6 +49,8 @@ pub struct MacroMindConfig {
     pub enable_face_models: bool,
     pub enable_salience: bool,
     pub enable_routines: bool,
+    /// A gain counts only as far as the body still lacks something.
+    pub enable_satiety: bool,
 }
 
 impl Default for MacroMindConfig {
@@ -57,6 +61,7 @@ impl Default for MacroMindConfig {
             enable_face_models: true,
             enable_salience: true,
             enable_routines: true,
+            enable_satiety: true,
         }
     }
 }
@@ -101,7 +106,7 @@ struct CausalEntry {
     /// What followed this action within a few ticks (kept apart from the 1-step prediction).
     later: RunningMean,
     /// How much better that is than what usually follows in the same situation.
-    beyond_usual: f32,
+    beyond_usual: Change,
     pred_next_self_proto: u16,
     /// Positive when this action moved closer to the target entity, negative when farther.
     pred_closer: f32,
@@ -113,14 +118,58 @@ struct CausalEntry {
     freshness: f32,
 }
 
-impl CausalEntry {
-    /// What this action is worth to a body with these needs.
+/// The body as it weighs what could happen to it.
+#[derive(Clone, Copy, Debug)]
+struct Body {
+    /// How much each change matters now.
+    needs: Change,
+    /// How much a change that comes later matters.
+    needs_later: Change,
+    /// How much of each there is still room for. A full body gains nothing more.
+    lacks: Change,
+}
+
+impl Body {
+    /// What a change at once is worth.
     #[inline]
-    fn value(&self, needs: [f32; 5]) -> f32 {
-        MacroHumanMind::value_of_delta(self.pred_homeo_delta, self.pred_social_delta, needs)
-            + self.beyond_usual * LATER_WEIGHT
+    fn worth(&self, delta: &[f32; 4]) -> f32 {
+        (0..4).map(|k| delta[k].min(self.lacks[k]) * self.needs[k]).sum()
+    }
+
+    /// What a change at once and another one later are worth together.
+    #[inline]
+    fn worth_both(&self, now: &Change, later: &Change) -> f32 {
+        let mut sum = 0.0;
+        for k in 0..5 {
+            let now = now[k].min(self.lacks[k]);
+            let room = self.lacks[k] - now.max(0.0);
+            sum += now * self.needs[k] + (later[k] * LATER_WEIGHT).min(room) * self.needs_later[k];
+        }
+        sum
+    }
+}
+
+impl CausalEntry {
+    /// What this action is worth to this body.
+    #[inline]
+    fn value(&self, body: &Body) -> f32 {
+        let [e, w, i, s] = self.pred_homeo_delta;
+        body.worth_both(&[e, w, i, s, self.pred_social_delta], &self.beyond_usual)
             + if self.uses == 0 { self.seen_gain } else { 0.0 }
     }
+}
+
+const NOTHING: Change = [0.0; 5];
+
+#[inline]
+fn minus(a: &Change, b: &Change) -> Change {
+    std::array::from_fn(|k| a[k] - b[k])
+}
+
+/// Overall value of a change, for a body that needs everything in the usual proportion.
+#[inline]
+fn overall(c: &Change) -> f32 {
+    c.iter().zip(USUAL_NEEDS).map(|(c, n)| c * n).sum()
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -150,7 +199,7 @@ struct TraceStep {
     key: ModelKey,
     valid: bool,
     /// What has followed this step so far, later ticks counting less.
-    followed_by: f32,
+    followed_by: Change,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -297,7 +346,7 @@ impl MacroHumanMind {
     }
 
     #[inline]
-    fn need_weights(obs: &UniversalObservation) -> [f32; 5] {
+    fn body_of(&self, obs: &UniversalObservation) -> Body {
         let e = obs.homeostasis[0];
         let w = obs.homeostasis[1];
         let i = obs.homeostasis[2];
@@ -310,21 +359,19 @@ impl MacroHumanMind {
             * ((w - 0.45) * 2.2).clamp(0.0, 1.0)
             * ((i - 0.65) * 3.0).clamp(0.0, 1.0);
         let w_soc = (1.0 - obs.feelings.closeness).max(0.0) * 0.12 * bodily_ok;
-        [we, ww, wi, ws, w_soc]
-    }
-
-    #[inline]
-    fn value_of_delta(delta: [f32; 4], social_d: f32, needs: [f32; 5]) -> f32 {
-        delta[0] * needs[0]
-            + delta[1] * needs[1]
-            + delta[2] * needs[2]
-            + delta[3] * needs[3]
-            + social_d * needs[4]
+        let needs = [we, ww, wi, ws, w_soc];
+        if self.config.enable_satiety {
+            let h = &obs.homeostasis;
+            let lacks = [1.0 - h[0], 1.0 - h[1], 1.0 - h[2], 1.0 - h[3], f32::INFINITY];
+            Body { needs, needs_later: needs, lacks }
+        } else {
+            Body { needs, needs_later: USUAL_NEEDS, lacks: [f32::INFINITY; 5] }
+        }
     }
 
     #[inline]
     fn neutral_net_delta(delta: [f32; 4], social_d: f32) -> f32 {
-        delta[0] * 2.2 + delta[1] * 1.6 + delta[2] * 2.5 + delta[3] * 0.35 + social_d * 0.10
+        overall(&[delta[0], delta[1], delta[2], delta[3], social_d])
     }
 
     #[inline]
@@ -355,13 +402,13 @@ impl MacroHumanMind {
         kind: ActionKind,
         cues: u32,
         target: Option<&PerceivedEntity>,
-        needs: [f32; 5],
+        body: &Body,
     ) -> f32 {
         if self.cues.meaningful() == 0 {
             return 0.0;
         }
         let at_hand = cues | target.map_or(0, |e| self.feeling_about(e));
-        self.cues.shift(kind, at_hand).map_or(0.0, |s| Self::value_of_delta(s, 0.0, needs))
+        self.cues.shift(kind, at_hand).map_or(0.0, |s| body.worth(&s))
     }
 
     fn record_face_contact(&mut self, identity: u64, tick: u64, delta_v: f32, is_harm: bool, is_help: bool) -> f32 {
@@ -473,7 +520,7 @@ impl MacroHumanMind {
 
     /// Populates both rollout value caches in a single linear pass over `self.models` per decision.
     /// What could be done in another situation counts only for things that are really around.
-    fn populate_rollout_caches(&mut self, needs: [f32; 5]) {
+    fn populate_rollout_caches(&mut self, body: &Body) {
         self.val_cache_gen = self.val_cache_gen.wrapping_add(1);
         if self.val_cache_gen == 0 {
             self.concept_val_cache.fill((0, 0, 0.0, 0.0));
@@ -484,7 +531,7 @@ impl MacroHumanMind {
         let around = &self.entity_concepts_buf;
         let maybe_around = around.iter().fold(0u64, |bits, c| bits | 1 << (c & 63));
         for m in &self.models {
-            let v = m.value(needs);
+            let v = m.value(body);
             let tc = m.key.target_concept;
             if tc != 0 {
                 let mut slot = (tc as usize).wrapping_mul(31) & VAL_CACHE_MASK;
@@ -568,7 +615,7 @@ impl MacroHumanMind {
         &self,
         ent: &PerceivedEntity,
         verb: u8,
-        needs: [f32; 5],
+        body: &Body,
     ) -> (f32, f32) {
         let band = dist_band(ent.dist_norm);
         let mut w_val = 0.0f32;
@@ -580,7 +627,7 @@ impl MacroHumanMind {
             let d_sq = self.salience.entity_dist_sq(&ent.features, &ep.feat);
             if d_sq < 0.22 {
                 let w = (-d_sq / 0.075).exp();
-                w_val += w * Self::value_of_delta(ep.delta, 0.0, needs);
+                w_val += w * body.worth(&ep.delta);
                 w_sum += w;
             }
         }
@@ -667,7 +714,7 @@ impl MacroHumanMind {
             pred_homeo_delta: delta,
             pred_social_delta: social_d,
             later: RunningMean::default(),
-            beyond_usual: 0.0,
+            beyond_usual: NOTHING,
             pred_next_self_proto: next_self_proto,
             pred_closer: closer_delta,
             uncertainty: 0.45,
@@ -688,33 +735,34 @@ impl MacroHumanMind {
     /// from what usually follows in the same situation.
     fn settle_step(&mut self, step: TraceStep, plasticity: f32) {
         let slowest = 0.03 + 0.05 * plasticity;
-        self.usual_later.add(step.followed_by, slowest);
-        let mut usual = self.usual_later.held_to(0.0);
+        self.usual_later.add(&step.followed_by, slowest);
+        let mut usual = self.usual_later.held_to(&NOTHING);
         let situation = step.key.self_proto;
         if let Some(p) = self.concepts.self_protos.iter_mut().find(|p| p.id == situation) {
-            p.usual_later.add(step.followed_by, slowest);
-            usual = p.usual_later.held_to(usual);
+            p.usual_later.add(&step.followed_by, slowest);
+            usual = p.usual_later.held_to(&usual);
         }
+        let earned = minus(&step.followed_by, &usual);
         // Pooled over situations, only the difference an action made in each of them counts:
         // what is usual at a good place is not its doing.
         if let Some(ci) = self.find_model_exact_idx(step.key.anywhere()) {
             let m = &mut self.models[ci];
-            m.later.add(step.followed_by - usual, slowest);
-            m.beyond_usual = m.later.held_to(0.0);
+            m.later.add(&earned, slowest);
+            m.beyond_usual = m.later.held_to(&NOTHING);
         }
         let mut proven = false;
         for m in self.models.iter_mut().filter(|m| m.key.self_proto == situation) {
             let just_done = m.key == step.key;
             if just_done {
-                m.later.add(step.followed_by, slowest);
+                m.later.add(&step.followed_by, slowest);
             }
-            m.beyond_usual = m.later.held_to(usual) - usual;
-            if just_done && m.beyond_usual > 0.025 {
+            m.beyond_usual = minus(&m.later.held_to(&usual), &usual);
+            if just_done && overall(&m.beyond_usual) > 0.025 {
                 m.freshness = (m.freshness + 0.08).min(1.0);
                 proven = true;
             }
         }
-        let earned = step.followed_by - usual;
+        let earned = overall(&earned);
         if proven && earned > 0.025 {
             self.update_habit(step.key, earned, plasticity * 0.5);
         }
@@ -870,7 +918,7 @@ impl MacroHumanMind {
                     pred_homeo_delta: [0.0; 4],
                     pred_social_delta: 0.0,
                     later: RunningMean::default(),
-                    beyond_usual: 0.0,
+                    beyond_usual: NOTHING,
                     pred_next_self_proto: next_self_proto,
                     pred_closer: 0.0,
                     uncertainty: 0.82,
@@ -957,8 +1005,9 @@ impl MacroHumanMind {
                     keep.pred_social_delta =
                         (keep.pred_social_delta * wa + other.pred_social_delta * wb) * inv;
                     keep.later = keep.later.joined(&other.later);
-                    keep.beyond_usual =
-                        (keep.beyond_usual * wa + other.beyond_usual * wb) * inv;
+                    keep.beyond_usual = std::array::from_fn(|k| {
+                        (keep.beyond_usual[k] * wa + other.beyond_usual[k] * wb) * inv
+                    });
                     keep.pred_closer = (keep.pred_closer * wa + other.pred_closer * wb) * inv;
                     keep.uses = keep.uses.saturating_add(other.uses);
                     keep.freshness = keep.freshness.max(other.freshness);
@@ -1047,7 +1096,11 @@ impl MacroHumanMind {
             .models
             .iter()
             .filter(|m| m.key.target_concept == 0 && (m.key.verb, m.key.param_bucket) == (verb, param))
-            .map(|m| (m.value([1.0; 5]) - m.beyond_usual * LATER_WEIGHT, m.beyond_usual))
+            .map(|m| {
+                let seen = if m.uses == 0 { m.seen_gain } else { 0.0 };
+                let at_once = m.pred_homeo_delta.iter().sum::<f32>() + m.pred_social_delta + seen;
+                (at_once, overall(&m.beyond_usual))
+            })
             .collect();
         let n = known.len() as f32;
         let sum = known.iter().fold((0.0, 0.0), |s, v| (s.0 + v.0, s.1 + v.1));
@@ -1069,11 +1122,11 @@ impl MacroHumanMind {
     }
 
     /// How much better (or worse) an action is known to go in this situation than elsewhere.
-    fn better_here(&self, self_proto: u16, opt: ActionOption, needs: [f32; 5]) -> f32 {
+    fn better_here(&self, self_proto: u16, opt: ActionOption, body: &Body) -> f32 {
         let key = self.key_of(self_proto, opt);
         let known = |key| self.find_model_exact_idx(key).map(|ci| &self.models[ci]).filter(|m| m.uses > 0);
         match (known(key), known(key.anywhere())) {
-            (Some(here), Some(anywhere)) => here.value(needs) - anywhere.value(needs),
+            (Some(here), Some(anywhere)) => here.value(body) - anywhere.value(body),
             _ => 0.0,
         }
     }
@@ -1148,7 +1201,7 @@ impl UniversalMind for MacroHumanMind {
             self.entity_twin_buf.push(twin_id);
         }
 
-        let needs = Self::need_weights(obs);
+        let body = &self.body_of(obs);
         let comfort = obs.feelings.comfort;
         let cues = CueSense::noticed(&obs.cues);
         // Something that has come to mean something is here: that deserves a thought.
@@ -1171,14 +1224,14 @@ impl UniversalMind for MacroHumanMind {
         // urgently needs what the skill does not bring.
         if let Some(expected) = self.routines.expected() {
             let useless_now =
-                min_vital < 0.40 && Self::value_of_delta(expected, 0.0, needs) <= 0.02;
+                min_vital < 0.40 && body.worth(&expected) <= 0.02;
             if self.last_surprise > STARTLING || wide_awake || useless_now {
                 self.routines.break_off();
             } else {
                 let mut routines = std::mem::take(&mut self.routines);
                 chosen_idx = routines.carry_on(
                     |step| self.option_for_step(obs, step),
-                    |&oi| self.better_here(self_proto, obs.options[oi], needs) > -MUCH_WORSE,
+                    |&oi| self.better_here(self_proto, obs.options[oi], body) > -MUCH_WORSE,
                 );
                 self.routines = routines;
                 self.routine_fires += chosen_idx.is_some() as u64;
@@ -1223,7 +1276,7 @@ impl UniversalMind for MacroHumanMind {
                             };
                             let relieves_need = self
                                 .lookup_model(h_key)
-                                .map(|(m, _)| m.value(needs) > 0.02)
+                                .map(|(m, _)| m.value(body) > 0.02)
                                 .unwrap_or(false);
                             if !relieves_need {
                                 continue;
@@ -1248,7 +1301,7 @@ impl UniversalMind for MacroHumanMind {
         // --- SYSTEM 2: Deliberative World Model (Cached 1-2 Step Rollout + Episodic Caution) ---
         if chosen_idx.is_none() {
             self.deliberate_fires += 1;
-            self.populate_rollout_caches(needs);
+            self.populate_rollout_caches(body);
             let best_here = self.best_value_at_self_proto_cached(self_proto);
 
             // Exploration bonus rises with curiosity, surprise, and youth plasticity; drops with acute fear/injury.
@@ -1283,7 +1336,7 @@ impl UniversalMind for MacroHumanMind {
 
                 let (imm_val, rollout_val, uncertainty) =
                     if let Some((m, is_exact)) = self.lookup_model(key) {
-                        let mut imm = m.value(needs);
+                        let mut imm = m.value(body);
                         let mut roll = 0.0f32;
 
                         // 2-step rollout A: self-state transition (O(1) cached). Getting there is
@@ -1311,7 +1364,7 @@ impl UniversalMind for MacroHumanMind {
 
                         if use_ep && m.uses <= 1 {
                             if let Some(ent) = target_ent {
-                                let (ep_val, ep_conf) = self.episodic_estimate(ent, opt.verb, needs);
+                                let (ep_val, ep_conf) = self.episodic_estimate(ent, opt.verb, body);
                                 if ep_conf > 0.0 {
                                     imm = imm * 0.60 + ep_val * ep_conf * 0.40;
                                 }
@@ -1326,7 +1379,7 @@ impl UniversalMind for MacroHumanMind {
                         (imm, roll, unc)
                     } else if use_ep {
                         if let Some(ent) = target_ent {
-                            let (ep_val, ep_conf) = self.episodic_estimate(ent, opt.verb, needs);
+                            let (ep_val, ep_conf) = self.episodic_estimate(ent, opt.verb, body);
                             if ep_conf > 0.0 {
                                 let mut unc = (0.85 * (1.0 - 0.65 * ep_conf)).max(0.15);
                                 if ep_val < -0.10 {
@@ -1346,7 +1399,7 @@ impl UniversalMind for MacroHumanMind {
 
                 h = mix64(h.wrapping_add(oi as u64 + 19));
                 let noise = ((h >> 40) as f32) * (1.0 / (1u64 << 24) as f32) * 0.06;
-                let cued_val = self.value_of_cues(key.kind(), cues, target_ent, needs);
+                let cued_val = self.value_of_cues(key.kind(), cues, target_ent, body);
                 let total_score =
                     imm_val + cued_val + rollout_val + curios_w * uncertainty + noise;
                 if total_score > best_score {
@@ -1363,14 +1416,14 @@ impl UniversalMind for MacroHumanMind {
                     let noise = ((h >> 40) as f32) * (1.0 / (1u64 << 24) as f32) * 0.06;
                     let doubt = 0.45 / (1.0 + tried as f32 * 0.25);
                     let score =
-                        Self::value_of_delta(result, 0.0, needs) + curios_w * doubt + noise;
+                        body.worth(&result) + curios_w * doubt + noise;
                     if score > best_score {
                         if let Some(oi) = self.option_for_step(obs, first) {
                             let opt = obs.options[oi];
                             let target = opt.target_slot.and_then(|s| obs.entities.get(s as usize));
                             let score = score
-                                + self.better_here(self_proto, opt, needs)
-                                + self.value_of_cues(self.key_of(0, opt).kind(), cues, target, needs);
+                                + self.better_here(self_proto, opt, body)
+                                + self.value_of_cues(self.key_of(0, opt).kind(), cues, target, body);
                             if score <= best_score {
                                 continue;
                             }
@@ -1415,14 +1468,26 @@ impl UniversalMind for MacroHumanMind {
             return;
         }
         let plasticity = lifespan_plasticity(next.age_ratio);
-        let delta = [
+        let mut delta = [
             next.homeostasis[0] - self.prev_homeo[0],
             next.homeostasis[1] - self.prev_homeo[1],
             next.homeostasis[2] - self.prev_homeo[2],
             next.homeostasis[3] - self.prev_homeo[3],
         ];
         let social_d = next.feelings.closeness - self.prev_closeness;
-        let delta3 = [delta[0], delta[1], delta[2]];
+        let felt = delta;
+        // A body that is full now shows only that the gain was at least this big. That says
+        // nothing against a bigger gain that was expected.
+        if self.config.enable_satiety {
+            let expected =
+                self.lookup_model(self.prev_key).filter(|(m, _)| m.uses > 0).map(|(m, _)| m.pred_homeo_delta);
+            for k in 0..4 {
+                if next.homeostasis[k] >= 1.0 {
+                    delta[k] = delta[k].max(expected.map_or(delta[k], |e| e[k]));
+                }
+            }
+        }
+        let delta3 = [felt[0], felt[1], felt[2]];
 
         // 1. Update covariance-driven feature salience from realized bodily outcome.
         if let Some(ref feat) = self.prev_target_feat {
@@ -1469,7 +1534,7 @@ impl UniversalMind for MacroHumanMind {
             let v = self.record_face_contact(next.last_contact_help_id, next.tick, 0.50, false, true);
             face_surprise = face_surprise.max(v);
         }
-        let body_net = delta[0] * 2.2 + delta[1] * 1.6 + delta[2] * 2.5;
+        let body_net = felt[0] * 2.2 + felt[1] * 1.6 + felt[2] * 2.5;
         if body_net.abs() > 0.02 {
             for e in &next.entities {
                 if e.is_agent && e.identity != 0 && e.dist_norm <= 0.35 {
@@ -1543,7 +1608,8 @@ impl UniversalMind for MacroHumanMind {
             }
         }
 
-        let realized_val = Self::neutral_net_delta(delta, social_d);
+        let realized_val = Self::neutral_net_delta(felt, social_d);
+        let change = [delta[0], delta[1], delta[2], delta[3], social_d];
         let step_surprise = model_err.max(face_surprise).min(1.5);
         self.last_surprise = step_surprise;
         if self.config.enable_routines {
@@ -1567,7 +1633,9 @@ impl UniversalMind for MacroHumanMind {
             if !step.valid {
                 break;
             }
-            step.followed_by += realized_val * share;
+            for (sum, c) in step.followed_by.iter_mut().zip(&change) {
+                *sum += c * share;
+            }
         }
         let oldest = self.trace[self.trace_pos];
         if oldest.valid {
@@ -1576,7 +1644,7 @@ impl UniversalMind for MacroHumanMind {
         self.trace[self.trace_pos] = TraceStep {
             key: self.prev_key,
             valid: true,
-            followed_by: 0.0,
+            followed_by: NOTHING,
         };
         self.trace_pos = (self.trace_pos + 1) % TRACE_LEN;
 

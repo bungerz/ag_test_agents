@@ -67,6 +67,7 @@ fn conditions(bench: &str) -> Vec<Condition> {
     let no_faces = mind("no_face_models", MacroMindConfig { enable_face_models: false, ..all });
     let no_habits = mind("no_habits", MacroMindConfig { enable_habits: false, ..all });
     let no_routines = mind("no_routines", MacroMindConfig { enable_routines: false, ..all });
+    let no_satiety = mind("no_satiety", MacroMindConfig { enable_satiety: false, ..all });
     let no_social = mind("no_social_obs", MacroMindConfig { enable_social_obs: false, ..all });
     match bench {
         "alien" => vec![full, no_salience, random],
@@ -74,7 +75,7 @@ fn conditions(bench: &str) -> Vec<Condition> {
         "wilderness" => vec![full, random],
         "arena" => vec![full, no_faces, no_habits, random],
         "arena_multigen" => vec![full, no_social, no_habits, no_routines, random],
-        "wilderness_multigen" => vec![full, no_social, no_routines, random],
+        "wilderness_multigen" => vec![full, no_social, no_routines, no_satiety, random],
         "crisis" => vec![
             full,
             world("no_signals", WorldChange::NoSounds),
@@ -118,6 +119,8 @@ fn common_metrics(t: &LifeTally) -> BTreeMap<String, f64> {
         ("routine_fires", t.routine_fires),
         ("decisions", t.habit_fires + t.routine_fires + t.deliberate_fires),
         ("social_priors", t.social_priors),
+        ("calm", t.calm),
+        ("calm_rest", t.calm_rest),
     ]
     .map(|(k, v)| (k.to_string(), v as f64))
     .into()
@@ -494,12 +497,13 @@ fn print_condition(r: &Records, bench: &str, c: &str) {
             sound_information(r, bench, c)
         ),
         _ => print!(
-            " | eats={} starved={} froze={} injured={} old={}",
+            " | eats={} starved={} froze={} injured={} old={} rest_when_calm={:.1}%",
             sum("eats"),
             sum("starved"),
             sum("froze"),
             sum("injured"),
-            sum("old_age")
+            sum("old_age"),
+            100.0 * sum("calm_rest") / sum("calm").max(1.0)
         ),
     }
     println!();

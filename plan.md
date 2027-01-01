@@ -267,7 +267,7 @@ Gates 1 and 2 are required, the rest are reported as PASS, NULL or FAIL. "Signif
 
 **The wilderness is the main world.** The other worlds only check that nothing is harmed. Phase 3.1 improved the crisis world a lot while the wilderness got slightly worse.
 
-### Phase 3.2 — People Who Last (PROPOSED, no code before approval)
+### Phase 3.2 — People Who Last (APPROVED 2027-01-01, IN PROGRESS)
 **Goal:** people spare themselves when nothing is lacking and act when something is, without anyone telling them to. Nowhere may the code say "rest".
 
 **Three parts, in this order, one commit each, each with a failing test first:**

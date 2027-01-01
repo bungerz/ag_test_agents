@@ -1307,3 +1307,70 @@ fn v2_imagination_does_not_count_on_things_that_are_not_there() {
     let share = rested as f32 / moments as f32;
     assert!(share > 0.6, "rested only {share:.2} of the time with nothing to eat around");
 }
+
+/// Someone who knows verb 0 as a meal (directly, or `steps` ticks later) and verb 1 as doing
+/// nothing. Lives 200 such lives and returns how often the last choice was the meal, for a body
+/// with this much energy. Between learning and choosing, `full_meals` meals are eaten when full.
+fn meals_chosen(energy: f32, steps: usize, full_meals: u64) -> u32 {
+    let act = |verb| ActionOption { verb, target_slot: None, param: 0 };
+    let mut chosen = 0;
+    for seed in 0..200u64 {
+        // Habits fire without imagining anything, so they are left out as well.
+        let mut mind = MacroHumanMind::new_with_config(MacroMindConfig {
+            enable_routines: false,
+            enable_habits: false,
+            ..Default::default()
+        });
+        let mut rng = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x21;
+        let (mut tick, mut due) = (0u64, vec![false; steps]);
+        let mut live = |energy: f32, options: &[ActionOption]| {
+            let mut obs = UniversalObservation {
+                tick,
+                age_ratio: 0.3,
+                homeostasis: [energy, 0.9, 0.9, 0.9],
+                feelings: FeelingSignals { comfort: 0.8, curiosity: 0.5, ..Default::default() },
+                options: options.to_vec(),
+                ..Default::default()
+            };
+            let verb = options[mind.decide(&obs, seed * 7919 + tick)].verb;
+            due.push(verb == 0);
+            let fed = due[due.len() - 1 - steps];
+            tick += 1;
+            obs.tick = tick;
+            obs.homeostasis[0] = if fed { (energy + 0.25).min(1.0) } else { energy - 0.005 };
+            mind.observe_outcome(&obs);
+            verb
+        };
+        for _ in 0..60 {
+            live(0.4, &[act((pseudo_f32(&mut rng) < 0.5) as u8)]);
+        }
+        for _ in 0..full_meals {
+            live(1.0, &[act(0)]);
+        }
+        for _ in 0..12 {
+            live(0.4, &[act(1)]);
+        }
+        chosen += (live(energy, &[act(0), act(1)]) == 0) as u32;
+    }
+    chosen
+}
+
+/// A full body gains nothing more, so a meal is no reason to do anything then, whether it would
+/// come at once or a little later. A hungry body does go for it.
+#[test]
+fn v2_a_full_body_expects_nothing_from_a_meal() {
+    for steps in [0, 2] {
+        let (hungry, full) = (meals_chosen(0.4, steps, 0), meals_chosen(1.0, steps, 0));
+        assert!(hungry > 170, "{steps} steps: hungry, chose the meal {hungry} of 200 times");
+        assert!((50..=150).contains(&full), "{steps} steps: full, chose the meal {full} of 200 times");
+    }
+}
+
+/// That a meal brought a full body nothing says nothing about the meal.
+#[test]
+fn v2_eating_when_full_does_not_unlearn_the_meal() {
+    for steps in [0, 2] {
+        let chosen = meals_chosen(0.4, steps, 200);
+        assert!(chosen > 170, "{steps} steps: hungry again, chose the meal {chosen} of 200 times");
+    }
+}

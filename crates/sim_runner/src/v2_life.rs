@@ -41,6 +41,10 @@ pub trait Habitat {
         self.perceive(i, out);
     }
     fn act(&mut self, i: usize, obs: &UniversalObservation, choice: usize);
+    /// Whether this choice is to rest. Only for counting, and only where there is such a choice.
+    fn rests(&self, _obs: &UniversalObservation, _choice: usize) -> bool {
+        false
+    }
     fn finish_tick(&mut self);
     /// `(slot, generation)` of every child born in the tick that just finished.
     fn births(&self) -> Vec<(usize, u32)> {
@@ -147,6 +151,9 @@ impl Habitat for World {
         self.bodies[i].last_visible_schema = verb;
         self.apply_agent_action(i, action);
     }
+    fn rests(&self, obs: &UniversalObservation, choice: usize) -> bool {
+        obs.options[choice].verb == 0
+    }
     fn finish_tick(&mut self) {
         World::finish_tick(self);
     }
@@ -183,6 +190,9 @@ pub struct LifeTally {
     pub routine_fires: u64,
     pub deliberate_fires: u64,
     pub social_priors: u64,
+    /// Choices made while nothing was lacking, and how many of them were to rest.
+    pub calm: u64,
+    pub calm_rest: u64,
     pub salience: [f64; ENTITY_FEAT_DIM],
 }
 
@@ -249,6 +259,10 @@ pub fn live<H: Habitat>(
             lived[i] += 1;
             world.perceive(i, &mut obs[i]);
             let choice = minds[i].decide(&obs[i], agent_seed(seed, t, i));
+            if obs[i].homeostasis[0] >= 0.75 && obs[i].homeostasis.iter().all(|&h| h > 0.5) {
+                tally.calm += 1;
+                tally.calm_rest += u64::from(world.rests(&obs[i], choice));
+            }
             world.act(i, &obs[i], choice);
         }
         if !anyone {
