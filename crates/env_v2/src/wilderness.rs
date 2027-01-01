@@ -7,7 +7,7 @@ use mind_core::v2::{
 };
 use mind_core::FeelingSignals;
 use world_core::scales::{CHILDHOOD_TICKS, DAY_TICKS, LIFT_RATIO, YEAR_TICKS};
-use world_core::{MatterKind, MatterObject, World, WorldAction};
+use world_core::{FeelingState, MatterKind, MatterObject, World, WorldAction};
 
 pub const VIEW_RADIUS: usize = 4;
 pub const HEAR_RADIUS: usize = 6;
@@ -72,6 +72,15 @@ impl WildernessAdapter {
         ]
     }
 
+    /// Lets others see what someone is doing, and to what.
+    pub fn let_it_be_seen(world: &mut World, agent_idx: usize, obs: &UniversalObservation, choice: usize) {
+        let option = obs.options[choice];
+        let body = &mut world.bodies[agent_idx];
+        body.last_visible_schema = option.verb;
+        body.last_visible_param = option.param;
+        body.last_visible_target = obs.target_of(option);
+    }
+
     /// Populates a reusable `UniversalObservation` for `agent_idx` with raw entities and valid primitive options.
     pub fn fill_observation(world: &World, agent_idx: usize, out: &mut UniversalObservation) {
         Self::fill_observation_inner(world, agent_idx, out, true);
@@ -111,7 +120,8 @@ impl WildernessAdapter {
             pride: b.feelings.pride,
             care: b.feelings.care,
             unfairness: b.feelings.unfairness,
-            comfort: b.feelings.comfort,
+            // Feelings are only worked out at the end of a tick. Comfort is there from birth.
+            comfort: FeelingState::comfort_of(b.homeostasis()),
             homeostatic_delta: b.feelings.homeostatic_delta,
         };
         out.last_contact_harm_id = b.last_harmed_by;
@@ -180,7 +190,8 @@ impl WildernessAdapter {
             feats[2] = c_sharp;
             feats[5] = c_food;
             feats[7] = ob.warmth;
-            feats[9] = ob.feelings.comfort;
+            let comfort = FeelingState::comfort_of(ob.homeostasis());
+            feats[9] = comfort;
             feats[13] = if ob.age_ticks < CHILDHOOD_TICKS { 1.0 } else { 0.0 };
             feats[14] = c_any;
 
@@ -195,9 +206,10 @@ impl WildernessAdapter {
                 ],
                 features: feats,
                 last_verb: ob.last_visible_schema,
-                last_param: 0,
+                last_param: ob.last_visible_param,
+                last_target: ob.last_visible_target,
                 last_signal: sig,
-                apparent_state: ob.feelings.comfort,
+                apparent_state: comfort,
             });
         }
 
@@ -224,6 +236,7 @@ impl WildernessAdapter {
                     features: Self::matter_features(world, &world.objects[oidx]),
                     last_verb: 255,
                     last_param: 0,
+                    last_target: None,
                     last_signal: [0.0; SIGNAL_DIM],
                     apparent_state: 0.0,
                 });

@@ -35,6 +35,8 @@ impl World {
                 b.last_received_nutr = 0.0;
                 b.last_signal = ([0; 4], 0);
                 b.last_visible_schema = 255;
+                b.last_visible_param = 0;
+                b.last_visible_target = None;
                 b.last_visible_effects = 0;
             }
         }

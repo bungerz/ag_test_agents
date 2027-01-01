@@ -46,6 +46,7 @@ pub struct ArenaAgent {
     pub repro_cooldown: u32,
     pub last_verb: u8,
     pub last_param: u8,
+    pub last_target: Option<(bool, usize)>,
     /// Sound others can currently hear: made last tick, audible for exactly one decision.
     pub last_signal: u8,
     /// Sound made during the current tick; becomes audible when the tick finishes.
@@ -115,6 +116,7 @@ impl MacroArenaEnv {
                 repro_cooldown: 0,
                 last_verb: 255,
                 last_param: 0,
+                last_target: None,
                 last_signal: 0,
                 voiced_signal: 0,
                 last_harmed_by: 0,
@@ -165,6 +167,7 @@ impl MacroArenaEnv {
                 ag.last_received_from = 0;
                 ag.last_verb = 255;
                 ag.last_param = 0;
+                ag.last_target = None;
             }
         }
     }
@@ -247,6 +250,7 @@ impl MacroArenaEnv {
             features: node_f,
             last_verb: 255,
             last_param: 0,
+            last_target: None,
             last_signal: [0.0; SIGNAL_DIM],
             apparent_state: 0.0,
         });
@@ -278,6 +282,7 @@ impl MacroArenaEnv {
                 features: af,
                 last_verb: o.last_verb,
                 last_param: o.last_param,
+                last_target: o.last_target,
                 last_signal: sig,
                 apparent_state: o_comfort,
             });
@@ -358,6 +363,7 @@ impl MacroArenaEnv {
         };
         self.agents[agent_idx].last_verb = opt.verb;
         self.agents[agent_idx].last_param = opt.param;
+        self.agents[agent_idx].last_target = obs.target_of(opt);
 
         match opt.verb {
             0 => {
@@ -671,6 +677,7 @@ impl MacroArenaEnv {
                     repro_cooldown: 0,
                     last_verb: 255,
                     last_param: 0,
+                    last_target: None,
                     last_signal: 0,
                     voiced_signal: 0,
                     last_harmed_by: 0,

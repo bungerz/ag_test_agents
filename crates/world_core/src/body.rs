@@ -101,6 +101,10 @@ pub struct Body {
     pub last_action_tag: u8,
     /// Last observable motor schema executed this tick (255 = none).
     pub last_visible_schema: u8,
+    /// Which way it was done, such as the direction of a walk.
+    pub last_visible_param: u8,
+    /// What it was done to, as `(is it a body, which one)`, if to anything.
+    pub last_visible_target: Option<(bool, usize)>,
     /// Bitmask of observable physical effects produced by this body this tick.
     pub last_visible_effects: u32,
     /// Most recent involuntary/voluntary signal emitted.
@@ -195,6 +199,8 @@ impl Body {
             death_cause: DeathCause::Alive,
             last_action_tag: 0,
             last_visible_schema: 255,
+            last_visible_param: 0,
+            last_visible_target: None,
             last_visible_effects: 0,
             last_signal: ([0; 4], 0),
             audible_signal: ([0; 4], 0),

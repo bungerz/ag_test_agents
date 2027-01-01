@@ -7,6 +7,44 @@ pub const MAX_CONCEPTS: usize = 64;
 pub const MAX_SELF_PROTOS: usize = 24;
 /// Things closer than this to each other look like one kind.
 pub const SAME_KIND: f32 = 0.028;
+/// Something closer than this to a known kind is taken for one of them.
+const MET_BEFORE: f32 = 0.0784;
+/// Something closer than this to a kind known at hand is imagined to be one of them there.
+const TWIN: f32 = 0.1156;
+
+/// The smaller and the greater of two numbers. Weighing things up does this all the time, and
+/// `f32::min` takes several steps to allow for values that are not numbers.
+#[inline(always)]
+pub(crate) fn lesser(a: f32, b: f32) -> f32 {
+    if a < b { a } else { b }
+}
+
+#[inline(always)]
+pub(crate) fn greater(a: f32, b: f32) -> f32 {
+    if a > b { a } else { b }
+}
+
+/// How far apart two things are, squared, each trait counting for its weight. Four traits at a
+/// time, because nothing is done as often as comparing things.
+#[inline(always)]
+fn weighed_dist_sq<const N: usize>(weight: &[f32; N], a: &[f32; N], b: &[f32; N]) -> f32 {
+    let mut sums = [0.0f32; 4];
+    let whole = N / 4 * 4;
+    let mut k = 0;
+    while k < whole {
+        for (lane, sum) in sums.iter_mut().enumerate() {
+            let d = a[k + lane] - b[k + lane];
+            *sum += weight[k + lane] * d * d;
+        }
+        k += 4;
+    }
+    let mut total = (sums[0] + sums[1]) + (sums[2] + sums[3]);
+    for k in whole..N {
+        let d = a[k] - b[k];
+        total += weight[k] * d * d;
+    }
+    total
+}
 
 /// Distance band bucket (0 = contact/adjacent, 1 = near, 2 = far).
 #[inline]
@@ -229,14 +267,9 @@ impl FeatureSalience {
         [idxs[0], idxs[1], idxs[2]]
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn entity_dist_sq(&self, a: &[f32; ENTITY_FEAT_DIM], b: &[f32; ENTITY_FEAT_DIM]) -> f32 {
-        let mut acc = 0.0f32;
-        for k in 0..ENTITY_FEAT_DIM {
-            let d = a[k] - b[k];
-            acc += self.w_entity[k] * d * d;
-        }
-        acc * self.inv_w_entity_sum
+        weighed_dist_sq(&self.w_entity, a, b) * self.inv_w_entity_sum
     }
 
     #[inline]
@@ -369,7 +402,7 @@ impl ConceptSpace {
                 best_id = c.id;
             }
         }
-        if best_id != 0 && best_d2 < 0.1156 {
+        if best_id != 0 && best_d2 < TWIN {
             Some(best_id)
         } else {
             None
@@ -391,7 +424,7 @@ impl ConceptSpace {
                 best_id = c.id;
             }
         }
-        if best_id != 0 && best_d2 < 0.1156 {
+        if best_id != 0 && best_d2 < TWIN {
             Some(best_id)
         } else {
             None
@@ -508,9 +541,9 @@ impl ConceptSpace {
         let band = dist_band(e.dist_norm);
         let need_twin = band > 0;
         let mut best_same_idx = usize::MAX;
-        let mut best_same_d2 = f32::INFINITY;
+        let mut best_same_d2 = MET_BEFORE;
         let mut best_twin_id = 0u16;
-        let mut best_twin_d2 = f32::INFINITY;
+        let mut best_twin_d2 = TWIN;
 
         for (idx, c) in self.entities.iter().enumerate() {
             if c.is_agent != e.is_agent {
@@ -532,13 +565,8 @@ impl ConceptSpace {
             }
         }
 
-        let twin_id = if need_twin && best_twin_id != 0 && best_twin_d2 < 0.1156 {
-            best_twin_id
-        } else {
-            0
-        };
-
-        if best_same_idx != usize::MAX && best_same_d2 < 0.0784 {
+        let twin_id = best_twin_id;
+        if best_same_idx != usize::MAX {
             let c = &mut self.entities[best_same_idx];
             c.count = c.count.saturating_add(1);
             c.freshness = (c.freshness + 0.14).min(1.0);
@@ -597,7 +625,7 @@ impl ConceptSpace {
                 best_idx = idx;
             }
         }
-        if best_idx != usize::MAX && best_d2 < 0.0784 {
+        if best_idx != usize::MAX && best_d2 < MET_BEFORE {
             let c = &mut self.entities[best_idx];
             c.count = c.count.saturating_add(1);
             c.freshness = (c.freshness + 0.14).min(1.0);

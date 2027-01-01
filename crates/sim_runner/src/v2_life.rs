@@ -148,9 +148,9 @@ impl Habitat for Wilderness {
         WildernessAdapter::fill_outcome_observation(&self.world, i, out);
     }
     fn act(&mut self, i: usize, obs: &UniversalObservation, choice: usize) {
-        let (action, verb) = WildernessAdapter::to_world_action(obs, choice);
+        let (action, _) = WildernessAdapter::to_world_action(obs, choice);
         self.doings.before(&self.world, &action);
-        self.world.bodies[i].last_visible_schema = verb;
+        WildernessAdapter::let_it_be_seen(&mut self.world, i, obs, choice);
         self.world.apply_agent_action(i, action);
     }
     fn rests(&self, obs: &UniversalObservation, choice: usize) -> bool {

@@ -2,6 +2,7 @@
 //! how often, and what the thing dealt with looked like when something came of it. Kinds and
 //! traits are only numbers here; what any of them is good for is not known in here.
 
+use crate::v2::concepts::greater;
 use crate::v2::cues::ActionKind;
 use crate::v2::protocol::ENTITY_FEAT_DIM;
 
@@ -26,8 +27,6 @@ struct Sign {
 /// One deed that has brought something at least once.
 #[derive(Clone, Copy, Debug)]
 struct Bringing {
-    deed: ActionKind,
-    tries: u32,
     /// How often anything came of it.
     any: f32,
     /// How things looked on average, how much that varied, and how it went with something coming.
@@ -39,9 +38,8 @@ struct Bringing {
 }
 
 impl Bringing {
-    fn note(&mut self, look: Option<&Look>, came: bool, slowest: f32) -> f32 {
-        self.tries = self.tries.saturating_add(1);
-        let rate = (1.0 / self.tries as f32).max(slowest);
+    fn note(&mut self, tries: f32, look: Option<&Look>, came: bool, slowest: f32) -> f32 {
+        let rate = (1.0 / tries).max(slowest);
         let beyond = f32::from(came) - self.any;
         self.any += beyond * rate;
         let Some(look) = look else { return rate };
@@ -51,7 +49,7 @@ impl Bringing {
             self.varied[k] = (self.varied[k] + off * off * rate) * (1.0 - rate);
             self.went_with[k] = (self.went_with[k] + off * beyond * rate) * (1.0 - rate);
         }
-        self.sign = self.most_telling((self.tries as f32).min(2.0 / slowest));
+        self.sign = self.most_telling(tries.min(2.0 / slowest));
         rate
     }
 
@@ -87,6 +85,9 @@ pub struct Results {
     /// and how often each does whatever one does.
     kinds: [u16; MAX_KINDS],
     usually: PerKind,
+    /// The deeds that have brought something, how often each was done, and what is known of it.
+    deeds: Vec<ActionKind>,
+    tries: Vec<f32>,
     bringing: Vec<Bringing>,
     /// For each of these deeds, how often each kind came after it.
     often: Vec<PerKind>,
@@ -103,6 +104,8 @@ impl Default for Results {
         Self {
             kinds: [0; MAX_KINDS],
             usually: [0.0; MAX_KINDS],
+            deeds: Vec::new(),
+            tries: Vec::new(),
             bringing: Vec::new(),
             often: Vec::new(),
             worth: [0.0; MAX_BRINGING],
@@ -147,13 +150,14 @@ impl Results {
             came_here[self.place_of(kind)] = 1.0;
         }
         towards(&mut self.usually, &came_here, (1.0 / self.clock as f32).max(slowest));
-        let at = match self.bringing.iter().position(|b| b.deed == deed) {
+        let at = match self.deeds.iter().position(|d| *d == deed) {
             Some(at) => at,
             None if came.is_empty() => return,
             None => self.remember(deed, tries.saturating_sub(1), look),
         };
         self.bringing[at].last_done = self.clock;
-        let rate = self.bringing[at].note(look, !came.is_empty(), slowest);
+        self.tries[at] += 1.0;
+        let rate = self.bringing[at].note(self.tries[at], look, !came.is_empty(), slowest);
         towards(&mut self.often[at], &came_here, rate);
     }
 
@@ -163,9 +167,9 @@ impl Results {
             let oldest = (0..self.bringing.len()).min_by_key(|&i| self.bringing[i].last_done);
             self.forget(oldest.unwrap_or(0));
         }
+        self.deeds.push(deed);
+        self.tries.push(tries as f32);
         self.bringing.push(Bringing {
-            deed,
-            tries,
             any: 0.0,
             look: look.copied().unwrap_or([0.0; ENTITY_FEAT_DIM]),
             varied: [0.0; ENTITY_FEAT_DIM],
@@ -179,6 +183,8 @@ impl Results {
     }
 
     fn forget(&mut self, at: usize) {
+        self.deeds.swap_remove(at);
+        self.tries.swap_remove(at);
         self.bringing.swap_remove(at);
         self.often.swap_remove(at);
         self.worth[at] = self.worth[self.bringing.len()];
@@ -206,24 +212,27 @@ impl Results {
         for (good, &kind) in good_for.iter_mut().zip(&self.kinds).filter(|(_, k)| **k != 0) {
             *good = at_once(kind);
             if self.worthwhile_kinds & kind_bit(kind) != 0 {
-                for (b, worth) in self.bringing.iter().zip(&self.worth) {
-                    if b.deed.target_concept == kind {
+                for (deed, worth) in self.deeds.iter().zip(&self.worth) {
+                    if deed.target_concept == kind {
                         *good = good.max(worth * next_step);
                     }
                 }
             }
         }
         (self.worthwhile, self.worthwhile_kinds) = (0, 0);
-        for (i, (b, often)) in self.bringing.iter().zip(&self.often).enumerate() {
-            let mut brings = [0.0; MAX_KINDS];
-            for k in 0..MAX_KINDS {
-                brings[k] = (often[k] - self.usually[k]).max(0.0) * good_for[k];
+        for (i, (&deed, often)) in self.deeds.iter().zip(&self.often).enumerate() {
+            let mut brings = [0.0f32; 4];
+            for k in (0..MAX_KINDS).step_by(4) {
+                for (lane, sum) in brings.iter_mut().enumerate() {
+                    let beyond_usual = often[k + lane] - self.usually[k + lane];
+                    *sum += greater(beyond_usual, 0.0) * good_for[k + lane];
+                }
             }
-            let tries = b.tries.min(1_000) as f32;
+            let tries = self.tries[i];
             self.worth[i] = brings.iter().sum::<f32>() * tries / (tries + BORN_WITH);
             if self.worth[i] > 0.0 {
-                self.worthwhile |= bit(b.deed);
-                self.worthwhile_kinds |= kind_bit(b.deed.target_concept);
+                self.worthwhile |= bit(deed);
+                self.worthwhile_kinds |= kind_bit(deed.target_concept);
             }
         }
     }
@@ -234,7 +243,7 @@ impl Results {
         if self.worthwhile & bit(deed) == 0 {
             return 0.0;
         }
-        let Some(at) = self.bringing.iter().position(|b| b.deed == deed) else { return 0.0 };
+        let Some(at) = self.deeds.iter().position(|d| *d == deed) else { return 0.0 };
         self.worth[at] * look.map_or(1.0, |l| self.bringing[at].likelihood(l))
     }
 
@@ -244,9 +253,9 @@ impl Results {
         if self.worthwhile_kinds & kind_bit(kind) == 0 {
             return 0.0;
         }
-        let with = self.bringing.iter().zip(&self.worth);
-        with.filter(|(b, _)| b.deed.target_concept == kind)
-            .map(|(b, worth)| worth * b.likelihood(look))
+        let with = (0..self.len()).filter(|&i| self.deeds[i].target_concept == kind);
+        with.filter(|&i| self.worth[i] > 0.0)
+            .map(|i| self.worth[i] * self.bringing[i].likelihood(look))
             .fold(0.0, f32::max)
     }
 
@@ -263,15 +272,15 @@ impl Results {
                 }
             }
         }
-        for b in self.bringing.iter_mut().filter(|b| b.deed.target_concept == old) {
-            b.deed.target_concept = new;
+        for deed in self.deeds.iter_mut().filter(|d| d.target_concept == old) {
+            deed.target_concept = new;
         }
         let mut i = 0;
         while i < self.bringing.len() {
-            let deed = self.bringing[i].deed;
-            match (i + 1..self.bringing.len()).find(|&j| self.bringing[j].deed == deed) {
+            match (i + 1..self.len()).find(|&j| self.deeds[j] == self.deeds[i]) {
                 Some(j) => {
-                    if self.bringing[j].tries > self.bringing[i].tries {
+                    if self.tries[j] > self.tries[i] {
+                        self.tries.swap(i, j);
                         self.bringing.swap(i, j);
                         self.often.swap(i, j);
                     }

@@ -229,6 +229,7 @@ impl AlienChemistryEnv {
                 features: e.features,
                 last_verb: 255,
                 last_param: 0,
+                last_target: None,
                 last_signal: [0.0; 4],
                 apparent_state: 0.0,
             });

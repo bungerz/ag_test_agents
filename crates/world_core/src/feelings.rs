@@ -28,6 +28,11 @@ pub struct FeelingState {
 }
 
 impl FeelingState {
+    /// Overall bodily comfort in this state.
+    pub fn comfort_of([energy, warmth, integrity, stamina]: [f32; 4]) -> f32 {
+        (energy * 0.35 + warmth * 0.30 + integrity * 0.25 + stamina * 0.10).clamp(0.0, 1.0)
+    }
+
     /// Computes raw feeling scalars from physical/bodily state alone.
     #[allow(clippy::too_many_arguments)]
     pub fn compute(
@@ -50,9 +55,7 @@ impl FeelingState {
         let homeostatic_delta =
             d_energy * 2.2 + d_warmth * 1.6 + d_integ * 3.0 + d_stam * 0.35;
 
-        let comfort = (energy * 0.35 + warmth * 0.30 + integrity * 0.25 + stamina * 0.10)
-            .clamp(0.0, 1.0);
-
+        let comfort = Self::comfort_of([energy, warmth, integrity, stamina]);
         let deficit = (1.0 - comfort).clamp(0.0, 1.0);
         let proximity = (nearby_bodies as f32 / 4.0).clamp(0.0, 1.0);
 

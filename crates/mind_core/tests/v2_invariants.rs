@@ -1,5 +1,5 @@
 use mind_core::v2::{
-    lifespan_plasticity, ActionOption, MacroHumanMind, MacroMindConfig, PerceivedEntity,
+    lifespan_plasticity, mix64, ActionOption, MacroHumanMind, MacroMindConfig, PerceivedEntity,
     UniversalMind, UniversalObservation, ENTITY_FEAT_DIM, MAX_CONCEPTS, MAX_HABITS, MAX_MODELS,
 };
 use mind_core::FeelingSignals;
@@ -855,10 +855,10 @@ fn v2_a_copied_action_never_promises_what_was_not_seen() {
     assert!(copied > 150, "copying itself must keep working: {copied} of 200");
 }
 
-/// One own try counts for more than anything seen: a copied action that then does nothing
-/// must be worth nothing.
+/// Own tries soon count for more than anything seen: a copied action that then does nothing loses
+/// its pull.
 #[test]
-fn v2_the_first_own_try_replaces_what_was_seen() {
+fn v2_own_tries_soon_count_for_more_than_what_was_seen() {
     let rest = ActionOption { verb: 6, target_slot: None, param: 0 };
     let copied = ActionOption { verb: 1, target_slot: None, param: 2 };
     let scene = |tick, peer_state, peer_verb, options: Vec<ActionOption>| UniversalObservation {
@@ -879,13 +879,20 @@ fn v2_the_first_own_try_replaces_what_was_seen() {
         options,
         ..Default::default()
     };
-    let mut mind = MacroHumanMind::new();
-    let _ = mind.decide(&scene(1, 0.4, 255, vec![rest]), 1);
-    mind.observe_outcome(&scene(2, 0.7, 1, vec![]));
-    assert!(mind.audit_learned_value(1, 2).unwrap().0 > 0.05);
-    let _ = mind.decide(&scene(3, 0.7, 255, vec![copied]), 1);
-    mind.observe_outcome(&scene(4, 0.7, 255, vec![]));
-    assert!(mind.audit_learned_value(1, 2).unwrap().0.abs() < 1e-6);
+    let pull_after = |tries: u64, deed: ActionOption| {
+        let mut mind = MacroHumanMind::new();
+        let _ = mind.decide(&scene(1, 0.4, 255, vec![rest]), 1);
+        mind.observe_outcome(&scene(2, 0.7, 1, vec![]));
+        for t in 1..=tries {
+            let _ = mind.decide(&scene(2 * t + 1, 0.7, 255, vec![deed]), 1);
+            mind.observe_outcome(&scene(2 * t + 2, 0.7, 255, vec![]));
+        }
+        mind.audit_seen_in_others(1, 2)
+    };
+    for (tries, left) in [(0, 1.0), (1, 0.67), (20, 0.1)] {
+        let (tried, only_seen) = (pull_after(tries, copied), pull_after(tries, rest));
+        assert!(only_seen > 0.05 && tried <= left * only_seen, "{tries} tries: {tried} {only_seen}");
+    }
 }
 
 /// Average learned later value of verbs 0, 1 and 2 over 40 lives of 400 ticks in a place where
@@ -1532,6 +1539,7 @@ fn bushes_struck(trait_idx: usize, shown: bool, from: u64, ticks: u64) -> [u32; 
         features,
         last_verb: 255,
         last_param: 0,
+        last_target: None,
         last_signal: [0.0; 4],
         apparent_state: 0.0,
     };
@@ -1611,4 +1619,138 @@ fn v2_what_a_thing_looks_like_guides_what_is_done_with_it() {
     }
     let blind = share(bushes_struck(3, false, 400, 800));
     assert!((blind - 0.5).abs() < 0.08, "without seeing the trait, {blind:.2}");
+}
+
+/// Out of 400 watchers, how many do with the first kind of thing what they saw someone far away
+/// do, rather than with the second kind. `looks_better(kind of thing, tick)` tells how the other
+/// person looks after dealing with a thing, next to how they looked before.
+fn copied(looks_better: impl Fn(usize, u64) -> f32) -> u32 {
+    let thing = |kind: usize, handle, away: f32| {
+        let mut features = [0.1; ENTITY_FEAT_DIM];
+        features[2 + 4 * kind..][..4].fill(0.9);
+        let dir = [away, 0.0];
+        PerceivedEntity { handle, dist_norm: away, dir, features, last_verb: 255, ..Default::default() }
+    };
+    let scene = |tick: u64, entities, options: &[(u8, Option<u16>)]| UniversalObservation {
+        tick,
+        age_ratio: 0.02,
+        homeostasis: [0.6, 0.8, 0.9, 0.9],
+        feelings: FeelingSignals { comfort: 0.7, curiosity: 0.5, ..Default::default() },
+        entities,
+        options: options
+            .iter()
+            .map(|&(verb, target_slot)| ActionOption { verb, target_slot, param: 0 })
+            .collect(),
+        ..Default::default()
+    };
+    (0..400u64)
+        .filter(|&life| {
+            let mut mind = MacroHumanMind::new();
+            for t in 0..80u64 {
+                let kind = (mix64(life * 1_000 + t) >> 63) as usize;
+                let handle = 100 + t as usize;
+                let person = |last_verb, apparent_state| PerceivedEntity {
+                    handle: 1,
+                    identity: 9,
+                    is_agent: true,
+                    dist_norm: 0.9,
+                    dir: [0.9, 0.0],
+                    last_verb,
+                    last_target: Some((false, handle)),
+                    apparent_state,
+                    ..Default::default()
+                };
+                let before = vec![person(255, 0.5), thing(kind, handle, 0.9)];
+                let after = vec![person(8, 0.5 + looks_better(kind, t)), thing(kind, handle, 0.9)];
+                let _ = mind.decide(&scene(2 * t, before, &[(6, None)]), mix64(life + t));
+                mind.observe_outcome(&scene(2 * t + 1, after, &[]));
+            }
+            let both = vec![thing(0, 1, 0.0), thing(1, 2, 0.0)];
+            mind.decide(&scene(200, both, &[(8, Some(0)), (8, Some(1))]), mix64(life)) == 0
+        })
+        .count() as u32
+}
+
+/// What people do is only worth copying as far as they are better off after it than usual.
+#[test]
+fn v2_what_comes_anyway_makes_nothing_worth_copying() {
+    let n = copied(|_, t| if t % 4 == 0 { 0.15 } else { 0.0 });
+    assert!((150..=250).contains(&n), "{n} of 400");
+}
+
+#[test]
+fn v2_what_helps_others_is_tried_and_seen_failures_count() {
+    let helps = copied(|kind, _| if kind == 0 { 0.10 } else { 0.0 });
+    let harms = copied(|kind, _| if kind == 0 { -0.10 } else { 0.0 });
+    // Now and then it goes well, but mostly badly.
+    let mostly_harms = copied(|kind, t| match (kind, t % 4) {
+        (0, 0) => 0.10,
+        (0, _) => -0.10,
+        _ => 0.0,
+    });
+    assert!(helps > 340, "{helps} of 400");
+    assert!(harms < 60 && mostly_harms < 60, "{harms} and {mostly_harms} of 400");
+}
+
+/// Hard work that feeds people a few moments later is worth copying, though it tires them first.
+/// The same work is not worth copying when nothing comes of it.
+#[test]
+fn v2_what_pays_off_later_is_worth_copying_too() {
+    let thing = |kind: usize, handle, away: f32| {
+        let mut features = [0.1; ENTITY_FEAT_DIM];
+        features[2 + 4 * kind..][..4].fill(0.9);
+        PerceivedEntity { handle, dist_norm: away, features, last_verb: 255, ..Default::default() }
+    };
+    let copied = |pays_off: bool| {
+        (0..400u64)
+            .filter(|&life| {
+                let mut mind = MacroHumanMind::new();
+                let mut looks = 0.5;
+                let scene = |tick, looks, last: (u8, usize), entities: Vec<PerceivedEntity>, options| {
+                    let (last_verb, kind) = last;
+                    let person = PerceivedEntity {
+                        handle: 1,
+                        identity: 9,
+                        is_agent: true,
+                        dist_norm: 0.9,
+                        last_verb,
+                        last_target: (last_verb == 8).then_some((false, 100 + kind)),
+                        apparent_state: looks,
+                        ..Default::default()
+                    };
+                    UniversalObservation {
+                        tick,
+                        age_ratio: 0.02,
+                        homeostasis: [0.6, 0.8, 0.9, 0.9],
+                        feelings: FeelingSignals { comfort: 0.7, curiosity: 0.5, ..Default::default() },
+                        entities: [vec![person], entities].concat(),
+                        options,
+                        ..Default::default()
+                    }
+                };
+                let option = |verb, target_slot| ActionOption { verb, target_slot, param: 0 };
+                let far = || vec![thing(0, 100, 0.9), thing(1, 101, 0.9)];
+                // Every ten ticks: strikes one of the two things twice, then rests. Striking the
+                // first one brings a meal two ticks later.
+                for t in 0..300u64 {
+                    let kind = (mix64(life * 1_000 + t / 10) >> 63) as usize;
+                    let deed = if t % 10 < 2 { (8, kind) } else { (0, 0) };
+                    let _ = mind.decide(&scene(2 * t, looks, (255, 0), far(), vec![option(6, None)]), t);
+                    looks += match t % 10 {
+                        0 | 1 => -0.01,
+                        3 if kind == 0 && pays_off => 0.15,
+                        _ => 0.0,
+                    };
+                    mind.observe_outcome(&scene(2 * t + 1, looks, deed, far(), vec![]));
+                }
+                let near = vec![thing(0, 1, 0.0), thing(1, 2, 0.0)];
+                let options = vec![option(8, Some(1)), option(8, Some(2))];
+                mind.decide(&scene(900, looks, (255, 0), near, options), mix64(life)) == 0
+            })
+            .count()
+    };
+    let (useful, useless) = (copied(true), copied(false));
+    // Chance alone would give 200, give or take 10.
+    assert!(useful > 280, "useful work was copied by {useful} of 400");
+    assert!((150..=250).contains(&useless), "useless work on one of two things: {useless} of 400");
 }

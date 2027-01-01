@@ -82,8 +82,8 @@ fn export_wilderness_replay(out: &mut String) {
             living += 1;
             WildernessAdapter::fill_observation(&world, i, &mut obs[i]);
             let c = minds[i].decide(&obs[i], agent_seed(seed, t, i));
-            let (wact, verb) = WildernessAdapter::to_world_action(&obs[i], c);
-            world.bodies[i].last_visible_schema = verb;
+            let (wact, _) = WildernessAdapter::to_world_action(&obs[i], c);
+            WildernessAdapter::let_it_be_seen(&mut world, i, &obs[i], c);
             world.apply_agent_action(i, wact);
         }
         if living == 0 {

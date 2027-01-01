@@ -31,6 +31,8 @@ pub struct PerceivedEntity {
     pub last_verb: u8,
     /// Last observable opaque action parameter performed by this entity (0 = none/default).
     pub last_param: u8,
+    /// What it visibly did that to, as `(is_agent, handle)`, if to anything.
+    pub last_target: Option<(bool, usize)>,
     /// Last observable signal emitted by this entity (zeros if silent).
     pub last_signal: [f32; SIGNAL_DIM],
     /// Observable apparent vitality/comfort in [0.0, 1.0] (0.0 for inanimate).
@@ -71,6 +73,14 @@ pub struct UniversalObservation {
     pub options: Vec<ActionOption>,
 }
 
+impl UniversalObservation {
+    /// What an option is done to, as `(is_agent, handle)`, if to anything.
+    pub fn target_of(&self, option: ActionOption) -> Option<(bool, usize)> {
+        let target = self.entities.get(option.target_slot? as usize)?;
+        Some((target.is_agent, target.handle))
+    }
+}
+
 /// Read-only scientific telemetry snapshot for `UniversalMind`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct UniversalMindTelemetry {
@@ -85,6 +95,7 @@ pub struct UniversalMindTelemetry {
     pub routine_fires: u64,
     /// Skills of several steps ready to be used.
     pub routines_active: usize,
+    /// Deeds that looked good in others and that one has never done oneself.
     pub social_priors_seeded: u64,
     pub surprise_ema: f32,
     pub top_salient_dims: [usize; 3],

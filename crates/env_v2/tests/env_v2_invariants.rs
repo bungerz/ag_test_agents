@@ -415,3 +415,52 @@ fn eyes_look_to_every_side_alike() {
         }
     }
 }
+
+/// Others can see what someone does, and to what.
+#[test]
+fn one_can_see_what_someone_has_their_hands_on() {
+    let mut world = World::new(24, 24, WorldPreset::ALL[0], 3);
+    let [a, b] = [12, 14].map(|x| {
+        let dna = Dna::sample_baseline(&mut world.rng);
+        world.spawn_body(x, 12, dna, true)
+    });
+    world.rebuild_body_grid();
+    let mut obs = UniversalObservation::default();
+    WildernessAdapter::fill_observation(&world, a, &mut obs);
+    let with_target = |o: &mind_core::v2::ActionOption| {
+        o.target_slot.is_some_and(|s| !obs.entities[s as usize].is_agent)
+    };
+    let choice = obs.options.iter().position(with_target).expect("something to deal with");
+    let done = obs.options[choice];
+    WildernessAdapter::let_it_be_seen(&mut world, a, &obs, choice);
+    let mut seen = UniversalObservation::default();
+    WildernessAdapter::fill_outcome_observation(&world, b, &mut seen);
+    let other = seen.entities.iter().find(|e| e.is_agent).expect("they see each other");
+    assert_eq!((other.last_verb, other.last_target), (done.verb, obs.target_of(done)));
+}
+
+/// Someone who has just been born, or has just arrived, looks and feels as well as they are. If
+/// it took them a moment, whatever they did first would seem to have made them well.
+#[test]
+fn people_look_and_feel_as_well_as_they_are_from_the_first_moment() {
+    for adult in [true, false] {
+        let mut world = World::new(24, 24, WorldPreset::ALL[0], 3);
+        let [a, b] = [12, 13].map(|x| {
+            let dna = Dna::sample_baseline(&mut world.rng);
+            world.spawn_body(x, 12, dna, adult)
+        });
+        world.rebuild_body_grid();
+        let look = |world: &World| {
+            let mut obs = UniversalObservation::default();
+            WildernessAdapter::fill_observation(world, a, &mut obs);
+            let other = obs.entities.iter().find(|e| e.handle == b && e.is_agent).unwrap();
+            [other.apparent_state, other.features[9], obs.feelings.comfort]
+        };
+        let at_first = look(&world);
+        world.begin_tick();
+        world.finish_tick();
+        for (first, then) in at_first.iter().zip(look(&world)) {
+            assert!((first - then).abs() < 0.02, "adult: {adult}, {first} became {then}");
+        }
+    }
+}
