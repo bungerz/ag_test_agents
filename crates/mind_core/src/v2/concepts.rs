@@ -269,6 +269,37 @@ pub struct EntityConcept {
     pub freshness: f32,
 }
 
+/// A running average that settles as evidence grows but never stops adapting.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RunningMean {
+    mean: f32,
+    n: u32,
+}
+
+impl RunningMean {
+    #[inline]
+    pub fn add(&mut self, x: f32, slowest: f32) {
+        self.n = self.n.saturating_add(1);
+        self.mean += (x - self.mean) * (1.0 / self.n as f32).max(slowest);
+    }
+
+    /// The average, held back towards `usual` while there is little evidence.
+    #[inline]
+    pub fn held_to(&self, usual: f32) -> f32 {
+        let n = self.n.min(1_000) as f32;
+        (self.mean * n + usual * 2.0) / (n + 2.0)
+    }
+
+    /// The average of both bodies of evidence.
+    pub fn joined(&self, other: &Self) -> Self {
+        let (a, b) = (self.n as f32, other.n as f32);
+        Self {
+            mean: (self.mean * a + other.mean * b) / (a + b).max(1.0),
+            n: self.n.saturating_add(other.n),
+        }
+    }
+}
+
 /// One self-discovered internal/ambient context prototype.
 #[derive(Clone, Copy, Debug)]
 pub struct SelfProto {
@@ -276,6 +307,8 @@ pub struct SelfProto {
     pub center: [f32; SELF_FEAT_DIM],
     pub count: u32,
     pub freshness: f32,
+    /// What usually follows within a few ticks in this situation, whatever one does.
+    pub usual_later: RunningMean,
 }
 
 /// Bounded self-growing prototype memory with natural freshness decay (Mill Principle).
@@ -655,6 +688,7 @@ impl ConceptSpace {
             center: *feat,
             count: 1,
             freshness: 0.85,
+            usual_later: RunningMean::default(),
         });
         id
     }

@@ -9,7 +9,7 @@
 //!
 //! Zero domain predicates, zero macro-action names, zero social rules.
 
-use crate::v2::concepts::{dist_band, ConceptSpace, FeatureSalience};
+use crate::v2::concepts::{dist_band, ConceptSpace, FeatureSalience, RunningMean};
 use crate::v2::protocol::{
     mix64, ActionOption, PerceivedEntity, UniversalMind, UniversalMindTelemetry,
     UniversalObservation, ENTITY_FEAT_DIM, SELF_FEAT_DIM,
@@ -20,6 +20,8 @@ pub const MAX_HABITS: usize = 96;
 pub const MAX_FACES: usize = 16;
 const MAX_EPISODES: usize = 24;
 const TRACE_LEN: usize = 10;
+/// How much later consequences count next to immediate ones.
+const LATER_WEIGHT: f32 = 0.55;
 const MODEL_HASH_CAP: usize = 512;
 const MODEL_HASH_MASK: usize = MODEL_HASH_CAP - 1;
 const VAL_CACHE_CAP: usize = 128;
@@ -67,8 +69,10 @@ struct CausalEntry {
     key: ModelKey,
     pred_homeo_delta: [f32; 4],
     pred_social_delta: f32,
-    /// Discounted multi-step credit from eligibility trace (kept separate so 1-step prediction stays unbiased).
-    delayed_bonus: f32,
+    /// What followed this action within a few ticks (kept apart from the 1-step prediction).
+    later: RunningMean,
+    /// How much better that is than what usually follows in the same situation.
+    beyond_usual: f32,
     pred_next_self_proto: u16,
     /// Positive when this action moved closer to the target entity, negative when farther.
     pred_closer: f32,
@@ -85,7 +89,7 @@ impl CausalEntry {
     #[inline]
     fn value(&self, needs: [f32; 5]) -> f32 {
         MacroHumanMind::value_of_delta(self.pred_homeo_delta, self.pred_social_delta, needs)
-            + self.delayed_bonus * 0.55
+            + self.beyond_usual * LATER_WEIGHT
             + if self.uses == 0 { self.seen_gain } else { 0.0 }
     }
 }
@@ -116,6 +120,8 @@ struct FaceModel {
 struct TraceStep {
     key: ModelKey,
     valid: bool,
+    /// What has followed this step so far, later ticks counting less.
+    followed_by: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -163,6 +169,8 @@ pub struct MacroHumanMind {
     has_episodes: bool,
     trace: [TraceStep; TRACE_LEN],
     trace_pos: usize,
+    /// What usually follows within a few ticks, whatever one does and wherever one is.
+    usual_later: RunningMean,
     // Previous tick snapshot for honest causal learning
     has_prev: bool,
     prev_homeo: [f32; 4],
@@ -221,6 +229,7 @@ impl MacroHumanMind {
             has_episodes: false,
             trace: [TraceStep::default(); TRACE_LEN],
             trace_pos: 0,
+            usual_later: RunningMean::default(),
             has_prev: false,
             prev_homeo: [0.0; 4],
             prev_closeness: 0.0,
@@ -641,7 +650,8 @@ impl MacroHumanMind {
             key,
             pred_homeo_delta: delta,
             pred_social_delta: social_d,
-            delayed_bonus: 0.0,
+            later: RunningMean::default(),
+            beyond_usual: 0.0,
             pred_next_self_proto: next_self_proto,
             pred_closer: closer_delta,
             uncertainty: 0.45,
@@ -657,14 +667,33 @@ impl MacroHumanMind {
         novel
     }
 
-    fn apply_delayed_credit(&mut self, key: ModelKey, credit: f32, plasticity: f32) {
-        if let Some(ci) = self.find_model_exact_idx(key) {
-            let m = &mut self.models[ci];
-            let lr = (0.12 + 0.25 * plasticity).clamp(0.05, 0.40);
-            m.delayed_bonus = (m.delayed_bonus * (1.0 - lr) + credit * lr).clamp(-1.0, 1.0);
-            if credit > 0.0 {
-                m.freshness = (m.freshness + 0.08).min(1.0);
+    /// Closes the account of a step once all that could follow from it has happened.
+    /// Good things that come anyway are nobody's doing, so an action is only worth the difference
+    /// from what usually follows in the same situation.
+    fn settle_step(&mut self, step: TraceStep, plasticity: f32) {
+        let slowest = 0.03 + 0.05 * plasticity;
+        self.usual_later.add(step.followed_by, slowest);
+        let mut usual = self.usual_later.held_to(0.0);
+        let situation = step.key.self_proto;
+        if let Some(p) = self.concepts.self_protos.iter_mut().find(|p| p.id == situation) {
+            p.usual_later.add(step.followed_by, slowest);
+            usual = p.usual_later.held_to(usual);
+        }
+        let mut proven = false;
+        for m in self.models.iter_mut().filter(|m| m.key.self_proto == situation) {
+            let just_done = m.key == step.key;
+            if just_done {
+                m.later.add(step.followed_by, slowest);
             }
+            m.beyond_usual = m.later.held_to(usual) - usual;
+            if just_done && m.beyond_usual > 0.025 {
+                m.freshness = (m.freshness + 0.08).min(1.0);
+                proven = true;
+            }
+        }
+        let earned = step.followed_by - usual;
+        if proven && earned > 0.025 {
+            self.update_habit(step.key, earned, plasticity * 0.5);
         }
     }
 
@@ -817,7 +846,8 @@ impl MacroHumanMind {
                     key,
                     pred_homeo_delta: [0.0; 4],
                     pred_social_delta: 0.0,
-                    delayed_bonus: 0.0,
+                    later: RunningMean::default(),
+                    beyond_usual: 0.0,
                     pred_next_self_proto: next_self_proto,
                     pred_closer: 0.0,
                     uncertainty: 0.82,
@@ -898,8 +928,9 @@ impl MacroHumanMind {
                     }
                     keep.pred_social_delta =
                         (keep.pred_social_delta * wa + other.pred_social_delta * wb) * inv;
-                    keep.delayed_bonus =
-                        (keep.delayed_bonus * wa + other.delayed_bonus * wb) * inv;
+                    keep.later = keep.later.joined(&other.later);
+                    keep.beyond_usual =
+                        (keep.beyond_usual * wa + other.beyond_usual * wb) * inv;
                     keep.pred_closer = (keep.pred_closer * wa + other.pred_closer * wb) * inv;
                     keep.uses = keep.uses.saturating_add(other.uses);
                     keep.freshness = keep.freshness.max(other.freshness);
@@ -979,16 +1010,18 @@ impl MacroHumanMind {
         }
     }
 
-    /// Read-only: what this mind expects of an action without a target, averaged over every
-    /// situation it knows the action in, for a body that needs everything equally.
-    pub fn audit_learned_value(&self, verb: u8, param: u8) -> Option<f32> {
-        let known: Vec<f32> = self
+    /// Read-only: what this mind expects of an action without a target, `(at once, later)`,
+    /// averaged over every situation it knows the action in, for a body that needs everything equally.
+    pub fn audit_learned_value(&self, verb: u8, param: u8) -> Option<(f32, f32)> {
+        let known: Vec<(f32, f32)> = self
             .models
             .iter()
             .filter(|m| m.key.target_concept == 0 && (m.key.verb, m.key.param_bucket) == (verb, param))
-            .map(|m| m.value([1.0; 5]))
+            .map(|m| (m.value([1.0; 5]) - m.beyond_usual * LATER_WEIGHT, m.beyond_usual))
             .collect();
-        (!known.is_empty()).then(|| known.iter().sum::<f32>() / known.len() as f32)
+        let n = known.len() as f32;
+        let sum = known.iter().fold((0.0, 0.0), |s, v| (s.0 + v.0, s.1 + v.1));
+        (n > 0.0).then(|| (sum.0 / n, sum.1 / n))
     }
 
     #[inline]
@@ -1357,30 +1390,24 @@ impl UniversalMind for MacroHumanMind {
         // 5. Update System 1 "Second Nature" habits from realized value.
         self.update_habit(self.prev_key, realized_val, plasticity);
 
-        // 6. Eligibility trace: propagate substantial delayed gains/pains up to 10 steps back
-        // without corrupting the 1-step forward prediction of repeated actions.
-        if realized_val > 0.08 || realized_val < -0.08 {
-            for back in 1..=TRACE_LEN {
-                let tidx = (self.trace_pos + TRACE_LEN - back) % TRACE_LEN;
-                let step = self.trace[tidx];
-                if !step.valid {
-                    break;
-                }
-                let disc = 0.72f32.powi(back as i32) * 0.35;
-                if disc < 0.02 {
-                    break;
-                }
-                if step.key != self.prev_key {
-                    self.apply_delayed_credit(step.key, realized_val * disc, plasticity);
-                    if realized_val > 0.10 && back <= 3 {
-                        self.update_habit(step.key, realized_val * disc, plasticity * 0.5);
-                    }
-                }
+        // 6. Everything that happens also follows from the steps before it, fading with distance.
+        let mut share = 0.35;
+        for back in 1..=TRACE_LEN {
+            share *= 0.72;
+            let step = &mut self.trace[(self.trace_pos + TRACE_LEN - back) % TRACE_LEN];
+            if !step.valid {
+                break;
             }
+            step.followed_by += realized_val * share;
+        }
+        let oldest = self.trace[self.trace_pos];
+        if oldest.valid {
+            self.settle_step(oldest, plasticity);
         }
         self.trace[self.trace_pos] = TraceStep {
             key: self.prev_key,
             valid: true,
+            followed_by: 0.0,
         };
         self.trace_pos = (self.trace_pos + 1) % TRACE_LEN;
 

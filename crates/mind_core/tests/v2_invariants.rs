@@ -883,8 +883,56 @@ fn v2_the_first_own_try_replaces_what_was_seen() {
     let mut mind = MacroHumanMind::new();
     let _ = mind.decide(&scene(1, 0.4, 255, vec![rest]), 1);
     mind.observe_outcome(&scene(2, 0.7, 1, vec![]));
-    assert!(mind.audit_learned_value(1, 2).unwrap() > 0.05);
+    assert!(mind.audit_learned_value(1, 2).unwrap().0 > 0.05);
     let _ = mind.decide(&scene(3, 0.7, 255, vec![copied]), 1);
     mind.observe_outcome(&scene(4, 0.7, 255, vec![]));
-    assert!(mind.audit_learned_value(1, 2).unwrap().abs() < 1e-6);
+    assert!(mind.audit_learned_value(1, 2).unwrap().0.abs() < 1e-6);
+}
+
+/// Average learned later value of verbs 0, 1 and 2 over 40 lives of 400 ticks in a place where
+/// meals arrive as `meal(tick, last choices)` says.
+fn later_values(meal: impl Fn(u64, &[u8]) -> bool) -> [f32; 3] {
+    let options: Vec<ActionOption> =
+        (0..3).map(|verb| ActionOption { verb, target_slot: None, param: 0 }).collect();
+    let mut sums = [0.0f32; 3];
+    for life in 0..40u64 {
+        let mut mind = MacroHumanMind::new();
+        let mut done: Vec<u8> = Vec::new();
+        let body = |tick, energy| UniversalObservation {
+            tick,
+            age_ratio: tick as f32 / 1200.0,
+            homeostasis: [energy, 0.8, 0.9, 0.9],
+            feelings: FeelingSignals { comfort: 0.7, curiosity: 0.5, ..Default::default() },
+            options: options.clone(),
+            ..Default::default()
+        };
+        for t in 0..400u64 {
+            let choice = mind.decide(&body(t, 0.5), life * 7919 + t);
+            done.push(options[choice].verb);
+            let fed = meal(life * 10_007 + t, &done);
+            mind.observe_outcome(&body(t + 1, if fed { 0.8 } else { 0.49 }));
+        }
+        for (verb, sum) in sums.iter_mut().enumerate() {
+            *sum += mind.audit_learned_value(verb as u8, 0).map_or(0.0, |v| v.1) / 40.0;
+        }
+    }
+    sums
+}
+
+/// Meals that come anyway are nobody's doing: whatever came before them must not get credit.
+#[test]
+fn v2_what_merely_came_before_a_meal_gets_no_credit() {
+    let by_luck = later_values(|t, _| {
+        let mut h = t.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x51;
+        pseudo_f32(&mut h) < 0.2
+    });
+    assert!(by_luck.iter().all(|v| v.abs() < 0.02), "credit for luck: {by_luck:?}");
+}
+
+/// An action that really brings a meal two ticks later must be worth more than the others,
+/// also once it has become the usual thing to do.
+#[test]
+fn v2_a_real_cause_of_a_later_meal_gets_the_credit() {
+    let earned = later_values(|_, done| done.len() > 2 && done[done.len() - 3] == 1);
+    assert!(earned[1] > earned[0] + 0.05 && earned[1] > earned[2] + 0.05, "{earned:?}");
 }
