@@ -162,16 +162,23 @@
 
 ---
 
-## 3. Forward Roadmap (Phase 3 Horizon)
+## 3. Forward Roadmap — Phase 3: Temporal Skills, Grounded Communication & Cultural Divergence
 
-> Every future step obeys [BIBLE.md](BIBLE.md): zero social rules, zero domain hacks in `mind_core/src/v2/`, pre-committed gates, matched-seed ablations, honest reporting.
+> Phase 3 is **roadmap only** (no Phase 3 code written yet). Every step obeys [BIBLE.md](BIBLE.md): zero social rules, zero domain hacks in `mind_core/src/v2/`, pre-committed gates, matched-seed ablations, honest reporting.
 
-### Phase 3.1 — Decoupled Communication Channel & Multi-Step Winter Planning
-- Separate transient acoustic/mark channels from core bodily `self_proto` clustering so idle/random signals cannot fracture survival state learning (testing whether Gate 8 `full` closes the gap from `56.2t` to `~141t+` and whether `signal_MI` rises above noise).
-- Strengthen continuous thermal/shelter multi-step planning in `MacroHumanMind` to push Wilderness multi-gen persistence (`Gate 7`) from `0/10` to `>= 2/10`.
+### Phase 3.1 — Decoupled Communication Stream & Multi-Step Routine Chunks
+- **Decoupled attentional channel for signals & surface marks:** separate transient acoustic cues (`heard_a`, `heard_b`) and durable marks out of core bodily `self_proto` clustering into a gated secondary cue stream that only modulates action scoring once a cue correlates with future payoff or hazard.
+  - *Target:* stop random babbling from fracturing survival learning (`Gate 8` `full` closing the gap from `56.2t` toward `no_signals`'s `141.2t`+) and create the first viable path to `I(Context; Token) > 0`.
+- **Multi-step System 1 routine chunks ("Inventions → Second Nature"):** compress recurring rewarded 2–4 step sequences (e.g., `Move → Extract → Eat`, `Detox → Consume`, `Gather → Shelter → Warm`) into reusable domain-agnostic routine chunks that execute unless surprise or acute deficit interrupts them.
+  - *Target:* push Wilderness multi-gen persistence (`Gate 7`) from `0/10` to `>= 2/10` at `< 15.0 µs/at` without domain predicates, and lift Migration late-A habit crystallization (`Gate 3`) past `>= 30%`.
 
-### Phase 3.2 — Open-Ended Continents & Cultural Divergence
-- Multi-biome worlds, longer 100+ generation runs, and interactive replay loading via `--export-replay` + `v2_replay_viewer.html`.
+### Phase 3.2 — Competence & Reliability in Face Models + Multi-Step Youth Imitation
+- **Richer individual `FaceModel`:** extend beyond scalar help/harm valence to track *observed competence* (who consistently gains vitality when watched) and *signal reliability* (whose calls actually predicted windfalls or hazards).
+- **Routine-level social observation:** let young plastic minds observe and re-verify a thriving elder's short multi-step routine (still strictly via visible behavior, zero telepathy) so genuine cultural ratcheting can compound across generations.
+
+### Phase 3.3 — Cultural Divergence & Civilization Stress Tests
+- **Multi-biome / isolated-cohort experiments:** run the exact same `MacroHumanMind` in isolated populations with identical DNA facing contrasting climates/scarcities, then migrate or merge them to test whether distinct "second nature" cultures emerge and interact.
+- **Long-horizon replay analysis:** export 100+ generation runs via `--export-replay` and inspect live cultural/lineage divergence in `v2_replay_viewer.html`.
 
 ---
 
@@ -181,5 +188,6 @@ When picking this project back up in a new session:
 1. Read `BIBLE.md` and `plan.md` first.
 2. Run `cargo test --workspace` (expect **48/48 PASS**, zero warnings, First Rule audit & zero-domain-import audit clean).
 3. Run `cargo run --release -p sim_runner -- --suite v2 --seeds 10` (or add `--export-replay path.json` to load fresh runs in `v2_replay_viewer.html`).
-4. Phase 1 baseline commands (`--bench-speed`, `--suite layer1`, `--suite layer5`) remain intact as untouched controls.
-5. Remember to stay honest: never add social rules or domain hacks to `mind_core/src/v2/`, and always report `PASS`/`NULL`/`FAIL` plainly.
+4. Pick up at **Phase 3.1** above — pre-commit exact success gates before editing any code.
+5. Phase 1 baseline commands (`--bench-speed`, `--suite layer1`, `--suite layer5`) remain intact as untouched controls.
+6. Remember to stay honest: never add social rules or domain hacks to `mind_core/src/v2/`, and always report `PASS`/`NULL`/`FAIL` plainly.
