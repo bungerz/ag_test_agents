@@ -1,7 +1,7 @@
 # plan.md — Living Master Roadmap & Honest Ledger
 
 > See [BIBLE.md](BIBLE.md) for the non-negotiable First Rule, Mill Principle, architecture boundaries, and scientific honesty contract.
-> **Repository:** `https://github.com/bungerz/ag_test_agents.git` (`origin/main`) — Phase 1 (Layers 0–5, `2e92c7d`) and Phase 2 (Macro-Human v2: 2.0 + 2.1 + 2.2 + 2.3 + 2.4) complete.
+> **Repository:** `https://github.com/bungerz/ag_test_agents.git` (`origin/main`) — Phase 1 (Layers 0–5, `2e92c7d`) and Phase 2 (Macro-Human v2: 2.0 + 2.1 + 2.2 + 2.3 + 2.4) complete. Phase 3.1 finished: 4 gates PASS, 1 NULL, 2 FAIL.
 
 ---
 
@@ -166,8 +166,8 @@
 
 > Every step obeys [BIBLE.md](BIBLE.md): zero social rules, zero domain hacks in `mind_core/src/v2/`, pre-committed gates, matched-seed ablations, honest reporting.
 
-### Phase 3.1 — Sounds That Don't Confuse, and Skills Made of Several Steps (IN PROGRESS)
-> Written and committed **before** any change in behaviour, so the pass marks can be checked against the results.
+### Phase 3.1 — Sounds That Don't Confuse, and Skills Made of Several Steps (FINISHED: 4 PASS, 1 NULL, 2 FAIL)
+> Everything down to "May look worse" was written and committed **before** any change in behaviour, so the pass marks can be checked against the results.
 
 **What the code showed first (matched worlds, seeds `0-19`):**
 - **Phase 2's explanation of the sound problem is half right.** Crisis world, mean life: `55.6t` with sounds, `91.1t` when sounds can be made but nobody hears them, `151.9t` without sounds. Hearing confuses people, but wasted turns or false credit do more than half of the harm.
@@ -197,6 +197,59 @@ Gates 1 and 2 are required, the rest are reported as PASS, NULL or FAIL. "Signif
 
 **May look worse, said in advance:** survival can drop after 1b and 1c, and people may strike each other more until they learn better.
 
+#### Result (fresh seeds `100-119`, run once on `6eb5376`)
+
+| # | Gate | Verdict | Measured |
+|---|---|---|---|
+| 1 | Correct | **PASS** | `78/78` tests, no warnings, replay identical, Phase 1 `layer1` and `layer5` unchanged |
+| 2 | Limits | **PASS** | `7.86` and `8.27 µs` per person per tick, **on a faster machine, see below** |
+| 3 | Sounds no longer harm | **FAIL** | `4.00×` Random (bar `1.50×`), but still worse than `no_signals`: `181.6t` against `244.2t`, 3 against 17 of 20 worlds last |
+| 4 | People last | **FAIL** | 0 of 200 wilderness worlds |
+| 5 | Second nature | **PASS** | `56.8%` of late actions: `7.9%` habits + `48.9%` skills; the other four parts hold |
+| 6 | Skills matter | **NULL** | Wilderness births `+0.2` [-0.1, +0.4], 0 against 0 worlds last. **Life is clearly shorter with skills: `-15.0t`** [-23.5, -6.7] |
+| 7 | Nothing lost | **PASS** | Alien `11.43×`, wilderness `1.82×`, arena `15.46×`, arena over generations holds |
+
+**Before and after, same fresh worlds (mean difference, 95% range):**
+
+| World | Life | Births per world | Worlds that last | |
+|---|---|---|---|---|
+| Crisis | `+115.8t` [+103, +129] | `+10.2` [+7.1, +14.0] | 0 → 3 of 20 | better |
+| Alien | `+42.2t` [+3, +82] | none possible | 20 → 20 of 20 | better |
+| Arena over generations | `-107.3t` [-160, -53] | `+58.0` [+53, +63] | 16 → 20 of 20 | mixed: many more, younger people |
+| Arena | `-21.4t` [-61, +19] | none possible | 20 → 20 of 20 | no clear change |
+| Wilderness | `-15.0t` [-26, -4] | none possible | 7 → 6 of 200 | **worse** |
+| Wilderness over generations | `+5.5t` [-3, +14] | `-1.8` [-2.2, -1.4] | 0 → 0 of 200 | **worse** |
+
+**Read the results with this in mind:**
+- **Gate 2 may not hold on the other machine.** The unchanged "before" version needs `5.92 µs` here, and Phase 2 reported `13.40 µs` for it. This phase made people about a third slower to compute (`5.92 → 7.86`, `6.35 → 8.27`). On the Phase 2 machine that would be about `18 µs`, above the bar. Measure it there.
+- **Gate 5 passes because of skills, not habits.** Single habits fell from `24.2%` to `7.9%`. The skills do real work in the alien world: `35.0` meals and `0.1` poisonings per 100 skill steps, against `23.6` and `7.2` per 100 thought-out steps (development probe). But only 1% of skill steps treat food before eating it, so the hardest chain is rarely a skill.
+- **Skills help in the arena over generations (`+104.8t`), and hurt in the crisis world (`-28.7t`, `-6.0` births) and the wilderness.** Why they hurt is not known; in the crisis world three quarters of all skill steps are waiting.
+- **Habits no longer make a clear difference** in any world where this was tested (arena, arena over generations, crisis). Before this phase they brought `+6.8` births per world in the arena over generations (same fresh seeds).
+- **People became rougher in the arena,** as said in advance: gifts `14,469 → 8,711`, strikes `11,948 → 15,193`.
+
+#### What was built, and what each step did (development seeds `0-19`)
+
+| Step | Effect |
+|---|---|
+| 1a. Everyone hears a sound once | Arena over generations `-12.4` births, 17 → 4 of 20 worlds last: hearing more confused people more |
+| 1b. `face_adj` removed | Wilderness `-39.9t`, and `-2.4` births over generations; arena `+63.8t`. The rule did help people, but it was ours, not theirs |
+| 1c. Copied action promises nothing unseen | Wilderness over generations `+11.3t`, nothing else clear |
+| 1d. Fair credit | Alien `+34t`; arena over generations `-1.6` births; late habits `25.4% → 18.3%`, so part of them rested on false credit |
+| 2. `cues.rs`, a separate sense | Arena over generations 2 → 20 of 20 worlds last, `+70.9` births, and `-436t` mean life because there are now many more young people; crisis `+30.3t` |
+| 2b. What an action did anywhere counts in a new situation (**added to the plan**) | Crisis `+80.9t`, `+8.4` births; wilderness `+19.8t`, over generations `+19.5t` |
+| 3. `routines.rs`, skills of 2-4 steps | Alien `+66.7t`; arena over generations `+55t`, `+11.9` births; **wilderness `-12.7t`**; no clear change in crisis or wilderness over generations |
+| 3b. Imagination counts only what is possible (**added to the plan**, also repairs a bug of 2b) | Crisis `+40.1t`, `+7.7` births; wilderness `+12.8t`, and `+0.8` births over generations |
+
+- **Tried and dropped, because they did not clearly help:** room for 1,500 memories of actions instead of 192, less doubt about an action that went as expected, giving up a stuck skill sooner, letting skills grow one step at a time.
+- **Guarding tests:** 15 new ones in `v2_invariants.rs`, 2 in `env_v2_invariants.rs`, and the unit tests in `cues.rs`, `routines.rs` and `stats.rs`. One bar changed after step 3: `v2_a_sequence_that_keeps_paying_becomes_one_skill` asked for 100 meals and `1.5×` those without skills, and now asks for 83 and `5×` (measured: 95 against 9), because 3b values longer skills less.
+
+#### Honest diagnosis
+1. **Sounds no longer confuse anyone, but nobody uses them either.** `full` and `no_hearing` are now identical in every crisis world: no sound ever proved useful enough to change a choice. What remains is the cost of making sounds, about 8% of all turns (development seeds) in a world where turns are life.
+2. **The wilderness can feed people; they don't go and look.** A hand-written test player (for measuring only, not in the code) lives `1,211t` in the same lands where people lived `564t`. Hungry people have no food in view 87% of the time, and then walk off in only 5% of their turns. About 64% of what they try to eat is not food.
+3. **So the next bottleneck is probably searching.** The likely reason, not tested yet: an action whose reward lies many steps away and out of sight looks worthless to this mind, and skills of at most 4 steps do not change that.
+
+**Open decision before Phase 3.2:** animals are born with restlessness when hungry. By the "DNA or tinkering" test that could be a body drive like curiosity, but a wrong version would tell people what to do. It needs its own pass marks first. Copying skills (3.2) is unlikely to help while skills do not help in the wilderness.
+
 ### Phase 3.2 — Competence & Reliability in Face Models + Multi-Step Youth Imitation
 - **Richer individual `FaceModel`:** extend beyond scalar help/harm valence to track *observed competence* (who consistently gains vitality when watched) and *signal reliability* (whose calls actually predicted windfalls or hazards).
 - **Routine-level social observation:** let young plastic minds observe and re-verify a thriving elder's short multi-step routine (still strictly via visible behavior, zero telepathy) so genuine cultural ratcheting can compound across generations.
@@ -211,8 +264,8 @@ Gates 1 and 2 are required, the rest are reported as PASS, NULL or FAIL. "Signif
 
 When picking this project back up in a new session:
 1. Read `BIBLE.md` and `plan.md` first.
-2. Run `cargo test --workspace` (expect **48/48 PASS**, zero warnings, First Rule audit & zero-domain-import audit clean).
-3. Run `cargo run --release -p sim_runner -- --suite v2 --seeds 10` (or add `--export-replay path.json` to load fresh runs in `v2_replay_viewer.html`).
-4. Pick up at **Phase 3.1** above — pre-commit exact success gates before editing any code.
+2. Run `cargo test --workspace` (expect **78/78 PASS**, zero warnings, First Rule audit & zero-domain-import audit clean).
+3. Run `cargo run --release -p sim_runner -- --suite v2 --seeds 20 --json-out before.json`, and after a change compare with `-- --compare before.json after.json`. Use seeds `0-19` for development and keep `--seed-offset` for the final run (`100-119` are used up). `--export-replay path.json` writes a replay; the viewer `v2_replay_viewer.html` is **not in the repository** yet.
+4. Pick up at the **open decision before Phase 3.2** above — pre-commit exact success gates before editing any code.
 5. Phase 1 baseline commands (`--bench-speed`, `--suite layer1`, `--suite layer5`) remain intact as untouched controls.
 6. Remember to stay honest: never add social rules or domain hacks to `mind_core/src/v2/`, and always report `PASS`/`NULL`/`FAIL` plainly.

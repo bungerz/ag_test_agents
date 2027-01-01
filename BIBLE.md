@@ -96,7 +96,7 @@ Zero external dependencies (`no_std`-style pure Rust, fast single-core execution
 Run from repo root (`/home/antigravity/bungerz/ag_test_agents`):
 
 ```bash
-# All unit, physics, mind & First Rule static audit tests (currently 29/29)
+# All unit, physics, mind & First Rule static audit tests (currently 78/78)
 cargo test --workspace
 
 # Speed gate + Layer 1 (10 worlds x 3 minds)
@@ -112,4 +112,11 @@ cargo run --release -p sim_runner -- --suite mill3 --seeds 2
 
 # Layer 4 (120-run 3-seed faces/voices/marks ablation)
 cargo run --release -p sim_runner -- --suite layer4 --worlds 10 --seeds 3
+
+# v2 mind: all worlds, 20 matched seeds (wilderness: 200 worlds), about 40 s on 4 cores
+cargo run --release -p sim_runner -- --suite v2 --seeds 20 --json-out after.json
+# Only some worlds or versions, other seeds, and before/after in the same worlds
+cargo run --release -p sim_runner -- --suite v2 --seeds 20 --bench crisis,wilderness --only full
+cargo run --release -p sim_runner -- --suite v2 --seeds 20 --seed-offset 200
+cargo run --release -p sim_runner -- --compare before.json after.json
 ```
