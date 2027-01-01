@@ -1,0 +1,660 @@
+use mind_core::v2::{
+    lifespan_plasticity, ActionOption, MacroHumanMind, MacroMindConfig, PerceivedEntity,
+    UniversalMind, UniversalObservation, ENTITY_FEAT_DIM, MAX_CONCEPTS, MAX_HABITS, MAX_MODELS,
+};
+use mind_core::FeelingSignals;
+
+fn pseudo_f32(seed: &mut u64) -> f32 {
+    *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+    ((*seed >> 40) as f32) * (1.0 / (1u64 << 24) as f32)
+}
+
+#[test]
+fn v2_blank_at_birth_and_plasticity_curve() {
+    let mind = MacroHumanMind::new();
+    let tel = mind.telemetry();
+    assert_eq!(tel.concepts_active, 0);
+    assert_eq!(tel.models_active, 0);
+    assert_eq!(tel.habits_active, 0);
+    assert_eq!(tel.faces_known, 0);
+
+    let p_child = lifespan_plasticity(0.05);
+    let p_adult = lifespan_plasticity(0.75);
+    assert!(p_child > 0.75 && p_adult < 0.30 && p_child > p_adult * 2.5);
+}
+
+#[test]
+fn v2_salience_discovers_hidden_causal_dimensions_amid_distractors() {
+    let mut mind = MacroHumanMind::new();
+    let mut rng = 0x1234_5678_9abc_def0u64;
+    let mut energy = 0.55f32;
+
+    for t in 0..160u64 {
+        let mut ents = Vec::new();
+        for slot in 0..4usize {
+            let mut feat = [0.0f32; ENTITY_FEAT_DIM];
+            for k in 0..ENTITY_FEAT_DIM {
+                feat[k] = pseudo_f32(&mut rng);
+            }
+            if slot == 0 {
+                feat[4] = 0.88;
+                feat[11] = 0.15; // nutritious
+            } else if slot == 1 {
+                feat[4] = 0.88;
+                feat[11] = 0.88; // toxic
+            } else {
+                feat[4] = 0.18;
+            }
+            ents.push(PerceivedEntity {
+                handle: slot + 1,
+                dist_norm: 0.0,
+                features: feat,
+                ..Default::default()
+            });
+        }
+        let options: Vec<ActionOption> = (0..4u16)
+            .map(|s| ActionOption {
+                verb: 0,
+                target_slot: Some(s),
+                param: 0,
+            })
+            .collect();
+        let obs = UniversalObservation {
+            tick: t,
+            age_ratio: 0.05,
+            homeostasis: [energy, 0.8, 0.85, 0.9],
+            feelings: FeelingSignals {
+                curiosity: 0.6,
+                comfort: energy * 0.5 + 0.4,
+                ..Default::default()
+            },
+            entities: ents.clone(),
+            options,
+            ..Default::default()
+        };
+        let choice = mind.decide(&obs, t.wrapping_mul(131) + 7);
+        let picked = &ents[choice];
+        let mut next_energy = (energy - 0.02).max(0.1);
+        let mut next_integ = 0.85f32;
+        if picked.features[4] > 0.6 && picked.features[11] < 0.4 {
+            next_energy = (next_energy + 0.30).min(1.0);
+        } else if picked.features[4] > 0.6 && picked.features[11] >= 0.4 {
+            next_integ = 0.60;
+        }
+        let next_obs = UniversalObservation {
+            tick: t + 1,
+            age_ratio: 0.05,
+            homeostasis: [next_energy, 0.8, next_integ, 0.9],
+            feelings: FeelingSignals {
+                curiosity: 0.6,
+                comfort: next_energy * 0.5 + next_integ * 0.4,
+                ..Default::default()
+            },
+            entities: ents,
+            options: vec![],
+            ..Default::default()
+        };
+        mind.observe_outcome(&next_obs);
+        energy = next_energy;
+    }
+
+    let w = mind.salience_weights();
+    let distractor_mean: f32 = (0..ENTITY_FEAT_DIM)
+        .filter(|&k| k != 4 && k != 11)
+        .map(|k| w[k])
+        .sum::<f32>()
+        / 14.0;
+    assert!(
+        w[4] > distractor_mean * 1.4 && w[11] > distractor_mean * 1.4,
+        "salience must rank causal dims f[4]={:.2} and f[11]={:.2} above distractor mean={:.2}",
+        w[4],
+        w[11],
+        distractor_mean
+    );
+}
+
+#[test]
+fn v2_system1_habit_crystallizes_and_surprise_wakes_system2_on_inversion() {
+    let mut mind = MacroHumanMind::new();
+    let mut rng = 0xfeed_face_cafe_1111u64;
+
+    let make_ents = |rng: &mut u64| -> Vec<PerceivedEntity> {
+        let mut a = [0.0f32; ENTITY_FEAT_DIM];
+        let mut b = [0.0f32; ENTITY_FEAT_DIM];
+        for k in 0..ENTITY_FEAT_DIM {
+            a[k] = pseudo_f32(rng) * 0.3;
+            b[k] = pseudo_f32(rng) * 0.3;
+        }
+        a[4] = 0.92;
+        a[9] = 0.08;
+        b[4] = 0.08;
+        b[9] = 0.92;
+        vec![
+            PerceivedEntity {
+                handle: 1,
+                dist_norm: 0.0,
+                features: a,
+                ..Default::default()
+            },
+            PerceivedEntity {
+                handle: 2,
+                dist_norm: 0.0,
+                features: b,
+                ..Default::default()
+            },
+        ]
+    };
+
+    let options = vec![
+        ActionOption {
+            verb: 0,
+            target_slot: Some(0),
+            param: 0,
+        },
+        ActionOption {
+            verb: 0,
+            target_slot: Some(1),
+            param: 0,
+        },
+    ];
+
+    // Phase A: slot 0 (f[4] high) is good, slot 1 (f[9] high) hurts.
+    for t in 0..120u64 {
+        let ents = make_ents(&mut rng);
+        let obs = UniversalObservation {
+            tick: t,
+            age_ratio: 0.10,
+            homeostasis: [0.55, 0.85, 0.90, 0.90],
+            feelings: FeelingSignals {
+                curiosity: 0.4,
+                comfort: 0.72,
+                ..Default::default()
+            },
+            entities: ents.clone(),
+            options: options.clone(),
+            ..Default::default()
+        };
+        let c = mind.decide(&obs, t * 73 + 5);
+        let (ne, ni) = if c == 0 { (0.85, 0.90) } else { (0.52, 0.65) };
+        mind.observe_outcome(&UniversalObservation {
+            tick: t + 1,
+            age_ratio: 0.10,
+            homeostasis: [ne, 0.85, ni, 0.90],
+            feelings: FeelingSignals {
+                curiosity: 0.4,
+                comfort: 0.72,
+                ..Default::default()
+            },
+            entities: ents,
+            options: vec![],
+            ..Default::default()
+        });
+    }
+    let tel_a = mind.telemetry();
+    assert!(
+        tel_a.habit_fires > 20,
+        "System 1 second-nature habits should fire repeatedly once crystallized, got {}",
+        tel_a.habit_fires
+    );
+    let pre_surprise = tel_a.surprise_ema;
+
+    // Phase B: Sudden inversion! Slot 0 now hurts sharply, slot 1 gives energy.
+    let mut peak_surprise = pre_surprise;
+    for t in 120..135u64 {
+        let ents = make_ents(&mut rng);
+        let obs = UniversalObservation {
+            tick: t,
+            age_ratio: 0.65,
+            homeostasis: [0.55, 0.85, 0.90, 0.90],
+            feelings: FeelingSignals {
+                curiosity: 0.4,
+                comfort: 0.72,
+                ..Default::default()
+            },
+            entities: ents.clone(),
+            options: options.clone(),
+            ..Default::default()
+        };
+        let c = mind.decide(&obs, t * 73 + 5);
+        let (ne, ni) = if c == 1 { (0.85, 0.90) } else { (0.45, 0.55) };
+        mind.observe_outcome(&UniversalObservation {
+            tick: t + 1,
+            age_ratio: 0.65,
+            homeostasis: [ne, 0.85, ni, 0.90],
+            feelings: FeelingSignals {
+                curiosity: 0.4,
+                comfort: 0.72,
+                ..Default::default()
+            },
+            entities: ents,
+            options: vec![],
+            ..Default::default()
+        });
+        peak_surprise = peak_surprise.max(mind.telemetry().surprise_ema);
+    }
+    assert!(
+        peak_surprise > pre_surprise * 1.8 && peak_surprise >= 0.18,
+        "regime inversion must spike surprise ({:.3} -> {:.3}) to wake System 2",
+        pre_surprise,
+        peak_surprise
+    );
+}
+
+#[test]
+fn v2_bounded_memory_and_face_expectation_violation() {
+    let mut mind = MacroHumanMind::new_with_config(MacroMindConfig::default());
+    let mut rng = 0xabcd_1234_5678_9000u64;
+
+    // Feed 500 diverse random entities to confirm hard bounds & Mill-principle forgetting.
+    for t in 0..500u64 {
+        let mut feat = [0.0f32; ENTITY_FEAT_DIM];
+        for k in 0..ENTITY_FEAT_DIM {
+            feat[k] = pseudo_f32(&mut rng);
+        }
+        let obs = UniversalObservation {
+            tick: t,
+            age_ratio: 0.2,
+            homeostasis: [0.6, 0.7, 0.8, 0.9],
+            feelings: FeelingSignals {
+                comfort: 0.7,
+                curiosity: 0.5,
+                ..Default::default()
+            },
+            entities: vec![PerceivedEntity {
+                handle: 1,
+                dist_norm: 0.0,
+                features: feat,
+                ..Default::default()
+            }],
+            options: vec![ActionOption {
+                verb: (t % 4) as u8,
+                target_slot: Some(0),
+                param: 0,
+            }],
+            ..Default::default()
+        };
+        let _ = mind.decide(&obs, t * 29 + 1);
+        mind.observe_outcome(&UniversalObservation {
+            tick: t + 1,
+            age_ratio: 0.2,
+            homeostasis: [0.65, 0.7, 0.8, 0.9],
+            feelings: FeelingSignals {
+                comfort: 0.72,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let tel = mind.telemetry();
+        assert!(tel.concepts_active <= MAX_CONCEPTS);
+        assert!(tel.models_active <= MAX_MODELS);
+        assert!(tel.habits_active <= MAX_HABITS);
+    }
+    assert!(mind.telemetry().forgotten_total > 0);
+
+    // Face expectation violation: repeated help from ID 42, then sudden harm from ID 42.
+    let mut fmind = MacroHumanMind::new();
+    let step_obs = |tick: u64, help_id: u64, harm_id: u64, integ: f32| UniversalObservation {
+        tick,
+        age_ratio: 0.3,
+        homeostasis: [0.7, 0.8, integ, 0.9],
+        feelings: FeelingSignals {
+            comfort: 0.75,
+            ..Default::default()
+        },
+        last_contact_help_id: help_id,
+        last_contact_harm_id: harm_id,
+        options: vec![ActionOption::default()],
+        ..Default::default()
+    };
+    for t in 0..8u64 {
+        let _ = fmind.decide(&step_obs(t * 2, 0, 0, 0.9), t + 1);
+        fmind.observe_outcome(&step_obs(t * 2 + 1, 42, 0, 0.9));
+    }
+    assert!(fmind.audit_face_valence(42).unwrap_or(0.0) > 0.25);
+    let before_betrayal = fmind.telemetry().surprise_ema;
+    let _ = fmind.decide(&step_obs(20, 0, 0, 0.9), 99);
+    fmind.observe_outcome(&step_obs(21, 0, 42, 0.65));
+    assert!(
+        fmind.telemetry().surprise_ema > before_betrayal + 0.15,
+        "betrayal by trusted face must spike surprise"
+    );
+}
+
+#[test]
+fn v2_episodic_caution_and_concept_reclustering() {
+    // 1. Test sharp salience + concept merge consolidation.
+    let mut cmind = MacroHumanMind::new();
+    let mut rng = 0x55aa_1122_3344_5566u64;
+    for t in 0..16u64 {
+        let mut f = [0.2f32; ENTITY_FEAT_DIM];
+        f[4] = 0.90;
+        let obs = UniversalObservation {
+            tick: t * 2,
+            age_ratio: 0.1,
+            homeostasis: [0.5, 0.8, 0.9, 0.9],
+            feelings: FeelingSignals {
+                comfort: 0.7,
+                ..Default::default()
+            },
+            entities: vec![PerceivedEntity {
+                handle: 1,
+                dist_norm: 0.0,
+                features: f,
+                ..Default::default()
+            }],
+            options: vec![ActionOption {
+                verb: 0,
+                target_slot: Some(0),
+                param: 0,
+            }],
+            ..Default::default()
+        };
+        let _ = cmind.decide(&obs, t + 1);
+        cmind.observe_outcome(&UniversalObservation {
+            tick: t * 2 + 1,
+            age_ratio: 0.1,
+            homeostasis: [0.80, 0.8, 0.9, 0.9],
+            feelings: FeelingSignals {
+                comfort: 0.8,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+    }
+    let mut c1 = [0.1f32; ENTITY_FEAT_DIM];
+    let mut c2 = [0.1f32; ENTITY_FEAT_DIM];
+    c1[4] = 0.90;
+    c2[4] = 0.91;
+    // Different distractor dims that salience should ignore once f[4] dominates.
+    c1[0] = 0.0;
+    c2[0] = 1.0;
+    c1[2] = 0.0;
+    c2[2] = 1.0;
+    let id1 = cmind.concepts.mint_split_entity(c1, false, 0);
+    let id2 = cmind.concepts.mint_split_entity(c2, false, 0);
+    let mut remaps = Vec::new();
+    cmind
+        .concepts
+        .merge_redundant_entities(&cmind.salience, &mut remaps, |_, _| true);
+    assert!(
+        !remaps.is_empty(),
+        "redundant prototypes separated only on low-salience distractors must merge (id1={}, id2={})",
+        id1,
+        id2
+    );
+
+    // 2. Test episodic one-shot caution: after 2 severe hits on high f[9], avoid a new high-f[9] entity with fresh distractors.
+    let mut mind = MacroHumanMind::new();
+    let make_toxic = |rng: &mut u64| {
+        let mut f = [0.0f32; ENTITY_FEAT_DIM];
+        for k in 0..ENTITY_FEAT_DIM {
+            f[k] = pseudo_f32(rng);
+        }
+        f[9] = 0.92;
+        f
+    };
+    let make_safe = |rng: &mut u64| {
+        let mut f = [0.0f32; ENTITY_FEAT_DIM];
+        for k in 0..ENTITY_FEAT_DIM {
+            f[k] = pseudo_f32(rng);
+        }
+        f[9] = 0.08;
+        f[4] = 0.90;
+        f
+    };
+
+    for t in 0..2u64 {
+        let tox = make_toxic(&mut rng);
+        let obs = UniversalObservation {
+            tick: t * 2,
+            age_ratio: 0.05,
+            homeostasis: [0.65, 0.8, 0.95, 0.9],
+            feelings: FeelingSignals {
+                comfort: 0.78,
+                curiosity: 0.5,
+                ..Default::default()
+            },
+            entities: vec![PerceivedEntity {
+                handle: 10 + t as usize,
+                dist_norm: 0.0,
+                features: tox,
+                ..Default::default()
+            }],
+            options: vec![ActionOption {
+                verb: 0,
+                target_slot: Some(0),
+                param: 0,
+            }],
+            ..Default::default()
+        };
+        let _ = mind.decide(&obs, 100 + t);
+        mind.observe_outcome(&UniversalObservation {
+            tick: t * 2 + 1,
+            age_ratio: 0.05,
+            homeostasis: [0.61, 0.8, 0.55, 0.85],
+            feelings: FeelingSignals {
+                comfort: 0.45,
+                fear: 0.5,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+    }
+
+    // Now offer a brand-new high-f[9] entity alongside a safe entity across 12 trials (fresh distractors each time).
+    let mut avoided = 0usize;
+    for k in 0..12u64 {
+        let tox = make_toxic(&mut rng);
+        let safe = make_safe(&mut rng);
+        let obs = UniversalObservation {
+            tick: 10 + k,
+            age_ratio: 0.05,
+            homeostasis: [0.65, 0.8, 0.60, 0.85],
+            feelings: FeelingSignals {
+                comfort: 0.55,
+                curiosity: 0.5,
+                fear: 0.35,
+                ..Default::default()
+            },
+            entities: vec![
+                PerceivedEntity {
+                    handle: 100 + k as usize,
+                    dist_norm: 0.0,
+                    features: tox,
+                    ..Default::default()
+                },
+                PerceivedEntity {
+                    handle: 200 + k as usize,
+                    dist_norm: 0.0,
+                    features: safe,
+                    ..Default::default()
+                },
+            ],
+            options: vec![
+                ActionOption {
+                    verb: 0,
+                    target_slot: Some(0),
+                    param: 0,
+                },
+                ActionOption {
+                    verb: 0,
+                    target_slot: Some(1),
+                    param: 0,
+                },
+            ],
+            ..Default::default()
+        };
+        let c = mind.decide(&obs, 500 + k * 17);
+        if c == 1 {
+            avoided += 1;
+        }
+    }
+    assert!(
+        avoided >= 10,
+        "episodic caution should avoid unfamiliar high-f[9] entity after severe hits, avoided {}/12",
+        avoided
+    );
+}
+
+#[test]
+fn v2_social_observation_seeds_priors_and_respects_disable_toggle() {
+    let mut on = MacroHumanMind::new();
+    let mut off = MacroHumanMind::new_with_config(MacroMindConfig {
+        enable_social_obs: false,
+        ..MacroMindConfig::default()
+    });
+
+    let mut target_f = [0.2f32; ENTITY_FEAT_DIM];
+    target_f[4] = 0.85;
+    let obs_with_teacher = UniversalObservation {
+        tick: 1,
+        age_ratio: 0.02,
+        homeostasis: [0.70, 0.80, 0.90, 0.90],
+        feelings: FeelingSignals {
+            comfort: 0.78,
+            curiosity: 0.5,
+            ..Default::default()
+        },
+        entities: vec![
+            PerceivedEntity {
+                handle: 1,
+                identity: 99,
+                is_agent: true,
+                dist_norm: 0.25,
+                dir: [0.25, 0.0],
+                last_verb: 1,
+                last_param: 2,
+                apparent_state: 0.85,
+                ..Default::default()
+            },
+            PerceivedEntity {
+                handle: 2,
+                is_agent: false,
+                dist_norm: 0.25,
+                dir: [0.25, 0.0],
+                features: target_f,
+                last_verb: 255,
+                ..Default::default()
+            },
+        ],
+        options: vec![ActionOption {
+            verb: 6,
+            target_slot: None,
+            param: 0,
+        }],
+        ..Default::default()
+    };
+
+    let _ = on.decide(&obs_with_teacher, 1);
+    on.observe_outcome(&obs_with_teacher);
+    let _ = off.decide(&obs_with_teacher, 1);
+    off.observe_outcome(&obs_with_teacher);
+
+    assert!(
+        on.telemetry().social_priors_seeded > 0,
+        "observing a thriving agent should seed a tentative social prior"
+    );
+    assert_eq!(
+        off.telemetry().social_priors_seeded,
+        0,
+        "enable_social_obs=false must seed zero social priors"
+    );
+
+    // Direct negative experience must never be overwritten by repeated social observation.
+    let mut direct_f = [0.2f32; ENTITY_FEAT_DIM];
+    direct_f[9] = 0.90;
+    let direct_obs = UniversalObservation {
+        tick: 10,
+        age_ratio: 0.02,
+        homeostasis: [0.70, 0.80, 0.95, 0.90],
+        feelings: FeelingSignals {
+            comfort: 0.80,
+            ..Default::default()
+        },
+        entities: vec![PerceivedEntity {
+            handle: 3,
+            is_agent: false,
+            dist_norm: 0.0,
+            features: direct_f,
+            last_verb: 255,
+            ..Default::default()
+        }],
+        options: vec![
+            ActionOption {
+                verb: 1,
+                target_slot: Some(0),
+                param: 0,
+            },
+        ],
+        ..Default::default()
+    };
+    let _ = on.decide(&direct_obs, 7);
+    on.observe_outcome(&UniversalObservation {
+        tick: 11,
+        age_ratio: 0.02,
+        homeostasis: [0.65, 0.80, 0.50, 0.85],
+        feelings: FeelingSignals {
+            comfort: 0.45,
+            ..Default::default()
+        },
+        entities: vec![
+            PerceivedEntity {
+                handle: 1,
+                identity: 99,
+                is_agent: true,
+                dist_norm: 0.0,
+                dir: [0.0, 0.0],
+                last_verb: 1,
+                last_param: 0,
+                apparent_state: 0.90,
+                ..Default::default()
+            },
+            PerceivedEntity {
+                handle: 3,
+                is_agent: false,
+                dist_norm: 0.0,
+                dir: [0.0, 0.0],
+                features: direct_f,
+                last_verb: 255,
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    });
+    let priors_after = on.telemetry().social_priors_seeded;
+    assert!(priors_after >= 1);
+    // Offer direct_f (verb 1) vs neutral rest (verb 6): direct negative experience must steer choice away from verb 1.
+    let choose_obs = UniversalObservation {
+        tick: 12,
+        age_ratio: 0.02,
+        homeostasis: [0.70, 0.80, 0.70, 0.90],
+        feelings: FeelingSignals {
+            comfort: 0.65,
+            fear: 0.30,
+            ..Default::default()
+        },
+        entities: vec![PerceivedEntity {
+            handle: 3,
+            is_agent: false,
+            dist_norm: 0.0,
+            features: direct_f,
+            last_verb: 255,
+            ..Default::default()
+        }],
+        options: vec![
+            ActionOption {
+                verb: 1,
+                target_slot: Some(0),
+                param: 0,
+            },
+            ActionOption {
+                verb: 6,
+                target_slot: None,
+                param: 0,
+            },
+        ],
+        ..Default::default()
+    };
+    let choice = on.decide(&choose_obs, 42);
+    assert_eq!(choice, 1, "verified negative direct experience must not be overwritten by social observation");
+}

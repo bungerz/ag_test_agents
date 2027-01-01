@@ -3,6 +3,14 @@
 version = 4
 
 [[package]]
+name = "env_v2"
+version = "0.1.0"
+dependencies = [
+ "mind_core",
+ "world_core",
+]
+
+[[package]]
 name = "mind_core"
 version = "0.1.0"
 
@@ -10,6 +18,7 @@ version = "0.1.0"
 name = "sim_runner"
 version = "0.1.0"
 dependencies = [
+ "env_v2",
  "mind_core",
  "world_core",
 ]

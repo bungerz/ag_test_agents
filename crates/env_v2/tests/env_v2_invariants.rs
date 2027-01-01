@@ -1,0 +1,165 @@
+use env_v2::{AlienChemistryEnv, AlienRegime, MacroArenaEnv, WildernessAdapter};
+use mind_core::v2::{MacroHumanMind, UniversalMind, UniversalObservation};
+use world_core::{Dna, World, WorldPreset};
+
+#[test]
+fn alien_world_deterministic_replay_and_regime_inversion() {
+    let run = || {
+        let mut env = AlienChemistryEnv::new(4, AlienRegime::RegimeA, 777);
+        let mut minds: Vec<MacroHumanMind> = (0..4).map(|_| MacroHumanMind::new()).collect();
+        let mut obs = UniversalObservation::default();
+        for t in 0..80u64 {
+            for i in 0..4 {
+                if !env.agents[i].alive {
+                    continue;
+                }
+                env.fill_observation(i, &mut obs);
+                let choice = minds[i].decide(&obs, t * 31 + i as u64);
+                let opt = obs.options[choice];
+                env.apply_action(i, opt);
+            }
+            env.step_end();
+            for i in 0..4 {
+                if env.agents[i].alive {
+                    env.fill_observation(i, &mut obs);
+                    minds[i].observe_outcome(&obs);
+                }
+            }
+        }
+        env.state_hash()
+    };
+    assert_eq!(run(), run(), "AlienChemistryEnv must be bit-identical deterministic");
+}
+
+#[test]
+fn macro_arena_deterministic_replay_and_coop_quarry_mechanics() {
+    let run = || {
+        let mut env = MacroArenaEnv::new(6, 888);
+        let mut minds: Vec<MacroHumanMind> = (0..6).map(|_| MacroHumanMind::new()).collect();
+        let mut obs = UniversalObservation::default();
+        for t in 0..80u64 {
+            env.begin_tick();
+            for i in 0..6 {
+                if !env.agents[i].alive {
+                    continue;
+                }
+                env.fill_observation(i, &mut obs);
+                let choice = minds[i].decide(&obs, t * 47 + i as u64);
+                env.apply_action(i, &obs, choice);
+            }
+            env.finish_tick();
+            for i in 0..6 {
+                if env.agents[i].alive {
+                    env.fill_observation(i, &mut obs);
+                    minds[i].observe_outcome(&obs);
+                }
+            }
+        }
+        env.state_hash()
+    };
+    assert_eq!(run(), run(), "MacroArenaEnv must be bit-identical deterministic");
+
+    // Verify solo quarry fails, while 2 distinct bodies extracting succeed.
+    let mut arena = MacroArenaEnv::new(2, 999);
+    arena.agents[0].loc = 1;
+    arena.agents[1].loc = 1;
+    let mut obs = UniversalObservation::default();
+
+    arena.begin_tick();
+    arena.fill_observation(0, &mut obs);
+    let extract_idx = obs.options.iter().position(|o| o.verb == 1).unwrap();
+    arena.apply_action(0, &obs, extract_idx);
+    arena.finish_tick();
+    assert_eq!(arena.stats.coop_extractions, 0, "solo quarry extraction must not succeed");
+
+    arena.begin_tick();
+    arena.fill_observation(1, &mut obs);
+    let extract_idx = obs.options.iter().position(|o| o.verb == 1).unwrap();
+    arena.apply_action(1, &obs, extract_idx);
+    arena.finish_tick();
+    assert_eq!(arena.stats.coop_extractions, 1, "second distinct extractor within 2 ticks must trigger coop quarry");
+    assert!(arena.agents[1].carrying_food >= 2);
+}
+
+#[test]
+fn wilderness_adapter_bridges_world_core_to_macro_human_mind() {
+    let mut world = World::new(24, 24, WorldPreset::TemperateValley, 555);
+    for _ in 0..4 {
+        let dna = Dna::sample_baseline(&mut world.rng);
+        let x = world.rng.next_range_usize(24);
+        let y = world.rng.next_range_usize(24);
+        world.spawn_body(x, y, dna, true);
+    }
+    let mut minds: Vec<MacroHumanMind> = (0..4).map(|_| MacroHumanMind::new()).collect();
+    let mut obs = UniversalObservation::default();
+    for t in 0..60u64 {
+        world.begin_tick();
+        for i in 0..4 {
+            if !world.bodies[i].alive {
+                continue;
+            }
+            WildernessAdapter::fill_observation(&world, i, &mut obs);
+            assert!(!obs.options.is_empty());
+            let choice = minds[i].decide(&obs, t * 59 + i as u64);
+            let (wact, verb) = WildernessAdapter::to_world_action(&obs, choice);
+            world.bodies[i].last_visible_schema = verb;
+            world.apply_agent_action(i, wact);
+        }
+        world.finish_tick();
+        for i in 0..4 {
+            if world.bodies[i].alive {
+                WildernessAdapter::fill_observation(&world, i, &mut obs);
+                minds[i].observe_outcome(&obs);
+            }
+        }
+    }
+    assert!(minds.iter().any(|m| m.telemetry().concepts_active > 0));
+}
+
+#[test]
+fn macro_arena_multigen_reproduction_deterministic_and_bounded() {
+    use env_v2::MAX_ARENA_POP;
+    let run = || {
+        let mut env = MacroArenaEnv::new(12, 1234);
+        env.enable_reproduction = true;
+        // Start founders near reproductive age so 450 ticks exercises turnover & gen1+ care.
+        for ag in &mut env.agents {
+            ag.age_ticks = 210;
+        }
+        let mut minds: Vec<MacroHumanMind> =
+            (0..MAX_ARENA_POP).map(|_| MacroHumanMind::new()).collect();
+        let mut obs = UniversalObservation::default();
+        let mut born = [false; MAX_ARENA_POP];
+        for t in 0..450u64 {
+            env.begin_tick();
+            for i in 0..env.agents.len() {
+                if !env.agents[i].alive {
+                    continue;
+                }
+                env.fill_observation(i, &mut obs);
+                let c = minds[i].decide(&obs, t * 61 + i as u64);
+                env.apply_action(i, &obs, c);
+            }
+            env.finish_tick();
+            born.fill(false);
+            for ev in &env.births_this_tick {
+                born[ev.slot_idx] = true;
+                minds[ev.slot_idx] = MacroHumanMind::new();
+            }
+            for i in 0..env.agents.len() {
+                if born[i] || !env.agents[i].alive {
+                    continue;
+                }
+                env.fill_observation(i, &mut obs);
+                minds[i].observe_outcome(&obs);
+            }
+            assert!(env.agents.len() <= MAX_ARENA_POP);
+        }
+        (env.state_hash(), env.stats.births, env.stats.max_generation)
+    };
+    let (h1, b1, g1) = run();
+    let (h2, b2, g2) = run();
+    assert_eq!((h1, b1, g1), (h2, b2, g2), "multi-gen MacroArenaEnv must be bit-identical deterministic");
+    assert!(b1 > 0, "expected births during 450 ticks with reproduction enabled");
+    assert!(g1 >= 1, "expected max_generation >= 1");
+}

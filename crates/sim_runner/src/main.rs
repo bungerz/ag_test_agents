@@ -7,6 +7,7 @@ mod layer3;
 mod layer4;
 mod layer5;
 mod runner;
+mod v2_suite;
 
 use bench::run_speed_bench;
 use layer2::{layer2_reports_to_json, run_layer2_suite, run_mill_principle_suite};
@@ -22,6 +23,9 @@ use runner::{reports_to_json, run_layer1_suite, MindKind};
 use std::collections::HashMap;
 use std::env;
 use std::fs;
+use v2_suite::{
+    print_v2_multigen_summary, print_v2_summary, run_v2_multigen_only, run_v2_suite,
+};
 
 fn main() {
     let args: Vec<String> = env::args().collect();
@@ -126,6 +130,16 @@ fn main() {
             }
             print_layer5_summary(&reports, seeds);
         }
+        Some("v2") => {
+            let v2_seeds = if seeds > 1 { seeds } else { 5 };
+            let report = run_v2_suite(v2_seeds);
+            print_v2_summary(&report);
+        }
+        Some("v2-multigen") => {
+            let v2_seeds = if seeds > 1 { seeds } else { 5 };
+            let (am, wm) = run_v2_multigen_only(v2_seeds);
+            print_v2_multigen_summary(&am, &wm, v2_seeds);
+        }
         Some("mill") => {
             let mill = run_mill_principle_suite();
             print_mill_summary(&mill);
@@ -145,7 +159,7 @@ fn main() {
 
     if !bench_speed && suite.is_none() {
         eprintln!(
-            "Usage: sim_runner [--bench-speed] [--suite layer1|layer2|layer3|layer4|layer5|mill|mill3 --worlds 10 --seeds 1] [--json-out path]"
+            "Usage: sim_runner [--bench-speed] [--suite layer1|layer2|layer3|layer4|layer5|v2|v2-multigen|mill|mill3 --worlds 10 --seeds 1] [--json-out path]"
         );
     }
 }
@@ -1611,9 +1625,34 @@ mod tests {
         let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
         scan_dir(&manifest_dir.join("../world_core/src"), &mut hits);
         scan_dir(&manifest_dir.join("../mind_core/src"), &mut hits);
+        scan_dir(&manifest_dir.join("../env_v2/src"), &mut hits);
         assert!(
             hits.is_empty(),
             "First Rule violation(s) found:\n{}",
+            hits.join("\n")
+        );
+    }
+
+    #[test]
+    fn v2_mind_zero_phase1_domain_imports() {
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let v2_dir = manifest_dir.join("../mind_core/src/v2");
+        let banned = ["crate::idea", "ActionTemplate", "sit::", "eff::", "world_core"];
+        let mut hits = Vec::new();
+        for entry in fs::read_dir(&v2_dir).expect("failed reading mind_core/src/v2").flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+                let text = fs::read_to_string(&path).expect("failed reading v2 file");
+                for &pat in &banned {
+                    if text.contains(pat) {
+                        hits.push(format!("{}: banned Phase-1/domain reference '{}'", path.display(), pat));
+                    }
+                }
+            }
+        }
+        assert!(
+            hits.is_empty(),
+            "v2 mind domain-boundary violation(s):\n{}",
             hits.join("\n")
         );
     }
