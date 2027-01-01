@@ -2,7 +2,7 @@
 //! nothing in here ever reaches a mind or changes a world.
 
 use env_v2::wilderness::VIEW_RADIUS;
-use world_core::scales::{CHILDHOOD_TICKS, PLANT_FULL_ENOUGH, SEASON_TICKS};
+use world_core::scales::{CHILDHOOD_TICKS, PLANT_FULL_ENOUGH, SEASON_TICKS, TOO_LITTLE_TO_FEED};
 use world_core::{MatterKind, World, WorldAction};
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -19,6 +19,9 @@ struct Life {
 pub struct Doings {
     plant_strikes: u64,
     empty_plant_strikes: u64,
+    bites: u64,
+    /// Bites of something that feeds nobody.
+    useless_bites: u64,
     grew_up: u64,
     died_young: u64,
     /// Pairs near each other who both lived another season, and how many were near again then.
@@ -36,7 +39,14 @@ fn near(a: &Life, b: &Life) -> bool {
 }
 
 impl Doings {
-    pub fn before(&mut self, world: &World, action: &WorldAction) {
+    /// Notes what person `who` is about to do.
+    pub fn before(&mut self, world: &World, who: usize, action: &WorldAction) {
+        if let WorldAction::Eat(what) = *action {
+            let mouthful = what.or(world.bodies[who].carrying).and_then(|o| world.objects.get(o));
+            let feeds = mouthful.is_some_and(|o| o.props.usable_nutrition() > TOO_LITTLE_TO_FEED);
+            self.bites += 1;
+            self.useless_bites += u64::from(!feeds);
+        }
         if let WorldAction::ApplyForceMatter(target) = *action {
             let Some(o) = world.objects.get(target) else { return };
             if o.alive && o.kind == MatterKind::LivingPlant {
@@ -92,10 +102,12 @@ impl Doings {
     }
 
     /// Everything counted, with what the world itself keeps count of.
-    pub fn metrics(&self, world: &World) -> [(&'static str, f64); 19] {
+    pub fn metrics(&self, world: &World) -> [(&'static str, f64); 21] {
         [
             ("plant_strikes", self.plant_strikes),
             ("empty_plant_strikes", self.empty_plant_strikes),
+            ("bites", self.bites),
+            ("useless_bites", self.useless_bites),
             ("grew_up", self.grew_up),
             ("died_young", self.died_young),
             ("near_pairs", self.near_pairs),
@@ -129,7 +141,7 @@ impl Wilderness {
         Self { world, doings: Doings::default() }
     }
 
-    pub fn metrics(&self) -> [(&'static str, f64); 19] {
+    pub fn metrics(&self) -> [(&'static str, f64); 21] {
         self.doings.metrics(&self.world)
     }
 }
@@ -159,10 +171,27 @@ mod tests {
         let mut seen = Doings::default();
         for growth in [0.9, 0.2] {
             world.objects[plant].growth = growth;
-            seen.before(&world, &WorldAction::ApplyForceMatter(plant));
+            seen.before(&world, 0, &WorldAction::ApplyForceMatter(plant));
         }
-        seen.before(&world, &WorldAction::Rest);
+        seen.before(&world, 0, &WorldAction::Rest);
         assert_eq!((seen.plant_strikes, seen.empty_plant_strikes), (2, 1));
+    }
+
+    #[test]
+    fn useless_bites_are_told_from_meals() {
+        let mut world = land_with(&[(10, 10)]);
+        let thing = (0..world.objects.len())
+            .find(|&o| world.objects[o].alive && world.objects[o].kind != MatterKind::LivingPlant)
+            .expect("something lies around");
+        let mut seen = Doings::default();
+        for nutrition in [0.9, 0.0] {
+            let p = &mut world.objects[thing].props;
+            (p.nutrition, p.decay, p.hardness) = (nutrition, 0.0, 0.0);
+            seen.before(&world, 0, &WorldAction::Eat(Some(thing)));
+        }
+        world.bodies[0].carrying = None;
+        seen.before(&world, 0, &WorldAction::Eat(None));
+        assert_eq!((seen.bites, seen.useless_bites), (3, 2));
     }
 
     #[test]

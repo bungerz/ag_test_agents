@@ -471,12 +471,7 @@ People with the v2 mind now live longer than those with the Phase 1 mind, but ha
 
 ### After That
 
-| | If worlds last | If they still don't |
-|---|---|---|
-| 3.4 | **Whole feelings.** Anger, pride, care and minding bad treatment are felt like hunger or cold, never as an instruction | **No more small repairs.** Put both minds in the same worlds and find the general ability v2 lacks. First suspect: planning several steps ahead. Add that as a whole |
-| 3.5 | **Add nothing and watch** for many generations. Do people stay together? Do things and knowledge outlive them? Do groups differ? | Whole feelings, then watch |
-
-**On hold until people last:** new sounds, marks, more test rooms, separate groups.
+Replaced by Phase 5 below. **On hold until people last:** new sounds, marks, more test rooms, separate groups.
 
 ---
 
@@ -507,12 +502,60 @@ People with the v2 mind now live longer than those with the Phase 1 mind, but ha
 
 ---
 
+### Phase 5 — Seeing What Is Good (IN PROGRESS, approved 2027-01-01)
+> Everything down to "Said in advance" was written and committed **before** any change in behaviour. Step 0, joining the two lines, is told above.
+
+**What was found first** (scratch copies of today's mind, development seeds, for measuring only):
+- A starving person next to a full plant strikes it only 3-4% of the time, at every age.
+- **Four out of five bites are of something useless** (138,000 of 174,000).
+- The mind keeps one average per *kind* of thing, and food and non-food land in the same kind. After 34 real meals, eating is still worth only `+0.03`. Walking up to a thing promises the best its kind has to give, whatever this one looks like.
+
+| Given to people, for measuring only | Worlds that last | Births, against nothing |
+|---|---|---|
+| Nothing | 2 of 20 | |
+| A. Knowing what eating this very thing brings | 0 of 20 | `-17` |
+| B. Walking up to a thing promises only what this thing can give | 6 of 20 | `+35` |
+| **A and B together** | **16 of 20** | `+153` |
+| Going for food in plain view when hungry | 20 of 20 | `+278` |
+| Resting when nothing is lacking | 27 of 30 | `+467` |
+| Remembering where food was | 3 of 30 (4 without) | no clear change |
+
+**Goal:** people learn for themselves, from how things look, what a deed will do to them, and count on that when they think ahead. Nobody tells them what food is.
+
+**DNA or tinkering?** A general way of learning: it works for any deed and any trait and knows neither. The mind already learns this way what comes *within reach* after a deed (`results.rs`); it is missing for what a deed does to *one's own body*.
+
+**Steps, one commit each:**
+
+| Step | What |
+|---|---|
+| 1. Look | Count bites and useless bites. No change in behaviour |
+| 2. Judging by looks | New `looks.rs`: for each deed, which trait of a thing went with which change in one's own body, as far as that is beyond luck, and counted on only as far as it has been less wrong than the kind alone. It counts both when choosing a deed and when thinking of walking up to a thing. One ability, built as a whole, because half of it does harm. Failing tests first. Arm `no_looks` |
+| 3. Final run | Once, on fresh seeds `400-419` |
+
+**Pass marks:**
+
+| # | Gate | Pass when |
+|---|---|---|
+| 1 | Correct | All tests pass, no warnings, replay identical, Phase 1 results unchanged |
+| 2 | Limits | `< 15.0 µs` per person per tick, and at most 5% slower than before on the same machine |
+| 3 | People last | `>= 20%` of 200 wilderness worlds last `3,600t` (same bar as before) |
+| 4 | Looks matter | Against `no_looks`: clearly fewer useless bites and clearly more births |
+| 5 | Nothing lost | Earlier gates hold at unchanged bars (Phase 3.3 gates 4, 5 and 6), and births and lasting worlds are not clearly worse than `no_looks` in the crisis world and the arena over generations |
+
+Gates 1 and 2 are required, the rest are reported as PASS, NULL or FAIL. "Clearly" means a 95% range that excludes zero, or McNemar `p < 0.05` for lasting worlds. Reported, not pass marks: the 25-year run against the Phase 1 mind, rest when nothing is lacking, World 5, the culture test. **No tuning:** built once from its principle.
+
+**Said in advance:** the gain will be smaller than in the table, because there people knew everything from birth, and here they must learn it and may starve first. Gate 2 is tight. More people also means more crowding, and maybe famine later.
+
+**What comes after:** if worlds last, whole feelings (anger, pride, care, minding bad treatment), felt and never as an instruction, and then watching for many generations. If not, the next clue is rest (see the table).
+
+---
+
 ## 4. Quick-Start Resume Checklist
 
 When picking this project back up in a new session:
 1. Read `BIBLE.md` and `plan.md` first.
-2. Run `cargo test --workspace` (expect **112/112 PASS**, zero warnings, First Rule audit & zero-domain-import audit clean).
+2. Run `cargo test --workspace` (expect **113/113 PASS**, zero warnings, First Rule audit & zero-domain-import audit clean).
 3. Run `cargo run --release -p sim_runner -- --suite v2 --seeds 20 --json-out before.json`, and after a change compare with `-- --compare before.json after.json`. Use seeds `0-19` for development and keep `--seed-offset` for the final run (`100-119`, `200-219` and `300-319` are used up). `--export-replay path.json` writes a replay; the viewer `v2_replay_viewer.html` is **not in the repository** yet.
-4. Phase 3.3 is done. Pick up at **"After That"** above, right-hand column: find the general ability v2 lacks. It needs a plan with pass marks and an approval first. Before planning a new phase, compare with `BIBLE.md` and read the ledgers of **both** branches.
+4. Pick up at **Phase 5** above.
 5. Phase 1 baseline commands (`--bench-speed`, `--suite layer1`, `--suite layer5`) remain intact as untouched controls.
 6. Remember to stay honest: never add social rules or domain hacks to `mind_core/src/v2/`, and always report `PASS`/`NULL`/`FAIL` plainly.

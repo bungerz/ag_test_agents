@@ -595,8 +595,10 @@ fn print_doings(r: &Records, bench: &str, c: &str) {
     let share = |a: &str, b: &str| 100.0 * r.ratio(bench, c, a, b);
     let often = |k: &str| 1000.0 * r.ratio(bench, c, k, "ticks_lived");
     println!(
-        "  {:<15}  empty_plant_strikes={:.1}% of {:.0} | shaped={:.1} bound={:.1} fires={:.2} shelters={:.1} marks={:.1} gives={:.1} (food {:.1}) joint: strikes={:.2} kills={:.3} lifts={:.3}",
+        "  {:<15}  useless_bites={:.1}% of {:.0} empty_plant_strikes={:.1}% of {:.0} | shaped={:.1} bound={:.1} fires={:.2} shelters={:.1} marks={:.1} gives={:.1} (food {:.1}) joint: strikes={:.2} kills={:.3} lifts={:.3}",
         "",
+        share("useless_bites", "bites"),
+        often("bites"),
         share("empty_plant_strikes", "plant_strikes"),
         often("plant_strikes"),
         often("shaped"),

@@ -176,7 +176,7 @@ impl Habitat for Wilderness {
     }
     fn act(&mut self, i: usize, obs: &UniversalObservation, choice: usize) {
         let (action, _) = WildernessAdapter::to_world_action(obs, choice);
-        self.doings.before(&self.world, &action);
+        self.doings.before(&self.world, i, &action);
         WildernessAdapter::let_it_be_seen(&mut self.world, i, obs, choice);
         self.world.apply_agent_action(i, action);
     }

@@ -193,7 +193,7 @@ pub fn live_in(
             }
             fill_perception(world, i, &body_snapshot[..n_slots], &mut perceptions[i]);
             let act = to_world_action(minds[i].decide(&perceptions[i], agent_seed(seed, t as u64, i)));
-            doings.before(world, &act);
+            doings.before(world, i, &act);
             world.apply_agent_action(i, act);
         }
 
