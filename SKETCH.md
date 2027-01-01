@@ -201,3 +201,30 @@ cargo run --release -p macro_sketch -- --worlds 60 --first 3000 --years 600 --on
 cargo run --release -p macro_sketch -- --tell 3      # the history of one world, to read
 ```
 
+## Result of the third round (fresh worlds 3000-3059, run once on `c37967a`)
+
+**In one sentence:** people do make customs of their own and hand them on to their children, but in fewer worlds than the mark asked for, and not because they want more.
+
+| # | Claim | Result | |
+|---|---|---|---|
+| 1 | People make customs | **FAILS, narrowly** | 13 of 60 worlds; the mark was 15. It is clearly more than chance finds (`+10` points [+2, +18]), and **0 of 60** if people do not pick up each other's habits (`+22` points [+12, +32]) |
+| 2 | They need more to want | **FAILS** | 12 of 60 without. The new wants even cost know-how: 8 steps deep instead of 11 |
+| 3 | The first half still stands | **HOLDS** | 35 of 60 worlds still snowball at the end. Fewer worlds last than before (42 of 60), because there are bad years now |
+
+**How sure is it?** The look at false alarms also finds something in 7 worlds. So some of the 13 may be chance, and no single custom is certain. That there are any is: none of 60 worlds has one when habits are not handed on.
+
+**Are they about a situation, or does a place always do this?** Looked at afterwards: mostly about the situation. Some of them, in the last thirty years of their world:
+
+| World | What people do there | There | Elsewhere | Same place, when nothing happened |
+|---|---|---|---|---|
+| 3046 | Seeing a robbery, go along with **the one who was robbed** | 12% | 1% | never |
+| 3002, 3023 | Seeing a robbery, go along with **the robber** | 26%, 20% | 0%, 1% | never |
+| 3036 | Given something, give something to someone | 29% | 1% | 17% |
+| 3037 | Seeing a robbery, go and try something new | 82% | 0% | 2% |
+| 3010 | Seeing a robbery, make a thing | 93% | 0% | 67% |
+
+"Elsewhere" is the place in the same world where it is done least.
+
+**What made the difference** was not wanting more, but two things about the mind: telling situations apart, and growing up among people whose deeds one sees. Before those, customs could not exist at all.
+
+**No second round.** The question is answered: they make customs, seldom. Giving them a wish to be like the others would surely bring more, but then the customs would be less their own.

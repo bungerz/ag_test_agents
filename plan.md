@@ -4,33 +4,34 @@
 
 **Goal:** people do something we did not put there, and their children build on it.
 
-**Level:** the rough model of the whole idea (`crates/macro_sketch`, told in [SKETCH.md](SKETCH.md)).
+**Level:** down from the rough model (`crates/macro_sketch`, [SKETCH.md](SKETCH.md)) to the detailed world (`crates/world_core`).
 
-**Question:** do people make customs of their own, if they have more to want than food?
+**Question:** can the detailed nature have no end, so that what is made opens up new things to make?
 
 **Round:** 1 of 2
 
 **Stop when:** the two rounds are over, whatever they show.
 
-## What we know so far
+## What the rough model told us
 
-- Know-how snowballs over generations in most worlds, if people can copy, put things together and imagine.
-- People work together when they need each other, if they can see what others do, talk, and know people apart.
-- Nothing like a custom has appeared. In the model so far none *could*: a mind remembers only "this deed feels good", and a custom is "in this situation one does that". There was also only food to want, and so nothing to have a custom about.
+- **Know-how snowballs** over generations, if people can copy, put things together and imagine.
+- **They work together** when they need each other, if they can see what others do, talk, and know people apart.
+- **They make customs of their own**, seldom (13 of 60 worlds), if they can tell situations apart and grow up seeing what others do. Without that: none.
+- Wanting more than food did not matter for any of this.
+
+So a real mind needs: copy, put together, imagine, talk, see what others do, know people apart, tell situations apart.
+
+In the rough model all of this was *given*. That a real mind can do it is not shown.
 
 ## Now
 
-1. **Done: the detailed nature runs out.** Joining and striking things at random already comes close to the best that its physics allows of everything; no tool will ever strike more than 4.4 times as hard as a fist (`crates/world_core/tests/no_end_of_things.rs`). Nothing was repaired.
-2. **Done:** bad years, things to hold, more feelings, and minds that tell situations apart. A planted custom showed what had been missing: children saw too little of what others do to grow up into one.
-3. **Running:** three claims on fresh worlds (`SKETCH.md`, third round). `--tell <world>` prints the history of a world to read.
+1. Write a plan for a nature without end and have it approved. Nothing is built yet. Known: today's nature ends after a few steps (`crates/world_core/tests/no_end_of_things.rs`). That test has to be turned around.
 
-## After that, whatever comes out
+## After that
 
-Down one level, with a plan of its own:
-
-1. a nature without end in `world_core`,
-2. one new simple mind that copies, combines, imagines and talks, held against the rough model.
+2. One new simple mind that can do what the list above says, held against the rough model at every step.
+3. Let it run for many generations, and watch.
 
 ## Used up seeds
 
-Rough model: 0-23 for development, 1000-1059 and 2000-2059 for final runs. Detailed worlds: see `HISTORY.md`.
+Rough model: 0-23 for development; 1000-1059, 2000-2059 and 3000-3059 for final runs. Detailed worlds: see `HISTORY.md`.

@@ -4,7 +4,11 @@
 
 ## What they made themselves
 
-*Nothing yet.*
+| What | Where | How sure |
+|---|---|---|
+| **Customs of a place**, handed on past the death of all who began them. In one world people go along with whoever was robbed, in two others with the robber; in one, whoever is given something gives something to someone | Rough model, 13 of 60 fresh worlds (`SKETCH.md`, third round) | That there are customs: sure, as there are none in the same 60 worlds if habits are not picked up. Each single one: not sure, up to 7 of the 13 worlds may be chance |
+
+We gave the ability to pick up habits from others. Which habits, and where, is theirs. **In the detailed world: nothing yet.**
 
 Something gets here only if all three hold, in worlds that were not used for building:
 
