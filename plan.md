@@ -393,6 +393,14 @@ Gates 1 and 2 are required, the rest are reported as PASS, NULL or FAIL. "Clearl
 
 **Said in advance:** eyes may help v2 less than Phase 1, because v2 must first learn what a full plant means. The harshest lands may stay empty. If skills go, the alien world and the arena get worse.
 
+**Ledger of 3.3 so far (development seeds)**
+
+- **Step 0, looking.** No world changed by a single bit; `89/89` tests. New file `crates/sim_runner/src/doings.rs` only watches. New experiment `--bench long_run` (25 years, 24 founders of mixed ages, both minds in the same lands; left out of the default run).
+  - **Half of all strikes on plants hit an empty one:** 52% over generations (55% with founders only), 24% for Random. **Without skills it is 28%**, a first clue to why skills harm.
+  - 25 years, 30 worlds: the Phase 1 mind lasts in 8, v2 in 0 (`p = 0.008`), with 222 against 26 births per world. People are there for 11.4 against 2.8 years.
+  - **Correction to the step back above:** children do not die young in v2. 86-87% grow up (95% in Phase 1). It is young adults who starve.
+  - People who are near each other are still near a season later more often than any two people are (16% against 4%), but Random people are too (24% against 9%), so that is no sign of groups yet.
+
 ### After That
 
 | | If worlds last | If they still don't |

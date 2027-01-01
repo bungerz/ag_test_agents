@@ -1,8 +1,11 @@
-//! Multi-world suite for the v2 `MacroHumanMind`: seven experiments on matched worlds,
+//! Multi-world suite for the v2 `MacroHumanMind`: eight experiments on matched worlds,
 //! paired statistics against every control, and the pass marks fixed in `plan.md`.
 
+use crate::doings::Wilderness;
+use crate::layer2::{live_in, settle_founders};
 use crate::layer4::compute_mutual_info_bits;
 use crate::parallel::run_parallel;
+use crate::runner::MindKind;
 use crate::v2_life::{agent_seed, live, LifeTally};
 use crate::v2_records::{Comparison, Record, Records};
 use env_v2::{
@@ -11,11 +14,14 @@ use env_v2::{
 use mind_core::v2::{MacroHumanMind, MacroMindConfig, UniversalMind, UniversalObservation};
 use std::collections::BTreeMap;
 use std::time::Instant;
-use world_core::scales::MAX_LIVING_BODIES;
+use world_core::scales::{MAX_LIVING_BODIES, YEAR_TICKS};
 use world_core::{Dna, World, WorldPreset};
 
 const SALIENT_DIMS: [usize; 4] = [4, 9, 11, 14];
 const WILDERNESS_FOUNDERS: usize = 20;
+/// The long run: both minds settle the same lands with the same founders for 25 years.
+const LONG_RUN_FOUNDERS: usize = 24;
+const LONG_RUN_TICKS: u32 = 12_000;
 /// The speed limit in microseconds per person per tick.
 const SPEED_LIMIT: f64 = 15.0;
 
@@ -25,7 +31,7 @@ pub struct V2Opts {
     pub seeds: usize,
     /// First seed index. Development uses 0..; final verdicts use indices never run before.
     pub seed_offset: usize,
-    /// When set, only experiments whose name is listed here are run.
+    /// When set, only experiments whose name is listed here are run. Otherwise all but the long run.
     pub benches: Option<String>,
     /// When set, only the condition with this exact name is run.
     pub only: Option<String>,
@@ -75,6 +81,7 @@ fn conditions(bench: &str) -> Vec<Condition> {
         "alien" => vec![full, no_salience, random],
         "migration" => vec![full],
         "wilderness" => vec![full, random],
+        "long_run" => vec![full, Condition { name: PHASE_1, ..random }, random],
         "arena" => vec![full, no_faces, no_habits, random],
         "arena_multigen" => vec![full, no_social, no_habits, no_routines, random],
         "wilderness_multigen" => vec![full, no_social, no_routines, no_satiety, no_doubt, no_effort, random],
@@ -91,7 +98,10 @@ fn conditions(bench: &str) -> Vec<Condition> {
     }
 }
 
-pub const BENCHES: [&str; 7] = [
+/// The older mind, with senses and actions written by hand: a measuring stick, not a rival.
+const PHASE_1: &str = "phase_1";
+
+pub const BENCHES: [&str; 8] = [
     "alien",
     "migration",
     "wilderness",
@@ -99,6 +109,7 @@ pub const BENCHES: [&str; 7] = [
     "arena_multigen",
     "wilderness_multigen",
     "crisis",
+    "long_run",
 ];
 
 fn common_metrics(t: &LifeTally) -> BTreeMap<String, f64> {
@@ -137,6 +148,7 @@ fn world_seed(job: &Job) -> u64 {
         "arena_multigen" => (0x2e55_0000_0000_0000, 15_401),
         "crisis" => (0x3a77_0000_0000_0000, 17_389),
         "wilderness" => (0x2c33_0000_0000_0000, 1_000_003),
+        "long_run" => (0x4b88_0000_0000_0000, 1_000_003),
         _ => (0x2f66_0000_0000_0000, 1_000_003),
     };
     let preset_step = if job.bench == "wilderness" { 1009 } else { 1031 };
@@ -216,15 +228,38 @@ fn run_job(job: &Job) -> Record {
             push_sound_counts(&mut extra, &s.ctx_token_counts);
             common_metrics(&tally)
         }
+        "long_run" => {
+            let preset = WorldPreset::ALL[job.preset.unwrap_or(0)];
+            let mut land = Wilderness::new(settle_founders(preset, seed, LONG_RUN_FOUNDERS));
+            let mut metrics = if job.condition.name == PHASE_1 {
+                let (kind, n) = (MindKind::GrowingIdea, LONG_RUN_FOUNDERS);
+                let r = live_in(&mut land, preset, seed, kind, n, LONG_RUN_TICKS);
+                let lived = (r.mean_living * LONG_RUN_TICKS as f32).round() as f64;
+                [
+                    ("lives", (n as u64 + r.total_births) as f64),
+                    ("ticks_lived", lived),
+                    ("births", r.total_births as f64),
+                    ("max_generation", r.max_generation as f64),
+                    ("end_living", r.final_living as f64),
+                ]
+                .map(|(k, v)| (k.to_string(), v))
+                .into()
+            } else {
+                common_metrics(&live(&mut land, mind, MAX_LIVING_BODIES, LONG_RUN_TICKS as u64, seed))
+            };
+            metrics.insert("years".to_string(), land.world.tick as f64 / YEAR_TICKS as f64);
+            extra.extend(land.metrics());
+            metrics
+        }
         _ => {
-            let mut world = settle_wilderness(job, seed);
+            let mut land = Wilderness::new(settle_wilderness(job, seed));
             let (slots, ticks) = if job.bench == "wilderness_multigen" {
                 (MAX_LIVING_BODIES, 3600)
             } else {
                 (WILDERNESS_FOUNDERS, 1440)
             };
-            let tally = live(&mut world, mind, slots, ticks, seed);
-            extra.push(("eats", world.bodies.iter().map(|b| b.eat_count as f64).sum()));
+            let tally = live(&mut land, mind, slots, ticks, seed);
+            extra.extend(land.metrics());
             common_metrics(&tally)
         }
     };
@@ -358,7 +393,7 @@ fn time_one_run(bench: &'static str) -> f64 {
     let (mut secs, mut ticks) = (0.0, 0.0);
     for job in &jobs {
         let seed = world_seed(job);
-        let mut world = settle_wilderness(job, seed);
+        let mut world = Wilderness::new(settle_wilderness(job, seed));
         let multigen = bench == "wilderness_multigen";
         let t0 = Instant::now();
         let (slots, span) =
@@ -377,11 +412,11 @@ pub struct V2Report {
 
 pub fn run_v2_suite(opts: &V2Opts) -> V2Report {
     let wanted = |name: &str| {
-        opts.benches.as_deref().map(|b| b.split(',').any(|x| x == name)).unwrap_or(true)
+        opts.benches.as_deref().map_or(name != "long_run", |b| b.split(',').any(|x| x == name))
     };
     let mut jobs = Vec::new();
     for bench in BENCHES.into_iter().filter(|b| wanted(b)) {
-        let presets: Vec<Option<usize>> = if bench.starts_with("wilderness") {
+        let presets: Vec<Option<usize>> = if bench.starts_with("wilderness") || bench == "long_run" {
             (0..WorldPreset::ALL.len()).map(Some).collect()
         } else {
             vec![None]
@@ -509,6 +544,45 @@ fn print_condition(r: &Records, bench: &str, c: &str) {
         ),
     }
     println!();
+    if bench.starts_with("wilderness") || bench == "long_run" {
+        print_doings(r, bench, c);
+    }
+}
+
+/// What people did with the land and with each other. Counts are per 1,000 ticks lived.
+fn print_doings(r: &Records, bench: &str, c: &str) {
+    let share = |a: &str, b: &str| 100.0 * r.ratio(bench, c, a, b);
+    let often = |k: &str| 1000.0 * r.ratio(bench, c, k, "ticks_lived");
+    println!(
+        "  {:<15}  empty_plant_strikes={:.1}% of {:.0} | shaped={:.1} bound={:.1} fires={:.2} shelters={:.1} marks={:.1} gives={:.1} (food {:.1}) joint: strikes={:.2} kills={:.3} lifts={:.3}",
+        "",
+        share("empty_plant_strikes", "plant_strikes"),
+        often("plant_strikes"),
+        often("shaped"),
+        often("bound"),
+        often("fires"),
+        often("shelters"),
+        often("marks"),
+        often("gives"),
+        often("food_gives"),
+        often("joint_strikes"),
+        often("joint_kills"),
+        often("joint_lifts"),
+    );
+    if r.sum(bench, c, "births") > 0.0 {
+        let (grew, died) = (r.sum(bench, c, "grew_up"), r.sum(bench, c, "died_young"));
+        println!(
+            "  {:<15}  children who grow up={:.1}% | near each other and still near a season later={:.1}% (any two people {:.1}%)",
+            "",
+            100.0 * grew / (grew + died).max(1.0),
+            share("near_pairs_still", "near_pairs"),
+            share("all_pairs_near", "all_pairs"),
+        );
+    }
+    if bench == "long_run" {
+        let n = r.of(bench, c).count().max(1) as f64;
+        println!("  {:<15}  people are there for {:.1} of 25 years on average", "", r.sum(bench, c, "years") / n);
+    }
 }
 
 /// The five parts of the migration test.

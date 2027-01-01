@@ -11,7 +11,8 @@ use crate::scales::{
     FORCE_STAMINA_COST, GERMINATION_CHANCE_PER_TICK, HEAL_RATE, IGNITION_TEMP, INFANCY_TICKS,
     INFANT_NURSE_PARENT_COST, INFANT_NURSE_RATE, LIFT_RATIO, MARK_WEATHER_RATE, MAX_LIVING_BODIES,
     MAX_PLANTS_PER_TILE, MAX_SHED_PER_TILE, MOVE_ENERGY_COST, MOVE_STAMINA_COST, OBJECT_COOL_RATE,
-    PASSIVE_STAMINA_RECOVERY, PATH_WEAR_DECAY, PATH_WEAR_STEP, PLANT_GROWTH_RATE,
+    PASSIVE_STAMINA_RECOVERY, PATH_WEAR_DECAY, PATH_WEAR_STEP, PLANT_FULL_ENOUGH,
+    PLANT_GROWTH_RATE,
     REPRO_COOLDOWN_TICKS, REPRO_ENERGY_COST_PARTNER, REPRO_ENERGY_COST_PRIMARY, REPRO_MIN_AGE,
     REPRO_MIN_ENERGY, REPRO_MIN_INTEGRITY, REPRO_MIN_WARMTH, REST_STAMINA_RECOVERY,
     STRENGTH_PLASTICITY_RATE, WARMTH_CONVERGENCE_RATE,
@@ -381,7 +382,7 @@ impl World {
                     let shakes = contributors.min(2);
                     for _ in 0..shakes {
                         let growth = self.objects[target].growth;
-                        if growth < 0.45 || total_force < 0.55 {
+                        if growth < PLANT_FULL_ENOUGH || total_force < 0.55 {
                             break;
                         }
                         let ti = self.tile_idx(tx, ty);

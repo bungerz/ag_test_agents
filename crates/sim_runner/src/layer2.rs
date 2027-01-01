@@ -1,6 +1,7 @@
 //! Layer 2 multi-generation experiment runner and 3-phase Mill Principle resource-shift test.
 
 use crate::bridge::{fill_perception, to_world_action};
+use crate::doings::Wilderness;
 use crate::runner::MindKind;
 use mind_core::{ActionTemplate, AutonomousMind, Perception};
 use std::time::Instant;
@@ -76,6 +77,30 @@ fn agent_seed(world_seed: u64, tick: u64, slot_idx: usize) -> u64 {
     z ^ (z >> 31)
 }
 
+/// A land where children can be born, settled by adults of mixed ages near its middle.
+pub fn settle_founders(preset: WorldPreset, seed: u64, n_founders: usize) -> World {
+    let mut world = World::new(48, 48, preset, seed);
+    world.enable_reproduction = true;
+    let cx = world.width / 2;
+    let cy = world.height / 2;
+    for _ in 0..n_founders {
+        let dna = Dna::sample_baseline(&mut world.rng);
+        let x = (cx as i32 + world.rng.next_range_usize(17) as i32 - 8)
+            .clamp(0, world.width as i32 - 1) as usize;
+        let y = (cy as i32 + world.rng.next_range_usize(17) as i32 - 8)
+            .clamp(0, world.height as i32 - 1) as usize;
+        let slot = world.spawn_body(x, y, dna, true);
+        let max_life = world.bodies[slot].max_lifespan;
+        let min_age = world_core::scales::REPRO_MIN_AGE;
+        let max_age = ((max_life as usize) * 45 / 100).max(min_age as usize + 1);
+        world.bodies[slot].age_ticks =
+            min_age + world.rng.next_range_usize(max_age - min_age as usize) as u32;
+        world.bodies[slot].repro_cooldown =
+            world.rng.next_range_usize(world_core::scales::REPRO_COOLDOWN_TICKS as usize) as u32;
+    }
+    world
+}
+
 pub fn run_layer2_world(
     preset: WorldPreset,
     seed: u64,
@@ -83,8 +108,20 @@ pub fn run_layer2_world(
     n_founders: usize,
     total_ticks: u32,
 ) -> Layer2WorldReport {
-    let mut world = World::new(48, 48, preset, seed);
-    world.enable_reproduction = true;
+    let mut land = Wilderness::new(settle_founders(preset, seed, n_founders));
+    live_in(&mut land, preset, seed, mind_kind, n_founders, total_ticks)
+}
+
+/// Phase 1 minds live in `land` for up to `total_ticks`.
+pub fn live_in(
+    land: &mut Wilderness,
+    preset: WorldPreset,
+    seed: u64,
+    mind_kind: MindKind,
+    n_founders: usize,
+    total_ticks: u32,
+) -> Layer2WorldReport {
+    let Wilderness { world, doings } = land;
 
     let mut minds: Vec<Box<dyn AutonomousMind>> = (0..MAX_LIVING_BODIES)
         .map(|_| mind_kind.make())
@@ -99,32 +136,16 @@ pub fn run_layer2_world(
     let mut slot_was_alive = vec![false; MAX_LIVING_BODIES];
     let mut body_snapshot: Vec<(usize, usize, bool)> = vec![(0, 0, false); MAX_LIVING_BODIES];
 
-    let cx = world.width / 2;
-    let cy = world.height / 2;
     let mut g0_cold = 0.0f32;
     let mut g0_metab = 0.0f32;
     let mut g0_cur = 0.0f32;
     let mut g0_frame = 0.0f32;
-
-    for _ in 0..n_founders {
-        let dna = Dna::sample_baseline(&mut world.rng);
-        g0_cold += dna.cold_tolerance;
-        g0_metab += dna.metabolism_rate;
-        g0_cur += dna.curiosity_sens;
-        g0_frame += dna.base_frame;
-        let x = (cx as i32 + world.rng.next_range_usize(17) as i32 - 8)
-            .clamp(0, world.width as i32 - 1) as usize;
-        let y = (cy as i32 + world.rng.next_range_usize(17) as i32 - 8)
-            .clamp(0, world.height as i32 - 1) as usize;
-        let slot = world.spawn_body(x, y, dna, true);
-        let max_life = world.bodies[slot].max_lifespan;
-        let min_age = world_core::scales::REPRO_MIN_AGE;
-        let max_age = ((max_life as usize) * 45 / 100).max(min_age as usize + 1);
-        world.bodies[slot].age_ticks =
-            min_age + world.rng.next_range_usize(max_age - min_age as usize) as u32;
-        world.bodies[slot].repro_cooldown =
-            world.rng.next_range_usize(world_core::scales::REPRO_COOLDOWN_TICKS as usize) as u32;
-        slot_was_alive[slot] = true;
+    for (slot, b) in world.bodies.iter().enumerate() {
+        g0_cold += b.dna.cold_tolerance;
+        g0_metab += b.dna.metabolism_rate;
+        g0_cur += b.dna.curiosity_sens;
+        g0_frame += b.dna.base_frame;
+        slot_was_alive[slot] = b.alive;
     }
 
     let nf = n_founders.max(1) as f32;
@@ -170,12 +191,14 @@ pub fn run_layer2_world(
             if !body_snapshot[i].2 {
                 continue;
             }
-            fill_perception(&world, i, &body_snapshot[..n_slots], &mut perceptions[i]);
-            let act = minds[i].decide(&perceptions[i], agent_seed(seed, t as u64, i));
-            world.apply_agent_action(i, to_world_action(act));
+            fill_perception(world, i, &body_snapshot[..n_slots], &mut perceptions[i]);
+            let act = to_world_action(minds[i].decide(&perceptions[i], agent_seed(seed, t as u64, i)));
+            doings.before(world, &act);
+            world.apply_agent_action(i, act);
         }
 
         world.finish_tick();
+        doings.after_tick(world);
 
         // Harvest telemetry from newly deceased slots BEFORE any birth recycles them.
         let n_slots_after = world.bodies.len();
@@ -204,7 +227,7 @@ pub fn run_layer2_world(
             if !world.bodies[i].alive || newborn_slots.contains(&i) {
                 continue;
             }
-            fill_perception(&world, i, &body_snapshot[..n_slots_after], &mut perceptions[i]);
+            fill_perception(world, i, &body_snapshot[..n_slots_after], &mut perceptions[i]);
             minds[i].observe_outcome(&perceptions[i]);
         }
 

@@ -57,6 +57,8 @@ pub const FIRE_FUEL_BURN_RATE: f32 = 0.55 / DAY_TICKS as f32;
 pub const OBJECT_COOL_RATE: f32 = 1.6 / DAY_TICKS as f32;
 /// Plant growth rate per tick under ideal moisture and warmth.
 pub const PLANT_GROWTH_RATE: f32 = 1.35 / (DAY_TICKS as f32 * 3.0);
+/// How full a plant must be before anything can be shaken from it.
+pub const PLANT_FULL_ENOUGH: f32 = 0.45;
 /// Seed germination progress threshold.
 pub const GERMINATION_CHANCE_PER_TICK: f32 = 0.14 / DAY_TICKS as f32;
 /// Path wear added per step and decayed per tick.

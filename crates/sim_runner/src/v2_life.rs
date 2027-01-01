@@ -1,12 +1,13 @@
 //! One shared life loop for every v2 world: perceive, decide, act, live with the outcome,
 //! be born, die. Experiments differ only in which world and which mind they plug in.
 
+use crate::doings::Wilderness;
 use env_v2::{AlienChemistryEnv, CrisisFrontierEnv, MacroArenaEnv, WildernessAdapter};
 use mind_core::v2::{
     MacroHumanMind, MacroMindConfig, UniversalMind, UniversalObservation, UniversalRandomMind,
     ENTITY_FEAT_DIM,
 };
-use world_core::{DeathCause, World};
+use world_core::DeathCause;
 
 #[inline]
 pub fn agent_seed(world_seed: u64, tick: u64, idx: usize) -> u64 {
@@ -127,44 +128,44 @@ impl Habitat for CrisisFrontierEnv {
     }
 }
 
-impl Habitat for World {
+impl Habitat for Wilderness {
     fn begin_tick(&mut self) {
-        World::begin_tick(self);
+        self.world.begin_tick();
     }
     fn slots(&self) -> usize {
-        self.bodies.len()
+        self.world.bodies.len()
     }
     fn alive(&self, i: usize) -> bool {
-        self.bodies[i].alive
+        self.world.bodies[i].alive
     }
     fn generation(&self, i: usize) -> u32 {
-        self.bodies[i].generation
+        self.world.bodies[i].generation
     }
     fn perceive(&self, i: usize, out: &mut UniversalObservation) {
-        WildernessAdapter::fill_observation(self, i, out);
+        WildernessAdapter::fill_observation(&self.world, i, out);
     }
     fn perceive_outcome(&self, i: usize, out: &mut UniversalObservation) {
-        WildernessAdapter::fill_outcome_observation(self, i, out);
+        WildernessAdapter::fill_outcome_observation(&self.world, i, out);
     }
     fn act(&mut self, i: usize, obs: &UniversalObservation, choice: usize) {
         let (action, verb) = WildernessAdapter::to_world_action(obs, choice);
-        self.bodies[i].last_visible_schema = verb;
-        self.apply_agent_action(i, action);
+        self.doings.before(&self.world, &action);
+        self.world.bodies[i].last_visible_schema = verb;
+        self.world.apply_agent_action(i, action);
     }
     fn rests(&self, obs: &UniversalObservation, choice: usize) -> bool {
         obs.options[choice].verb == 0
     }
     fn finish_tick(&mut self) {
-        World::finish_tick(self);
+        self.world.finish_tick();
+        self.doings.after_tick(&self.world);
     }
     fn births(&self) -> Vec<(usize, u32)> {
-        self.births_this_tick
-            .iter()
-            .map(|b| (b.slot_idx, self.bodies[b.slot_idx].generation))
-            .collect()
+        let w = &self.world;
+        w.births_this_tick.iter().map(|b| (b.slot_idx, w.bodies[b.slot_idx].generation)).collect()
     }
     fn death_cause(&self, i: usize) -> Option<DeathCause> {
-        Some(self.bodies[i].death_cause)
+        Some(self.world.bodies[i].death_cause)
     }
 }
 
