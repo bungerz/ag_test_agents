@@ -26,9 +26,12 @@ impl World {
         for b in &mut self.bodies {
             if b.alive {
                 b.prev_homeostasis = b.homeostasis();
+                b.prev_comfort = b.feelings.comfort;
                 b.resting_this_tick = false;
                 b.harm_this_tick = 0.0;
                 b.last_harmed_by = 0;
+                b.last_received_from = 0;
+                b.last_received_nutr = 0.0;
                 b.last_signal = ([0; 4], 0);
                 b.last_visible_schema = 255;
                 b.last_visible_effects = 0;
@@ -78,6 +81,9 @@ impl World {
             WorldAction::MarkSurface(obj_idx, tokens, len) => {
                 self.action_mark_surface(agent_idx, obj_idx, tokens, len);
             }
+            WorldAction::GiveCarried(target_idx) => {
+                self.action_give_carried(agent_idx, target_idx);
+            }
         }
     }
 
@@ -96,9 +102,9 @@ impl World {
         if dx == 0 && dy == 0 {
             return;
         }
-        let (x, y, carrying, age_ticks, parent_ids) = {
+        let (x, y, carrying, age_ticks, parent_ids, integrity) = {
             let b = &self.bodies[agent_idx];
-            (b.x, b.y, b.carrying, b.age_ticks, b.parent_ids)
+            (b.x, b.y, b.carrying, b.age_ticks, b.parent_ids, b.integrity)
         };
         if age_ticks < INFANCY_TICKS && (parent_ids[0] != 0 || parent_ids[1] != 0) {
             let has_living_parent = self.bodies.iter().any(|ob| {
@@ -120,7 +126,8 @@ impl World {
         let elev_gain = (self.tiles[dst_ti].elevation - self.tiles[cur_ti].elevation).max(0.0);
         let wear_discount = 1.0 - self.tiles[dst_ti].wear * 0.42;
         let carried_mass = carrying.map(|i| self.objects[i].props.mass).unwrap_or(0.0);
-        let burden = 1.0 + carried_mass * 0.45 + elev_gain * 1.4;
+        let injury_tax = 1.0 + (0.70 - integrity).max(0.0) * 1.2;
+        let burden = (1.0 + carried_mass * 0.45 + elev_gain * 1.4) * injury_tax;
 
         let stam_cost = MOVE_STAMINA_COST * wear_discount * burden;
         if self.bodies[agent_idx].stamina < stam_cost * 0.5 {
@@ -262,9 +269,9 @@ impl World {
         if obj_idx >= self.objects.len() || !self.objects[obj_idx].alive {
             return;
         }
-        let (bx, by, strength, carrying, stamina) = {
+        let (bx, by, strength, carrying, stamina, integrity) = {
             let b = &self.bodies[agent_idx];
-            (b.x, b.y, b.strength, b.carrying, b.stamina)
+            (b.x, b.y, b.strength, b.carrying, b.stamina, b.integrity)
         };
         if stamina < FORCE_STAMINA_COST * 0.5 {
             return;
@@ -285,7 +292,9 @@ impl World {
                 (0.28, 0.05, false, 0.25)
             };
 
-        let force_mag = strength * (0.75 + striker_mass * 0.35) * (1.0 + striker_sharpness * 0.65);
+        let eff_strength = strength * (0.55 + 0.45 * (integrity / 0.70).min(1.0));
+        let force_mag =
+            eff_strength * (0.75 + striker_mass * 0.35) * (1.0 + striker_sharpness * 0.65);
 
         let b = &mut self.bodies[agent_idx];
         b.stamina = (b.stamina - FORCE_STAMINA_COST).max(0.0);
@@ -463,12 +472,35 @@ impl World {
                     // Large fauna (mass >= 1.4) physically resist weak uncoordinated solo strikes
                     // and retaliate, creating a real physical advantage to combined force or sharp tools.
                     let is_large = target_props.mass >= 1.4;
+                    let (prev_force, prev_actor, prev_ttl) = {
+                        let o = &self.objects[target];
+                        (o.recent_force, o.recent_force_actor, o.recent_force_ttl)
+                    };
+                    let flanked = self.enable_combined_force
+                        && is_large
+                        && prev_ttl > 0
+                        && prev_actor != 0
+                        && forces[start..i]
+                            .iter()
+                            .any(|f| self.bodies[f.actor_idx].id != prev_actor);
+                    let effective_force = if flanked {
+                        total_force + prev_force * 0.85
+                    } else {
+                        total_force
+                    };
                     let threshold_met = !is_large
-                        || total_force >= target_props.mass * 0.95
-                        || (max_sharpness >= 0.55 && total_force >= target_props.mass * 0.70);
+                        || effective_force >= target_props.mass * 0.95
+                        || (max_sharpness >= 0.55 && effective_force >= target_props.mass * 0.70);
                     if !threshold_met {
                         self.objects[target].fauna_energy =
                             (self.objects[target].fauna_energy - 0.03).max(0.05);
+                        if is_large {
+                            let lead_id = self.bodies[primary_actor].id;
+                            let o = &mut self.objects[target];
+                            o.recent_force = total_force;
+                            o.recent_force_actor = lead_id;
+                            o.recent_force_ttl = 2;
+                        }
                         for f in &forces[start..i] {
                             let b = &mut self.bodies[f.actor_idx];
                             if b.alive {
@@ -477,7 +509,10 @@ impl World {
                             }
                         }
                     } else {
-                        let dmg = (total_force * (0.35 + max_sharpness * 0.65))
+                        if is_large && flanked && contributors == 1 {
+                            self.total_combined_force_hits += 1;
+                        }
+                        let dmg = (effective_force * (0.35 + max_sharpness * 0.65))
                             / (0.55 + target_props.mass * 0.55);
                         self.objects[target].fauna_energy -= dmg;
                         if self.objects[target].fauna_energy <= 0.0 {
@@ -496,7 +531,7 @@ impl World {
                                     hardness: 0.14,
                                     sharpness: 0.0,
                                     flexibility: 0.35,
-                                    moisture: 0.65,
+                                    moisture: if is_large { 0.78 } else { 0.65 },
                                     nutrition: if is_large {
                                         0.92
                                     } else {
@@ -525,7 +560,7 @@ impl World {
                                 self.spawn_object(tx, ty, sinew, MatterKind::RawMatter);
                             }
                             self.bodies[primary_actor].harvest_events += 1;
-                            if is_large && contributors >= 2 {
+                            if is_large && (contributors >= 2 || flanked) {
                                 self.total_large_fauna_coop_kills += 1;
                             }
                             for f in &forces[start..i] {
@@ -752,6 +787,69 @@ impl World {
         b.last_action_tag = 11;
         b.last_visible_effects |= 1 << 24;
         self.total_marks_made += 1;
+    }
+
+    /// Hand-to-hand physical transfer of a carried object to an adjacent free-handed body.
+    fn action_give_carried(&mut self, actor_idx: usize, target_idx: usize) {
+        if !self.enable_give
+            || actor_idx == target_idx
+            || target_idx >= self.bodies.len()
+            || !self.bodies[target_idx].alive
+        {
+            return;
+        }
+        let Some(obj_idx) = self.bodies[actor_idx].carrying else {
+            return;
+        };
+        if obj_idx >= self.objects.len() || !self.objects[obj_idx].alive {
+            return;
+        }
+        if self.bodies[actor_idx].stamina < 0.015 || self.bodies[target_idx].carrying.is_some() {
+            return;
+        }
+        let (ax, ay, actor_id) = (
+            self.bodies[actor_idx].x,
+            self.bodies[actor_idx].y,
+            self.bodies[actor_idx].id,
+        );
+        let (tx, ty, target_str, target_comfort, target_energy) = (
+            self.bodies[target_idx].x,
+            self.bodies[target_idx].y,
+            self.bodies[target_idx].strength,
+            self.bodies[target_idx].feelings.comfort,
+            self.bodies[target_idx].energy,
+        );
+        if ax.abs_diff(tx) > 1 || ay.abs_diff(ty) > 1 {
+            return;
+        }
+        if self.objects[obj_idx].props.mass > target_str * LIFT_RATIO {
+            return;
+        }
+        let usable_nutr = self.objects[obj_idx].props.usable_nutrition();
+        let a = &mut self.bodies[actor_idx];
+        a.carrying = None;
+        a.stamina = (a.stamina - 0.015).max(0.0);
+        a.last_action_tag = 12;
+        a.last_visible_effects |= 1 << 28;
+        a.give_events += 1;
+
+        let t = &mut self.bodies[target_idx];
+        t.carrying = Some(obj_idx);
+        t.last_received_from = actor_id;
+        t.last_received_nutr = usable_nutr;
+
+        let obj = &mut self.objects[obj_idx];
+        obj.carried_by = Some(target_idx);
+        obj.x = tx;
+        obj.y = ty;
+
+        self.total_gives += 1;
+        if usable_nutr >= 0.06 {
+            self.total_food_gives += 1;
+        }
+        if target_comfort < 0.55 || target_energy < 0.45 {
+            self.total_give_to_distressed += 1;
+        }
     }
 
     fn step_environment(&mut self) {
@@ -1081,7 +1179,19 @@ impl World {
             self.spawn_object(x, y, props, MatterKind::RawMatter);
         }
 
-        // 5. Simple fauna wandering every 8 ticks.
+        // 5. Decay fauna stagger window every tick; simple fauna wandering every 8 ticks.
+        for &fidx in &self.fauna_objects {
+            if fidx < self.objects.len() && self.objects[fidx].alive {
+                let o = &mut self.objects[fidx];
+                if o.recent_force_ttl > 0 {
+                    o.recent_force_ttl -= 1;
+                    if o.recent_force_ttl == 0 {
+                        o.recent_force = 0.0;
+                        o.recent_force_actor = 0;
+                    }
+                }
+            }
+        }
         if self.tick % 8 == 0 {
             let mut alive_fauna = Vec::with_capacity(self.fauna_objects.len());
             let fauna_list = std::mem::take(&mut self.fauna_objects);
@@ -1093,7 +1203,7 @@ impl World {
                     continue;
                 }
                 alive_fauna.push(fidx);
-                if self.rng.next_f32() < 0.55 {
+                if self.objects[fidx].recent_force_ttl == 0 && self.rng.next_f32() < 0.55 {
                     let dx = (self.rng.next_range_usize(3) as i32) - 1;
                     let dy = (self.rng.next_range_usize(3) as i32) - 1;
                     let (fx, fy) = (self.objects[fidx].x, self.objects[fidx].y);
@@ -1112,7 +1222,7 @@ impl World {
         }
 
         // 6. Natural fauna reproduction so large/small fauna ecosystems persist without depletion.
-        let fauna_cap = (self.width * self.height) / 70;
+        let fauna_cap = (self.width * self.height) / 55;
         if self.tick > 0
             && self.tick % (DAY_TICKS as u64 * 2) == 0
             && self.fauna_objects.len() < fauna_cap
@@ -1180,10 +1290,22 @@ impl World {
     fn step_bodies(&mut self) {
         self.rebuild_body_grid();
         let n_bodies = self.bodies.len();
-        let positions: Vec<(u64, usize, usize, bool, bool, f32, f32)> = self
+        let positions: Vec<(u64, usize, usize, bool, bool, f32, f32, f32)> = self
             .bodies
             .iter()
             .map(|b| {
+                let est_comfort = (b.energy * 0.35
+                    + b.warmth * 0.30
+                    + b.integrity * 0.25
+                    + b.stamina * 0.10)
+                    .clamp(0.0, 1.0);
+                let relief = if (b.age_ticks < CHILDHOOD_TICKS || b.prev_comfort < 0.55)
+                    && est_comfort > b.prev_comfort + 0.01
+                {
+                    ((est_comfort - b.prev_comfort) * 3.0).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
                 (
                     b.id,
                     b.x,
@@ -1192,6 +1314,7 @@ impl World {
                     b.age_ticks < CHILDHOOD_TICKS && b.feelings.comfort < 0.55,
                     b.energy,
                     b.warmth,
+                    relief,
                 )
             })
             .collect();
@@ -1221,12 +1344,22 @@ impl World {
 
             // Nearby body scan via coarse 4x4 spatial grid before mutably borrowing `bodies[i]`.
             let mut nearby_bodies = 0usize;
+            let mut adj_warm_bodies = 0usize;
             let mut nearby_young_distressed = false;
+            let mut nearby_distressed_relief = 0.0f32;
             self.for_each_body_near(bx, by, 3, |j| {
                 if j == i {
                     return;
                 }
                 nearby_bodies += 1;
+                let dist = positions[j].1.abs_diff(bx).max(positions[j].2.abs_diff(by));
+                if dist <= 1 && positions[j].6 > 0.35 {
+                    adj_warm_bodies += 1;
+                }
+                if dist <= 2 {
+                    nearby_distressed_relief =
+                        (nearby_distressed_relief + positions[j].7).min(1.0);
+                }
                 if positions[j].4 {
                     nearby_young_distressed = true;
                 }
@@ -1261,7 +1394,7 @@ impl World {
                 let p1 = b.parent_ids[1];
                 if p0 != 0 || p1 != 0 {
                     let mut chosen: Option<(usize, usize, usize, f32, f32)> = None;
-                    for (j, &(oid, ox, oy, oalive, _, oenergy, owarmth)) in
+                    for (j, &(oid, ox, oy, oalive, _, oenergy, owarmth, _)) in
                         positions.iter().enumerate()
                     {
                         if j == i || !oalive {
@@ -1285,9 +1418,16 @@ impl World {
                 }
             }
 
-            // Thermal equilibrium with ambient tile, shelter, cold tolerance, acclimation, and carried heat.
+            // Thermal equilibrium with ambient tile, shelter, cold tolerance, acclimation, carried heat, and huddling.
             let cold_buffer = 0.18 * b.dna.cold_tolerance + b.cold_acclimation * 0.25 + carried_shelter;
-            let target_warmth = (tile_temp + cold_buffer + carried_warmth + shelter * 0.14).clamp(0.0, 1.0);
+            let huddle_warmth = if tile_temp < 0.50 {
+                (adj_warm_bodies.min(3) as f32) * 0.045
+            } else {
+                0.0
+            };
+            let target_warmth =
+                (tile_temp + cold_buffer + carried_warmth + shelter * 0.14 + huddle_warmth)
+                    .clamp(0.0, 1.0);
             let rest_buf = if b.resting_this_tick { 0.65 } else { 1.0 };
             let delta_w = (target_warmth - b.warmth) * WARMTH_CONVERGENCE_RATE * rest_buf;
             b.warmth = (b.warmth + delta_w).clamp(0.0, 1.0);
@@ -1323,7 +1463,7 @@ impl World {
                 b.harm_this_tick += dmg;
                 b.total_cold_damage += dmg;
             } else if b.resting_this_tick && b.energy > 0.45 && b.warmth > 0.45 {
-                b.integrity = (b.integrity + HEAL_RATE).min(1.0);
+                b.integrity = (b.integrity + HEAL_RATE * (1.0 + shelter * 0.5)).min(1.0);
             }
 
             // Death checks.
@@ -1368,6 +1508,7 @@ impl World {
                 b.harm_this_tick,
                 nearby_bodies,
                 nearby_young_distressed,
+                nearby_distressed_relief,
                 novelty,
             );
         }

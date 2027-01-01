@@ -6,7 +6,7 @@ use crate::interface::Perception;
 pub const MAX_IDEAS: usize = 192;
 
 /// Number of material-grounded primitive motor schemas.
-pub const NUM_TEMPLATES: usize = 35;
+pub const NUM_TEMPLATES: usize = 36;
 
 /// Bit positions for compact physical situation encoding (`u64`).
 pub mod sit {
@@ -52,6 +52,8 @@ pub mod sit {
     pub const NEAR_FAMILIAR_GOOD: u64 = 1 << 39;
     pub const NEAR_FAMILIAR_BAD: u64 = 1 << 40;
     pub const ADJ_AGENT: u64 = 1 << 41;
+    pub const ADJ_AGENT_FREE_HANDS: u64 = 1 << 42;
+    pub const ADJ_AGENT_DISTRESSED: u64 = 1 << 43;
 
     /// Masks out volatile need bits when checking causal environment preconditions.
     pub const ENV_MASK: u64 = !(HUNGRY | VERY_HUNGRY | CHILLY | COLD | TIRED | INJURED);
@@ -87,6 +89,8 @@ pub mod eff {
     pub const AGENT_DIST_ROSE: u32 = 1 << 25;
     pub const SIGNAL_CLOSER: u32 = 1 << 26;
     pub const MARK_CLOSER: u32 = 1 << 27;
+    pub const GAVE_ITEM: u32 = 1 << 28;
+    pub const RECEIVED_ITEM: u32 = 1 << 29;
 }
 
 /// Encodes raw sensory perception into a compact situation bitmask.
@@ -147,11 +151,16 @@ pub fn encode_situation(p: &Perception) -> (u64, u8, u8) {
 
     if !p.nearby_agents.is_empty() {
         bits |= sit::NEAR_AGENT;
-        if p.nearby_agents
-            .iter()
-            .any(|a| a.dx.unsigned_abs().max(a.dy.unsigned_abs()) <= 1)
-        {
-            bits |= sit::ADJ_AGENT;
+        for a in &p.nearby_agents {
+            if a.dx.unsigned_abs().max(a.dy.unsigned_abs()) <= 1 {
+                bits |= sit::ADJ_AGENT;
+                if !a.carrying_any {
+                    bits |= sit::ADJ_AGENT_FREE_HANDS;
+                }
+                if a.apparent_comfort < 0.55 {
+                    bits |= sit::ADJ_AGENT_DISTRESSED;
+                }
+            }
         }
     }
     for s in &p.heard_signals {
@@ -275,6 +284,7 @@ pub enum ActionTemplate {
     MoveTowardMarked = 32,
     MoveAwayFromAgent = 33,
     ApplyForceAgent = 34,
+    GiveCarried = 35,
 }
 
 impl ActionTemplate {
@@ -314,6 +324,7 @@ impl ActionTemplate {
         ActionTemplate::MoveTowardMarked,
         ActionTemplate::MoveAwayFromAgent,
         ActionTemplate::ApplyForceAgent,
+        ActionTemplate::GiveCarried,
     ];
 
     /// Minimal physical precondition bit required to even attempt the motor schema.
@@ -354,6 +365,7 @@ impl ActionTemplate {
             ActionTemplate::MoveTowardMarked => sit::NEAR_MARKED,
             ActionTemplate::MoveAwayFromAgent => sit::NEAR_AGENT,
             ActionTemplate::ApplyForceAgent => sit::ADJ_AGENT,
+            ActionTemplate::GiveCarried => sit::CARRY_ANY | sit::ADJ_AGENT_FREE_HANDS,
         }
     }
 

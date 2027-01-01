@@ -5,6 +5,7 @@ mod bridge;
 mod layer2;
 mod layer3;
 mod layer4;
+mod layer5;
 mod runner;
 
 use bench::run_speed_bench;
@@ -16,6 +17,7 @@ use layer3::{
 use layer4::{
     compute_mutual_info_bits, layer4_reports_to_json, run_layer4_suite, Layer4Condition,
 };
+use layer5::{layer5_reports_to_json, run_layer5_suite, Layer5Condition};
 use runner::{reports_to_json, run_layer1_suite, MindKind};
 use std::collections::HashMap;
 use std::env;
@@ -115,6 +117,15 @@ fn main() {
             }
             print_layer4_summary(&reports, seeds);
         }
+        Some("layer5") => {
+            let reports = run_layer5_suite(worlds, seeds);
+            if let Some(ref path) = json_out {
+                fs::write(path, layer5_reports_to_json(&reports))
+                    .expect("failed writing json output");
+                println!("Wrote JSON report to {}", path);
+            }
+            print_layer5_summary(&reports, seeds);
+        }
         Some("mill") => {
             let mill = run_mill_principle_suite();
             print_mill_summary(&mill);
@@ -134,7 +145,7 @@ fn main() {
 
     if !bench_speed && suite.is_none() {
         eprintln!(
-            "Usage: sim_runner [--bench-speed] [--suite layer1|layer2|layer3|layer4|mill|mill3 --worlds 10 --seeds 1] [--json-out path]"
+            "Usage: sim_runner [--bench-speed] [--suite layer1|layer2|layer3|layer4|layer5|mill|mill3 --worlds 10 --seeds 1] [--json-out path]"
         );
     }
 }
@@ -1193,6 +1204,342 @@ fn print_layer4_summary(reports: &[layer4::Layer4WorldReport], seeds: usize) {
     println!(
         "4. Surface mark clustering (marked {:.1}% vs unmarked {:.1}%, active={}): {}",
         full_marked_pct * 100.0, full_unmarked_pct * 100.0, full_active_marked,
+        if g4 { "PASS" } else { "NULL" }
+    );
+}
+
+fn print_layer5_summary(reports: &[layer5::Layer5WorldReport], n_seeds: usize) {
+    println!(
+        "\n=== LAYER 5 AGGREGATE BY CONDITION ({} runs, {} seed(s)) ===",
+        reports.len(),
+        n_seeds
+    );
+    let mut full_slots = 0usize;
+    let mut full_ratio = 0.0f64;
+    let mut full_late_us = 0.0f64;
+    let mut full_coop = 0u64;
+    let mut full_anc_ck = 0usize;
+    let mut full_max_hops = 0u32;
+    let mut full_persisted = 0usize;
+    let mut full_mean_end = 0.0f64;
+    let mut full_food_gives = 0u64;
+    let mut full_ate5 = 0u64;
+    let mut full_recip = 0u64;
+    let mut full_pair_rate = 0.0f64;
+    let mut full_post_harm = 0.0f64;
+    let mut no_give_persisted = 0usize;
+    let mut no_give_mean_end = 0.0f64;
+    let mut no_cf_persisted = 0usize;
+    let mut no_cf_mean_end = 0.0f64;
+    let mut no_face_pair_rate = 0.0f64;
+    let mut no_face_post_harm = 0.0f64;
+    let mut no_face_recip = 0u64;
+    let mut full_mi = 0.0f64;
+    let mut full_lis_diff = 0.0f64;
+    let mut full_beats_surv_control = false;
+
+    for cond in Layer5Condition::ALL {
+        let sub: Vec<_> = reports.iter().filter(|r| r.condition == cond.name()).collect();
+        if sub.is_empty() {
+            continue;
+        }
+        let n = sub.len() as f64;
+        let persisted = sub.iter().filter(|r| r.final_living > 0).count();
+        let mean_end = sub.iter().map(|r| r.final_living as f64).sum::<f64>() / n;
+        let births: u64 = sub.iter().map(|r| r.total_births).sum();
+        let best_gen = sub.iter().map(|r| r.max_generation).max().unwrap_or(0);
+        let max_slots = sub.iter().map(|r| r.final_body_vec_len).max().unwrap_or(0);
+        let coop_f: u64 = sub.iter().map(|r| r.total_large_fauna_coop_kills).sum();
+        let coop_b: u64 = sub.iter().map(|r| r.total_heavy_boulder_coop_moves).sum();
+        let anc_ck: usize = sub.iter().map(|r| r.final_ancestor_chunks_active).sum();
+        let max_hops = sub.iter().map(|r| r.max_cultural_hops).max().unwrap_or(0);
+        let gives: u64 = sub.iter().map(|r| r.total_gives).sum();
+        let fgives: u64 = sub.iter().map(|r| r.total_food_gives).sum();
+        let dgives: u64 = sub.iter().map(|r| r.gives_to_distressed).sum();
+        let ate5: u64 = sub.iter().map(|r| r.receiver_ate_within_5).sum();
+        let recip: u64 = sub.iter().map(|r| r.reciprocal_pairs).sum();
+        let ds: u64 = sub.iter().map(|r| r.deaths_starvation).sum();
+        let dh: u64 = sub.iter().map(|r| r.deaths_hypothermia).sum();
+        let di: u64 = sub.iter().map(|r| r.deaths_injury).sum();
+        let doa: u64 = sub.iter().map(|r| r.deaths_old_age).sum();
+        let e_cnt = sub.iter().filter(|r| r.early_us_per_agent_tick > 0.0).count().max(1) as f64;
+        let l_cnt = sub.iter().filter(|r| r.late_us_per_agent_tick > 0.0).count().max(1) as f64;
+        let e_us = sub.iter().map(|r| r.early_us_per_agent_tick).sum::<f64>() / e_cnt;
+        let l_us = sub.iter().map(|r| r.late_us_per_agent_tick).sum::<f64>() / l_cnt;
+        let ratio = if e_us > 0.0 { l_us / e_us } else { 0.0 };
+        let pr_hits: u64 = sub.iter().map(|r| r.pair_repeat_hits).sum();
+        let pr_tot: u64 = sub.iter().map(|r| r.pair_repeat_total).sum();
+        let pair_rate = if pr_tot > 0 { pr_hits as f64 / pr_tot as f64 } else { 0.0 };
+        let ph_sum: f64 = sub.iter().map(|r| r.post_harm_dist_sum).sum();
+        let ph_cnt: u64 = sub.iter().map(|r| r.post_harm_dist_cnt).sum();
+        let ph_dist = if ph_cnt > 0 { ph_sum / ph_cnt as f64 } else { 0.0 };
+        let strikes: u64 = sub.iter().map(|r| r.agent_strikes_total).sum();
+        let sig_a: u64 = sub.iter().map(|r| r.signals_emitted_a).sum();
+        let sig_b: u64 = sub.iter().map(|r| r.signals_emitted_b).sum();
+        let sig_h: u64 = sub.iter().map(|r| r.signals_heard).sum();
+        let marks: u64 = sub.iter().map(|r| r.marks_made).sum();
+
+        println!(
+            "{:<18}: persisted={}/{} end={:.1} births={} bgen={} slots={} | coop={}({}/{}) anc_ck={} hops={} | give={}(food={},dist={},ate5={},rec={}) | strikes={} pair={:.1}% ph5={:.2} | sig={}/{} hrd={} mrk={} | deaths[S={} H={} I={} O={}] | speed {:.2}->{:.2} ({:.2}x)",
+            cond.name(),
+            persisted,
+            sub.len(),
+            mean_end,
+            births,
+            best_gen,
+            max_slots,
+            coop_f + coop_b,
+            coop_f,
+            coop_b,
+            anc_ck,
+            max_hops,
+            gives,
+            fgives,
+            dgives,
+            ate5,
+            recip,
+            strikes,
+            pair_rate * 100.0,
+            ph_dist,
+            sig_a,
+            sig_b,
+            sig_h,
+            marks,
+            ds,
+            dh,
+            di,
+            doa,
+            e_us,
+            l_us,
+            ratio
+        );
+
+        match cond {
+            Layer5Condition::Full => {
+                full_slots = max_slots;
+                full_ratio = ratio;
+                full_late_us = l_us;
+                full_coop = coop_f + coop_b;
+                full_anc_ck = anc_ck;
+                full_max_hops = max_hops;
+                full_persisted = persisted;
+                full_mean_end = mean_end;
+                full_food_gives = fgives;
+                full_ate5 = ate5;
+                full_recip = recip;
+                full_pair_rate = pair_rate;
+                full_post_harm = ph_dist;
+            }
+            Layer5Condition::NoGive => {
+                no_give_persisted = persisted;
+                no_give_mean_end = mean_end;
+            }
+            Layer5Condition::NoCombinedForce => {
+                no_cf_persisted = persisted;
+                no_cf_mean_end = mean_end;
+            }
+            Layer5Condition::NoFaceMemory => {
+                no_face_pair_rate = pair_rate;
+                no_face_post_harm = ph_dist;
+                no_face_recip = recip;
+            }
+            Layer5Condition::NoSignals => {}
+        }
+    }
+
+    // Paired win rates vs controls.
+    println!("\n=== PAIRED MATCHED-SEED WIN RATES (full vs controls) ===");
+    for other in [
+        Layer5Condition::NoGive,
+        Layer5Condition::NoSignals,
+        Layer5Condition::NoFaceMemory,
+        Layer5Condition::NoCombinedForce,
+    ] {
+        let mut ew = 0usize;
+        let mut el = 0usize;
+        let mut bw = 0usize;
+        let mut bl = 0usize;
+        for f in reports.iter().filter(|r| r.condition == "full") {
+            if let Some(o) = reports
+                .iter()
+                .find(|r| r.preset == f.preset && r.seed == f.seed && r.condition == other.name())
+            {
+                if f.final_living > o.final_living {
+                    ew += 1;
+                } else if f.final_living < o.final_living {
+                    el += 1;
+                }
+                if f.total_births > o.total_births {
+                    bw += 1;
+                } else if f.total_births < o.total_births {
+                    bl += 1;
+                }
+            }
+        }
+        if matches!(other, Layer5Condition::NoGive | Layer5Condition::NoCombinedForce) && ew > el {
+            full_beats_surv_control = true;
+        }
+        println!(
+            "full vs {:<18}: end_pop {}W/{}L | births {}W/{}L",
+            other.name(),
+            ew,
+            el,
+            bw,
+            bl
+        );
+    }
+
+    let fsub: Vec<_> = reports.iter().filter(|r| r.condition == "full").collect();
+    if !fsub.is_empty() {
+        let gives: u64 = fsub.iter().map(|r| r.total_gives).sum();
+        let fgives: u64 = fsub.iter().map(|r| r.total_food_gives).sum();
+        let dgives: u64 = fsub.iter().map(|r| r.gives_to_distressed).sum();
+        let ate5: u64 = fsub.iter().map(|r| r.receiver_ate_within_5).sum();
+        let recip: u64 = fsub.iter().map(|r| r.reciprocal_pairs).sum();
+        let ate5_pct = if fgives > 0 {
+            ate5 as f64 * 100.0 / fgives as f64
+        } else {
+            0.0
+        };
+        println!("\n=== PHYSICAL TRANSFER & RECIPROCITY AUDIT (`full`) ===");
+        println!(
+            "  gives={} | food_gives={} | to_distressed={} | ate_within_5={}/{} ({:.1}%) | reciprocal_pairs={}",
+            gives, fgives, dgives, ate5, fgives, ate5_pct, recip
+        );
+
+        let dp_sum: f64 = fsub.iter().map(|r| r.dist_pos_face_sum).sum();
+        let dp_cnt: u64 = fsub.iter().map(|r| r.dist_pos_face_cnt).sum();
+        let dn_sum: f64 = fsub.iter().map(|r| r.dist_neg_face_sum).sum();
+        let dn_cnt: u64 = fsub.iter().map(|r| r.dist_neg_face_cnt).sum();
+        let alive_runs = fsub.iter().filter(|r| r.final_living > 0).count().max(1) as f64;
+        let mean_kf = fsub.iter().filter(|r| r.final_living > 0).map(|r| r.mean_known_faces).sum::<f64>() / alive_runs;
+        let mean_pf = fsub.iter().filter(|r| r.final_living > 0).map(|r| r.mean_pos_faces).sum::<f64>() / alive_runs;
+        let mean_nf = fsub.iter().filter(|r| r.final_living > 0).map(|r| r.mean_neg_faces).sum::<f64>() / alive_runs;
+        println!("\n=== FACE ASSOCIATION AUDIT (`full`) ===");
+        println!(
+            "  surviving mean faces: known={:.2} pos={:.2} neg={:.2}",
+            mean_kf, mean_pf, mean_nf
+        );
+        println!(
+            "  mean dist while visible: pos_face={:.3} (n={}) vs neg_face={:.3} (n={})",
+            if dp_cnt > 0 { dp_sum / dp_cnt as f64 } else { 0.0 },
+            dp_cnt,
+            if dn_cnt > 0 { dn_sum / dn_cnt as f64 } else { 0.0 },
+            dn_cnt
+        );
+        println!(
+            "  5-tick post-harm separation: full={:.3} vs no_face_memory={:.3} | pair_repeat: full={:.2}% vs no_face_memory={:.2}% | recip: full={} vs no_face_memory={}",
+            full_post_harm,
+            no_face_post_harm,
+            full_pair_rate * 100.0,
+            no_face_pair_rate * 100.0,
+            full_recip,
+            no_face_recip
+        );
+
+        let mut agg_ct = [[0u64; 2]; 4];
+        for r in &fsub {
+            for c in 0..4 {
+                agg_ct[c][0] += r.ctx_token_counts[c][0];
+                agg_ct[c][1] += r.ctx_token_counts[c][1];
+            }
+        }
+        full_mi = compute_mutual_info_bits(&agg_ct);
+        let tot_a = (agg_ct[0][0] + agg_ct[1][0] + agg_ct[2][0] + agg_ct[3][0]).max(1) as f64;
+        let tot_b = (agg_ct[0][1] + agg_ct[1][1] + agg_ct[2][1] + agg_ct[3][1]).max(1) as f64;
+        let la_app: u64 = fsub.iter().map(|r| r.listener_a_approach).sum();
+        let la_ret: u64 = fsub.iter().map(|r| r.listener_a_retreat).sum();
+        let la_tot: u64 = fsub.iter().map(|r| r.listener_a_total).sum();
+        let lb_app: u64 = fsub.iter().map(|r| r.listener_b_approach).sum();
+        let lb_ret: u64 = fsub.iter().map(|r| r.listener_b_retreat).sum();
+        let lb_tot: u64 = fsub.iter().map(|r| r.listener_b_total).sum();
+        let app_a = if la_tot > 0 { la_app as f64 / la_tot as f64 } else { 0.0 };
+        let ret_a = if la_tot > 0 { la_ret as f64 / la_tot as f64 } else { 0.0 };
+        let app_b = if lb_tot > 0 { lb_app as f64 / lb_tot as f64 } else { 0.0 };
+        let ret_b = if lb_tot > 0 { lb_ret as f64 / lb_tot as f64 } else { 0.0 };
+        let da_sum: f64 = fsub.iter().map(|r| r.lis_a_d5_sum).sum();
+        let da_cnt: u64 = fsub.iter().map(|r| r.lis_a_d5_cnt).sum();
+        let db_sum: f64 = fsub.iter().map(|r| r.lis_b_d5_sum).sum();
+        let db_cnt: u64 = fsub.iter().map(|r| r.lis_b_d5_cnt).sum();
+        let d5_a = if da_cnt > 0 { da_sum / da_cnt as f64 } else { 0.0 };
+        let d5_b = if db_cnt > 0 { db_sum / db_cnt as f64 } else { 0.0 };
+        full_lis_diff = (app_a - app_b).abs();
+
+        println!("\n=== SIGNAL GROUNDING & LISTENER AUDIT (`full`) ===");
+        println!("  Pooled I(Context; Token) = {:.5} bits", full_mi);
+        let labels = ["large_fauna", "nutritious ", "inj_or_cold", "other      "];
+        for c in 0..4 {
+            println!(
+                "  {} : A={:>6} ({:>5.1}%) | B={:>6} ({:>5.1}%)",
+                labels[c],
+                agg_ct[c][0],
+                agg_ct[c][0] as f64 * 100.0 / tot_a,
+                agg_ct[c][1],
+                agg_ct[c][1] as f64 * 100.0 / tot_b
+            );
+        }
+        println!(
+            "  listener 1-tick vs A (n={}): approach={:.1}% retreat={:.1}% | d(t+5)-d(t)={:+.3} (n={})",
+            la_tot, app_a * 100.0, ret_a * 100.0, d5_a, da_cnt
+        );
+        println!(
+            "  listener 1-tick vs B (n={}): approach={:.1}% retreat={:.1}% | d(t+5)-d(t)={:+.3} (n={}) | |appA-appB|={:.2}%",
+            lb_tot, app_b * 100.0, ret_b * 100.0, d5_b, db_cnt, full_lis_diff * 100.0
+        );
+
+        let mk_tot: u64 = fsub.iter().map(|r| r.active_marked_end).sum();
+        let mk_use: u64 = fsub.iter().map(|r| r.marked_near_useful_end).sum();
+        let um_tot: u64 = fsub.iter().map(|r| r.unmarked_total_end).sum();
+        let um_use: u64 = fsub.iter().map(|r| r.unmarked_near_useful_end).sum();
+        let mk_pct = if mk_tot > 0 { mk_use as f64 / mk_tot as f64 } else { 0.0 };
+        let um_pct = if um_tot > 0 { um_use as f64 / um_tot as f64 } else { 0.0 };
+        println!("\n=== SURFACE MARK CLUSTERING AUDIT (`full`, tick 12,000) ===");
+        println!(
+            "  marked near useful: {}/{} ({:.1}%) vs unmarked durable near useful: {}/{} ({:.1}%)",
+            mk_use, mk_tot, mk_pct * 100.0, um_use, um_tot, um_pct * 100.0
+        );
+    }
+
+    let g1 = full_slots <= 256
+        && (full_ratio <= 1.40 || full_late_us < 6.0)
+        && full_coop > 0
+        && full_anc_ck > 0
+        && full_max_hops >= 2;
+    let ate_ratio = if full_food_gives > 0 {
+        full_ate5 as f64 / full_food_gives as f64
+    } else {
+        0.0
+    };
+    let beats_surv = full_persisted > no_give_persisted
+        || full_persisted > no_cf_persisted
+        || full_mean_end > no_give_mean_end
+        || full_mean_end > no_cf_mean_end
+        || full_beats_surv_control;
+    let g2 = full_food_gives > 0 && ate_ratio >= 0.20 && beats_surv;
+    let g3 = full_mi >= 0.01 && full_lis_diff >= 0.02;
+    let g4 = full_post_harm > no_face_post_harm + 0.10
+        || full_pair_rate > no_face_pair_rate + 0.01
+        || (full_recip >= 10 && full_recip as f64 >= (no_face_recip as f64) * 1.20);
+
+    println!("\n=== PRE-COMMITTED LAYER 5 GATES ===");
+    println!(
+        "1. No regressions (slots={}<=256, ratio={:.2}x, late={:.2} us/at, coop={}, anc_ck={}, hops={}): {}",
+        full_slots, full_ratio, full_late_us, full_coop, full_anc_ck, full_max_hops,
+        if g1 { "PASS" } else { "FAIL" }
+    );
+    println!(
+        "2. Transfer & survival (food_gives={}, ate5={:.1}%>=20%, persisted {}/{} vs no_give {}/{}, no_cf {}/{}): {}",
+        full_food_gives, ate_ratio * 100.0, full_persisted, n_seeds * 10, no_give_persisted, n_seeds * 10, no_cf_persisted, n_seeds * 10,
+        if g2 { "PASS" } else { "NULL" }
+    );
+    println!(
+        "3. Emergent signaling (I={:.5} bits >= 0.01, |appA-appB|={:.2}% >= 2%): {}",
+        full_mi, full_lis_diff * 100.0,
+        if g3 { "PASS" } else { "NULL" }
+    );
+    println!(
+        "4. Reciprocity & face grouping (ph5 {:.3} vs {:.3}, pair {:.2}% vs {:.2}%, recip {} vs {}): {}",
+        full_post_harm, no_face_post_harm, full_pair_rate * 100.0, no_face_pair_rate * 100.0, full_recip, no_face_recip,
         if g4 { "PASS" } else { "NULL" }
     );
 }

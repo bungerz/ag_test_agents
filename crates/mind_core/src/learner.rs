@@ -24,6 +24,7 @@ pub struct MindConfig {
     pub enable_face_memory: bool,
     pub enable_signals: bool,
     pub enable_marks: bool,
+    pub enable_give: bool,
 }
 
 impl Default for MindConfig {
@@ -33,6 +34,7 @@ impl Default for MindConfig {
             enable_face_memory: true,
             enable_signals: true,
             enable_marks: true,
+            enable_give: true,
         }
     }
 }
@@ -46,12 +48,31 @@ struct FaceEntry {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
+struct HeardEcho {
+    sender_id: u64,
+    x: usize,
+    y: usize,
+    token: u8,
+    heard_tick: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
 struct EpisodeEntry {
     idea_id: u64,
+    effects: u32,
     delta: [f32; 5],
     net_gain: f32,
     valid: bool,
+    credited: bool,
+    had_near_agent: bool,
 }
+
+const TAG_ONLY_EFFECTS: u32 = eff::SIGNAL_EMITTED | eff::SURFACE_MARKED | eff::GAVE_ITEM;
+const DELAYED_LINK_EFFECTS: u32 = eff::SIGNAL_EMITTED
+    | eff::SURFACE_MARKED
+    | eff::GAVE_ITEM
+    | eff::SIGNAL_CLOSER
+    | eff::MARK_CLOSER;
 
 /// Completely blank-at-birth general learner.
 /// Contains zero preloaded survival policies or social concepts.
@@ -95,6 +116,7 @@ pub struct GrowingIdeaMind {
     reverse_eng_ideas_total: u64,
     signals_emitted: u64,
     marks_made: u64,
+    gives_made: u64,
     ticks_since_consolidate: u32,
     /// Small memory of recent situation novelty for curiosity.
     recent_sits: [u64; 16],
@@ -104,6 +126,8 @@ pub struct GrowingIdeaMind {
     last_seen_pos: usize,
     /// Bounded associative face memory (raw lived valence per encountered individual).
     faces: [FaceEntry; FACE_CAP],
+    /// Short-lived auditory working memory so heard sounds stay actionable across multiple steps.
+    heard_echoes: [HeardEcho; 4],
     /// Strictly invisible identity & generation stamps for read-only ratchet auditing.
     self_body_id: u64,
     self_gen: u32,
@@ -167,12 +191,14 @@ impl GrowingIdeaMind {
             reverse_eng_ideas_total: 0,
             signals_emitted: 0,
             marks_made: 0,
+            gives_made: 0,
             ticks_since_consolidate: 0,
             recent_sits: [0; 16],
             recent_sit_pos: 0,
             last_seen: [(0, 255, u64::MAX); 8],
             last_seen_pos: 0,
             faces: [FaceEntry::default(); FACE_CAP],
+            heard_echoes: [HeardEcho::default(); 4],
             self_body_id: body_id,
             self_gen: generation,
             config,
@@ -191,6 +217,7 @@ impl GrowingIdeaMind {
             ActionTemplate::MarkNearbySurface | ActionTemplate::MoveTowardMarked => {
                 self.config.enable_marks
             }
+            ActionTemplate::GiveCarried => self.config.enable_give,
             _ => true,
         }
     }
@@ -269,30 +296,113 @@ impl GrowingIdeaMind {
         (p.feelings.closeness + face_shift).clamp(0.0, 1.0)
     }
 
-    fn augment_face_bits(&self, p: &Perception, mut sit_bits: u64) -> u64 {
-        if !self.config.enable_face_memory {
-            return sit_bits;
+    fn record_heard_signals(&mut self, p: &Perception) {
+        if !self.config.enable_signals {
+            return;
         }
-        for a in &p.nearby_agents {
-            if let Some((val, enc)) = self.face_valence(a.entity_id) {
-                if val > 0.04 && enc >= 2 {
-                    sit_bits |= sit::NEAR_FAMILIAR_GOOD;
+        let max_x = p.world_width.saturating_sub(1) as i32;
+        let max_y = p.world_height.saturating_sub(1) as i32;
+        for s in &p.heard_signals {
+            if s.token != 1 && s.token != 2 {
+                continue;
+            }
+            let sx = (p.x as i32 + s.dx as i32).clamp(0, max_x) as usize;
+            let sy = (p.y as i32 + s.dy as i32).clamp(0, max_y) as usize;
+            if let Some(slot) = self
+                .heard_echoes
+                .iter_mut()
+                .find(|e| e.sender_id == s.sender_id && e.token == s.token)
+            {
+                slot.x = sx;
+                slot.y = sy;
+                slot.heard_tick = p.tick;
+                continue;
+            }
+            let mut pick = 0usize;
+            let mut oldest = u64::MAX;
+            for (i, e) in self.heard_echoes.iter().enumerate() {
+                if e.token == 0 {
+                    pick = i;
+                    break;
                 }
-                if val < -0.05 {
-                    sit_bits |= sit::NEAR_FAMILIAR_BAD;
+                if e.heard_tick < oldest {
+                    oldest = e.heard_tick;
+                    pick = i;
                 }
             }
+            self.heard_echoes[pick] = HeardEcho {
+                sender_id: s.sender_id,
+                x: sx,
+                y: sy,
+                token: s.token,
+                heard_tick: p.tick,
+            };
+        }
+    }
+
+    fn active_echo_for_token(&self, p: &Perception, token: u8) -> Option<(i8, i8)> {
+        if !self.config.enable_signals {
+            return None;
+        }
+        self.heard_echoes
+            .iter()
+            .filter(|e| {
+                e.token == token
+                    && p.tick.saturating_sub(e.heard_tick) <= 6
+                    && (e.x != p.x || e.y != p.y)
+            })
+            .max_by_key(|e| e.heard_tick)
+            .map(|e| {
+                (
+                    (e.x as i32 - p.x as i32).clamp(-127, 127) as i8,
+                    (e.y as i32 - p.y as i32).clamp(-127, 127) as i8,
+                )
+            })
+    }
+
+    fn augment_sensory_bits(&self, p: &Perception, mut sit_bits: u64) -> u64 {
+        if self.config.enable_face_memory {
+            for a in &p.nearby_agents {
+                if let Some((val, enc)) = self.face_valence(a.entity_id) {
+                    if val > 0.04 && enc >= 2 {
+                        sit_bits |= sit::NEAR_FAMILIAR_GOOD;
+                    }
+                    if val < -0.05 {
+                        sit_bits |= sit::NEAR_FAMILIAR_BAD;
+                    }
+                }
+            }
+        }
+        if self.active_echo_for_token(p, 1).is_some() {
+            sit_bits |= sit::HEARD_SIG_A;
+        }
+        if self.active_echo_for_token(p, 2).is_some() {
+            sit_bits |= sit::HEARD_SIG_B;
         }
         sit_bits
     }
 
     #[inline]
-    fn nearest_signal_dist(p: &Perception) -> u8 {
-        p.heard_signals
+    fn nearest_signal_dist(&self, p: &Perception) -> u8 {
+        let live = p
+            .heard_signals
             .iter()
             .map(|s| s.dx.unsigned_abs().max(s.dy.unsigned_abs()))
             .min()
-            .unwrap_or(255)
+            .unwrap_or(255);
+        if !self.config.enable_signals {
+            return live;
+        }
+        let echo = self
+            .heard_echoes
+            .iter()
+            .filter(|e| (e.token == 1 || e.token == 2) && p.tick.saturating_sub(e.heard_tick) <= 6)
+            .map(|e| {
+                e.x.abs_diff(p.x).max(e.y.abs_diff(p.y)).min(255) as u8
+            })
+            .min()
+            .unwrap_or(255);
+        live.min(echo)
     }
 
     #[inline]
@@ -596,23 +706,29 @@ impl GrowingIdeaMind {
                 .iter()
                 .filter(|s| s.token == 1)
                 .min_by_key(|s| s.dx.unsigned_abs().max(s.dy.unsigned_abs()))
-                .map(|s| step_toward(s.dx, s.dy))
+                .map(|s| (s.dx, s.dy))
+                .or_else(|| self.active_echo_for_token(p, 1))
+                .map(|(dx, dy)| step_toward(dx, dy))
                 .unwrap_or_else(|| self.explore_move(p, rng_seed)),
             ActionTemplate::MoveTowardSignalB => p
                 .heard_signals
                 .iter()
                 .filter(|s| s.token == 2)
                 .min_by_key(|s| s.dx.unsigned_abs().max(s.dy.unsigned_abs()))
-                .map(|s| step_toward(s.dx, s.dy))
+                .map(|s| (s.dx, s.dy))
+                .or_else(|| self.active_echo_for_token(p, 2))
+                .map(|(dx, dy)| step_toward(dx, dy))
                 .unwrap_or_else(|| self.explore_move(p, rng_seed)),
             ActionTemplate::MoveAwayFromSignalA => p
                 .heard_signals
                 .iter()
                 .filter(|s| s.token == 1)
                 .min_by_key(|s| s.dx.unsigned_abs().max(s.dy.unsigned_abs()))
-                .map(|s| {
-                    let rx = -s.dx.signum();
-                    let ry = -s.dy.signum();
+                .map(|s| (s.dx, s.dy))
+                .or_else(|| self.active_echo_for_token(p, 1))
+                .map(|(dx, dy)| {
+                    let rx = -dx.signum();
+                    let ry = -dy.signum();
                     if rx == 0 && ry == 0 {
                         self.explore_move(p, rng_seed)
                     } else {
@@ -625,9 +741,11 @@ impl GrowingIdeaMind {
                 .iter()
                 .filter(|s| s.token == 2)
                 .min_by_key(|s| s.dx.unsigned_abs().max(s.dy.unsigned_abs()))
-                .map(|s| {
-                    let rx = -s.dx.signum();
-                    let ry = -s.dy.signum();
+                .map(|s| (s.dx, s.dy))
+                .or_else(|| self.active_echo_for_token(p, 2))
+                .map(|(dx, dy)| {
+                    let rx = -dx.signum();
+                    let ry = -dy.signum();
                     if rx == 0 && ry == 0 {
                         self.explore_move(p, rng_seed)
                     } else {
@@ -701,6 +819,37 @@ impl GrowingIdeaMind {
                 target
                     .map(|a| Action::ApplyForceAgent(a.handle))
                     .unwrap_or(Action::Idle)
+            }
+            ActionTemplate::GiveCarried => {
+                if !has_carry {
+                    Action::Idle
+                } else {
+                    let target = if self.config.enable_face_memory {
+                        p.nearby_agents
+                            .iter()
+                            .filter(|a| {
+                                a.dx.unsigned_abs().max(a.dy.unsigned_abs()) <= 1
+                                    && !a.carrying_any
+                            })
+                            .max_by(|a, b| {
+                                let va =
+                                    self.face_valence(a.entity_id).map(|(v, _)| v).unwrap_or(0.0);
+                                let vb =
+                                    self.face_valence(b.entity_id).map(|(v, _)| v).unwrap_or(0.0);
+                                va.partial_cmp(&vb).unwrap_or(std::cmp::Ordering::Equal)
+                            })
+                    } else {
+                        p.nearby_agents.iter().find(|a| {
+                            a.dx.unsigned_abs().max(a.dy.unsigned_abs()) <= 1 && !a.carrying_any
+                        })
+                    };
+                    if let Some(a) = target {
+                        self.gives_made += 1;
+                        Action::GiveCarried(a.handle)
+                    } else {
+                        Action::Idle
+                    }
+                }
             }
         }
     }
@@ -881,14 +1030,30 @@ impl GrowingIdeaMind {
             ActionTemplate::EmitSignalA
             | ActionTemplate::EmitSignalB
             | ActionTemplate::MarkNearbySurface => {
-                let ctx = precond
-                    & (sit::NEAR_LARGE_FAUNA
-                        | sit::NEAR_NUTR
-                        | sit::NEAR_FAMILIAR_BAD
-                        | sit::COLD
-                        | sit::INJURED);
-                let lowest = if ctx != 0 { ctx & ctx.wrapping_neg() } else { 0 };
-                (true, base | lowest)
+                let ctx = if (precond & sit::NEAR_LARGE_FAUNA) != 0 {
+                    sit::NEAR_LARGE_FAUNA
+                } else if (precond & sit::NEAR_FAMILIAR_BAD) != 0 {
+                    sit::NEAR_FAMILIAR_BAD
+                } else if (precond & sit::INJURED) != 0 {
+                    sit::INJURED
+                } else if (precond & sit::COLD) != 0 {
+                    sit::COLD
+                } else if (precond & sit::NEAR_NUTR) != 0 {
+                    sit::NEAR_NUTR
+                } else {
+                    0
+                };
+                (true, base | ctx)
+            }
+            ActionTemplate::GiveCarried => {
+                let ctx = if (precond & sit::ADJ_AGENT_DISTRESSED) != 0 {
+                    sit::ADJ_AGENT_DISTRESSED
+                } else if (precond & sit::NEAR_FAMILIAR_GOOD) != 0 {
+                    sit::NEAR_FAMILIAR_GOOD
+                } else {
+                    0
+                };
+                (true, base | ctx | (precond & sit::CARRY_NUTR))
             }
             ActionTemplate::MoveAwayFromAgent => (true, base | (precond & sit::NEAR_FAMILIAR_BAD)),
             ActionTemplate::MoveTowardAgent => (true, base | (precond & sit::NEAR_FAMILIAR_GOOD)),
@@ -915,17 +1080,30 @@ impl GrowingIdeaMind {
             } else {
                 self.try_counts[t.index()]
             };
-            let novelty_w = 1.0 / (1.0 + eff_tries as f32 * 0.45);
-            let known_penalty = self
-                .ideas
-                .iter()
-                .filter(|it| {
-                    matches!(it.body, IdeaBody::Primitive(pt) if pt == t)
-                        && self.can_run_idea(it, cur_sit)
-                })
-                .map(|it| it.reality_score)
-                .fold(0.0f32, f32::min)
-                .min(0.0);
+            let mut novelty_w = 1.0 / (1.0 + eff_tries as f32 * 0.45);
+            let mut known_penalty = 0.0f32;
+            let mut saw_matching = false;
+            let mut all_unrewarded = true;
+            for it in &self.ideas {
+                if matches!(it.body, IdeaBody::Primitive(pt) if pt == t)
+                    && self.can_run_idea(it, cur_sit)
+                {
+                    saw_matching = true;
+                    known_penalty = known_penalty.min(it.reality_score.min(0.0));
+                    let max_bodily_d = it.expected_delta[0]
+                        .max(it.expected_delta[1])
+                        .max(it.expected_delta[2]);
+                    if it.reality_score > 0.0
+                        || max_bodily_d > 0.002
+                        || (it.expected_effects & !TAG_ONLY_EFFECTS) != 0
+                    {
+                        all_unrewarded = false;
+                    }
+                }
+            }
+            if saw_matching && all_unrewarded && self.try_counts[t.index()] >= 3 {
+                novelty_w *= 0.20;
+            }
             let score = novelty_w * 0.8 + noise * 0.35 + known_penalty * 2.5;
             if score > best_score {
                 best_score = score;
@@ -943,6 +1121,7 @@ impl GrowingIdeaMind {
         delta: [f32; 5],
     ) -> u64 {
         let (is_ctx_keyed, ctx_key) = Self::context_key_for(t, precond);
+        let non_tag_eff = effects & !TAG_ONLY_EFFECTS;
         if let Some(existing) = self.ideas.iter_mut().find(|it| {
             matches!(it.body, IdeaBody::Primitive(pt) if pt == t)
                 && (!is_ctx_keyed || it.precondition == ctx_key)
@@ -959,9 +1138,9 @@ impl GrowingIdeaMind {
             existing.reality_score = (existing.reality_score * 0.8 + net.clamp(-1.0, 1.0) * 0.2)
                 .clamp(-1.0, 1.0);
             existing.uses += 1;
-            if net > 0.005 || (effects != 0 && existing.reality_score > -0.02) {
+            if net > 0.005 || (non_tag_eff != 0 && existing.reality_score > -0.02) {
                 existing.freshness = (existing.freshness + 0.18).min(1.0);
-            } else if net < -0.005 && effects == 0 {
+            } else if net < -0.005 && non_tag_eff == 0 {
                 existing.freshness = (existing.freshness - 0.04).max(0.0);
             }
             return existing.id;
@@ -971,13 +1150,14 @@ impl GrowingIdeaMind {
         self.next_id += 1;
         let net = (delta[0] * 2.0 + delta[1] * 1.5 + delta[2] * 2.2 + delta[3] * 0.4 + delta[4] * 0.08)
             .clamp(-1.0, 1.0);
-        let init_fresh = if net < -0.03 && effects == 0 {
+        let init_fresh = if net < -0.03 && non_tag_eff == 0 {
             0.65
         } else {
             match t {
                 ActionTemplate::EmitSignalA
                 | ActionTemplate::EmitSignalB
-                | ActionTemplate::MarkNearbySurface => 0.25,
+                | ActionTemplate::MarkNearbySurface
+                | ActionTemplate::GiveCarried => 0.25,
                 _ => 0.90,
             }
         };
@@ -1174,34 +1354,119 @@ impl GrowingIdeaMind {
             self.forgotten_count += removed as u64;
         }
 
-        // 2. Delayed credit assignment backward over recent steps whose transition enabled a real gain.
+        // 2. Delayed single-credit assignment backward over recent steps.
+        // Short 1..=3 window credits physical chaining; longer 4..=14 window credits
+        // persistent/social/approach steps (signals, marks, transfers, approach) for delayed payoffs.
         let n = EPISODE_CAP;
         for offset in 0..n {
             let idx = (self.ep_cursor + n - 1 - offset) % n;
             let entry = self.episodes[idx];
-            if !entry.valid || entry.net_gain <= 0.04 {
+            if !entry.valid || entry.credited {
                 continue;
             }
-            for back in 1..=3 {
-                let prev_idx = (idx + n - back) % n;
-                let pe = self.episodes[prev_idx];
-                if !pe.valid || pe.idea_id == 0 {
-                    break;
+            if entry.net_gain <= 0.04 && entry.net_gain >= -0.05 {
+                continue;
+            }
+            self.episodes[idx].credited = true;
+
+            if entry.net_gain > 0.04 {
+                for back in 1..=3 {
+                    let prev_idx = (idx + n - back) % n;
+                    let pe = self.episodes[prev_idx];
+                    if !pe.valid || pe.idea_id == 0 {
+                        break;
+                    }
+                    let discount = 0.45f32.powi(back as i32);
+                    if let Some(ii) = self.find_idea_idx(pe.idea_id) {
+                        let it = &mut self.ideas[ii];
+                        if pe.effects == 0 {
+                            continue;
+                        }
+                        it.reality_score =
+                            (it.reality_score + entry.net_gain * discount * 0.22).min(1.0);
+                        for k in 0..5 {
+                            if entry.delta[k] > 0.02 {
+                                let blend = (discount * 0.15).clamp(0.0, 0.20);
+                                it.expected_delta[k] =
+                                    it.expected_delta[k] * (1.0 - blend) + entry.delta[k] * blend;
+                            }
+                        }
+                        it.freshness = (it.freshness + 0.10 * discount).min(1.0);
+                    }
                 }
-                let discount = 0.40f32.powi(back as i32);
-                if let Some(ii) = self.find_idea_idx(pe.idea_id) {
-                    let it = &mut self.ideas[ii];
-                    // Require prior step to have actually produced a physical effect that links forward.
-                    if it.expected_effects == 0 {
+                if entry.net_gain > 0.07 {
+                    for back in 4..=14 {
+                        let prev_idx = (idx + n - back) % n;
+                        let pe = self.episodes[prev_idx];
+                        if !pe.valid {
+                            break;
+                        }
+                        if pe.idea_id == 0 || (pe.effects & DELAYED_LINK_EFFECTS) == 0 {
+                            continue;
+                        }
+                        let needs_partner = (pe.effects & (eff::SIGNAL_EMITTED | eff::GAVE_ITEM))
+                            != 0
+                            && (pe.effects
+                                & (eff::SIGNAL_CLOSER | eff::MARK_CLOSER | eff::SURFACE_MARKED))
+                                == 0;
+                        if needs_partner && !entry.had_near_agent {
+                            continue;
+                        }
+                        let discount = 0.30 * 0.84f32.powi((back - 3) as i32);
+                        if let Some(ii) = self.find_idea_idx(pe.idea_id) {
+                            let it = &mut self.ideas[ii];
+                            it.reality_score =
+                                (it.reality_score + entry.net_gain * discount * 0.22).min(1.0);
+                            for k in 0..5 {
+                                if entry.delta[k] > 0.015 {
+                                    let blend = (discount * 0.05).clamp(0.0, 0.08);
+                                    it.expected_delta[k] = it.expected_delta[k] * (1.0 - blend)
+                                        + entry.delta[k] * blend;
+                                }
+                            }
+                            it.freshness = (it.freshness + 0.22 * discount).min(1.0);
+                        }
+                    }
+                }
+            } else {
+                // Painful outcome (net_gain < -0.05): gently discourage enabling steps.
+                for back in 1..=3 {
+                    let prev_idx = (idx + n - back) % n;
+                    let pe = self.episodes[prev_idx];
+                    if !pe.valid || pe.idea_id == 0 {
+                        break;
+                    }
+                    if pe.effects == 0 {
                         continue;
                     }
-                    it.reality_score =
-                        (it.reality_score + entry.net_gain * discount * 0.08).min(1.0);
-                    for k in 0..5 {
-                        if entry.delta[k] > 0.02 {
-                            it.expected_delta[k] =
-                                it.expected_delta[k] * 0.94 + entry.delta[k] * discount * 0.06;
-                        }
+                    let discount = 0.45f32.powi(back as i32);
+                    if let Some(ii) = self.find_idea_idx(pe.idea_id) {
+                        let it = &mut self.ideas[ii];
+                        it.reality_score =
+                            (it.reality_score + entry.net_gain * discount * 0.15).max(-1.0);
+                    }
+                }
+                for back in 4..=10 {
+                    let prev_idx = (idx + n - back) % n;
+                    let pe = self.episodes[prev_idx];
+                    if !pe.valid {
+                        break;
+                    }
+                    if pe.idea_id == 0 || (pe.effects & DELAYED_LINK_EFFECTS) == 0 {
+                        continue;
+                    }
+                    let needs_partner = (pe.effects & (eff::SIGNAL_EMITTED | eff::GAVE_ITEM)) != 0
+                        && (pe.effects
+                            & (eff::SIGNAL_CLOSER | eff::MARK_CLOSER | eff::SURFACE_MARKED))
+                            == 0;
+                    if needs_partner && !entry.had_near_agent {
+                        continue;
+                    }
+                    let discount = 0.25 * 0.82f32.powi((back - 3) as i32);
+                    if let Some(ii) = self.find_idea_idx(pe.idea_id) {
+                        let it = &mut self.ideas[ii];
+                        it.reality_score =
+                            (it.reality_score + entry.net_gain * discount * 0.15).max(-1.0);
                     }
                 }
             }
@@ -1309,12 +1574,13 @@ impl GrowingIdeaMind {
 
 impl AutonomousMind for GrowingIdeaMind {
     fn decide(&mut self, perception: &Perception, rng_seed: u64) -> Action {
+        self.record_heard_signals(perception);
         let (raw_sit, food_dist, warm_dist) = encode_situation(perception);
-        let sit_bits = self.augment_face_bits(perception, raw_sit);
+        let sit_bits = self.augment_sensory_bits(perception, raw_sit);
         self.prev_sit = sit_bits;
         self.prev_food_dist = food_dist;
         self.prev_warm_dist = warm_dist;
-        self.prev_min_sig_dist = Self::nearest_signal_dist(perception);
+        self.prev_min_sig_dist = self.nearest_signal_dist(perception);
         self.prev_min_mark_dist = Self::nearest_mark_dist(perception);
         self.prev_min_bad_dist = self.nearest_bad_agent_dist(perception);
         self.prev_homeostasis = [
@@ -1372,7 +1638,14 @@ impl AutonomousMind for GrowingIdeaMind {
                 + agg)
                 .clamp(0.06, 0.40)
         };
-        let eps = (base_eps * (1.0 - perception.feelings.fear * 0.78)).max(0.03);
+        let mut eps = (base_eps * (1.0 - perception.feelings.fear * 0.78)).max(0.03);
+        if self.ideas.len() >= 4
+            && (perception.energy < 0.35
+                || perception.warmth < 0.35
+                || perception.integrity < 0.45)
+        {
+            eps = (eps * 0.50).max(0.02);
+        }
         let r = ((mix64(rng_seed ^ 0x517cc1b727220a95) >> 40) as f32) * (1.0 / (1u64 << 24) as f32);
 
         let needs = Self::need_weights(perception);
@@ -1453,6 +1726,7 @@ impl AutonomousMind for GrowingIdeaMind {
         if !self.has_prev {
             return;
         }
+        self.record_heard_signals(next);
         let (raw_next_sit, next_food_dist, next_warm_dist) = encode_situation(next);
         let delta0 = next.energy - self.prev_homeostasis[0];
         let delta1 = next.warmth - self.prev_homeostasis[1];
@@ -1463,6 +1737,14 @@ impl AutonomousMind for GrowingIdeaMind {
         if self.config.enable_face_memory {
             if next.last_harmed_by != 0 {
                 self.record_face_experience(next.last_harmed_by, next.tick, -0.45, 0.50);
+            }
+            if next.last_received_from != 0 {
+                let boost = if next.last_received_nutr >= 0.06 {
+                    0.42
+                } else {
+                    0.14
+                };
+                self.record_face_experience(next.last_received_from, next.tick, boost, 0.45);
             }
             let body_d = delta0 * 2.2 + delta1 * 1.6 + delta2 * 3.0;
             for a in &next.nearby_agents {
@@ -1484,7 +1766,7 @@ impl AutonomousMind for GrowingIdeaMind {
             }
         }
 
-        let next_sit = self.augment_face_bits(next, raw_next_sit);
+        let next_sit = self.augment_sensory_bits(next, raw_next_sit);
         let delta = [
             delta0,
             delta1,
@@ -1560,7 +1842,7 @@ impl AutonomousMind for GrowingIdeaMind {
         if next_warm_dist < self.prev_warm_dist && self.prev_warm_dist < 255 {
             effects |= eff::WARM_CLOSER;
         }
-        let next_sig_dist = Self::nearest_signal_dist(next);
+        let next_sig_dist = self.nearest_signal_dist(next);
         if next_sig_dist < self.prev_min_sig_dist && self.prev_min_sig_dist < 255 {
             effects |= eff::SIGNAL_CLOSER;
         }
@@ -1580,6 +1862,15 @@ impl AutonomousMind for GrowingIdeaMind {
         }
         if self.last_template == Some(ActionTemplate::MarkNearbySurface) {
             effects |= eff::SURFACE_MARKED;
+        }
+        if self.last_template == Some(ActionTemplate::GiveCarried)
+            && (self.prev_sit & sit::CARRY_ANY) != 0
+            && (next_sit & sit::CARRY_ANY) == 0
+        {
+            effects |= eff::GAVE_ITEM;
+        }
+        if next.last_received_from != 0 {
+            effects |= eff::RECEIVED_ITEM;
         }
         if next.x != self.prev_x || next.y != self.prev_y {
             effects |= eff::MOVED;
@@ -1608,7 +1899,7 @@ impl AutonomousMind for GrowingIdeaMind {
                 }
             }
             if let Some(cid) = self.last_idea_id {
-                let should_refresh = net_gain > 0.0 || effects != 0;
+                let should_refresh = net_gain > 0.005 || (effects & !TAG_ONLY_EFFECTS) != 0;
                 if let Some(ci) = self.find_idea_idx(cid) {
                     let it = &mut self.ideas[ci];
                     for k in 0..5 {
@@ -1628,9 +1919,12 @@ impl AutonomousMind for GrowingIdeaMind {
 
             self.episodes[self.ep_cursor] = EpisodeEntry {
                 idea_id: recorded_idea_id,
+                effects,
                 delta,
                 net_gain,
                 valid: true,
+                credited: false,
+                had_near_agent: (next_sit & sit::NEAR_AGENT) != 0,
             };
             self.ep_cursor = (self.ep_cursor + 1) % EPISODE_CAP;
         }
@@ -1933,6 +2227,7 @@ impl AutonomousMind for GrowingIdeaMind {
             negative_faces,
             signals_emitted: self.signals_emitted,
             marks_made: self.marks_made,
+            gives_made: self.gives_made,
         }
     }
 

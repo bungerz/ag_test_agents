@@ -134,6 +134,10 @@ pub struct Perception {
     pub feelings: FeelingSignals,
     /// Entity ID of the adjacent body that struck this body this tick (0 = none).
     pub last_harmed_by: u64,
+    /// Entity ID of the adjacent body that handed a carried object to this body this tick (0 = none).
+    pub last_received_from: u64,
+    /// Usable nutrition of the object received this tick (0.0 if none/non-food).
+    pub last_received_nutr: f32,
     pub carrying: Option<MatterView>,
     pub local_objects: Vec<MatterView>,
     pub nearby_agents: Vec<AgentView>,
@@ -166,6 +170,7 @@ pub enum Action {
     Rest,
     EmitSignal([u8; 4], u8),
     MarkSurface(usize, [u8; 4], u8),
+    GiveCarried(usize),
 }
 
 /// Diagnostic snapshot for honest external measurement.
@@ -190,6 +195,7 @@ pub struct MindTelemetry {
     pub negative_faces: usize,
     pub signals_emitted: u64,
     pub marks_made: u64,
+    pub gives_made: u64,
 }
 
 /// World-agnostic autonomous mind contract.

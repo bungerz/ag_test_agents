@@ -586,3 +586,171 @@ fn force_agent_records_last_harmed_by_and_resets_next_tick() {
     w.begin_tick();
     assert_eq!(w.bodies[b].last_harmed_by, 0);
 }
+
+#[test]
+fn give_carried_transfers_item_sets_provenance_and_respects_toggle() {
+    let mut w = World::new(16, 16, WorldPreset::TemperateValley, 501);
+    let dna = Dna::sample_baseline(&mut w.rng);
+    let a = w.spawn_body(8, 8, dna, true);
+    let b = w.spawn_body(9, 8, dna, true);
+    let a_id = w.bodies[a].id;
+    let food_props = MatterProps {
+        mass: 0.20,
+        hardness: 0.15,
+        sharpness: 0.0,
+        flexibility: 0.10,
+        moisture: 0.50,
+        nutrition: 0.80,
+        decay: 0.0,
+        temperature: 0.50,
+        viability: 0.0,
+        durability: 0.50,
+    };
+    let item = w.spawn_object(8, 8, food_props, MatterKind::RawMatter).unwrap();
+
+    w.begin_tick();
+    w.apply_agent_action(a, WorldAction::PickUp(item));
+    w.finish_tick();
+    assert_eq!(w.bodies[a].carrying, Some(item));
+
+    w.begin_tick();
+    w.apply_agent_action(a, WorldAction::GiveCarried(b));
+    assert_eq!(w.bodies[a].carrying, None);
+    assert_eq!(w.bodies[b].carrying, Some(item));
+    assert_eq!(w.objects[item].carried_by, Some(b));
+    assert_eq!(w.bodies[b].last_received_from, a_id);
+    assert!(w.bodies[b].last_received_nutr > 0.5);
+    assert_eq!(w.total_gives, 1);
+    assert_eq!(w.total_food_gives, 1);
+    assert_ne!(w.bodies[a].last_visible_effects & (1 << 28), 0);
+    w.finish_tick();
+
+    // Next tick resets transient receipt provenance.
+    w.begin_tick();
+    assert_eq!(w.bodies[b].last_received_from, 0);
+    assert_eq!(w.bodies[b].last_received_nutr, 0.0);
+
+    // Toggle disables transfer.
+    w.enable_give = false;
+    w.apply_agent_action(b, WorldAction::GiveCarried(a));
+    assert_eq!(w.bodies[b].carrying, Some(item));
+    assert_eq!(w.bodies[a].carrying, None);
+    assert_eq!(w.total_gives, 1);
+}
+
+#[test]
+fn huddling_adjacent_warm_bodies_reduces_cold_loss() {
+    let make_world = |huddle: bool| {
+        let mut w = World::new(16, 16, WorldPreset::HarshWinter, 502);
+        let mut dna = Dna::sample_baseline(&mut w.rng);
+        dna.cold_tolerance = 1.0;
+        let a = w.spawn_body(8, 8, dna, true);
+        if huddle {
+            w.spawn_body(8, 8, dna, true);
+            w.spawn_body(9, 8, dna, true);
+            w.spawn_body(8, 9, dna, true);
+        }
+        // Force cold tile ambient temperature across the center patch.
+        for t in &mut w.tiles {
+            t.base_temp_offset = -0.35;
+            t.temp = 0.12;
+        }
+        w.bodies[a].warmth = 0.65;
+        for b in &mut w.bodies {
+            b.warmth = 0.65;
+        }
+        for _ in 0..10 {
+            w.begin_tick();
+            for b in &mut w.bodies {
+                b.energy = 0.90;
+            }
+            w.finish_tick();
+        }
+        w.bodies[a].warmth
+    };
+
+    let w_huddle = make_world(true);
+    let w_alone = make_world(false);
+    assert!(
+        w_huddle > w_alone + 0.01,
+        "huddling with adjacent warm bodies must retain more warmth ({} vs {})",
+        w_huddle,
+        w_alone
+    );
+}
+
+#[test]
+fn large_fauna_flanking_within_two_ticks_combines_force_for_two_distinct_bodies_only() {
+    let make_scene = |enable_cf: bool| {
+        let mut w = World::new(16, 16, WorldPreset::ColdSteppe, 503);
+        w.enable_combined_force = enable_cf;
+        let mut dna = Dna::sample_baseline(&mut w.rng);
+        dna.base_frame = 1.0;
+        let a = w.spawn_body(8, 8, dna, true);
+        let b = w.spawn_body(8, 8, dna, true);
+        let fauna_props = MatterProps {
+            mass: 1.65,
+            hardness: 0.35,
+            sharpness: 0.15,
+            flexibility: 0.55,
+            moisture: 0.60,
+            nutrition: 0.95,
+            decay: 0.0,
+            temperature: 0.62,
+            viability: 0.0,
+            durability: 0.85,
+        };
+        let f = w.spawn_object(9, 8, fauna_props, MatterKind::Fauna).unwrap();
+        (w, a, b, f)
+    };
+
+    // 1. Same actor striking twice in consecutive ticks still fails & gets retaliated against.
+    let (mut w_same, a, _b, f) = make_scene(true);
+    w_same.begin_tick();
+    w_same.apply_agent_action(a, WorldAction::ApplyForceMatter(f));
+    w_same.finish_tick();
+    assert!(w_same.objects[f].recent_force_ttl > 0);
+    let hp_mid = w_same.bodies[a].integrity;
+    w_same.bodies[a].stamina = 1.0;
+    w_same.begin_tick();
+    w_same.apply_agent_action(a, WorldAction::ApplyForceMatter(f));
+    w_same.finish_tick();
+    assert!(w_same.bodies[a].integrity < hp_mid, "same actor repeat strike must still draw retaliation");
+    assert_eq!(w_same.total_combined_force_hits, 0);
+
+    // 2. Second distinct actor striking on tick t+1 flanks and combines force (stagger kill works!).
+    let (mut w_flank, a, b, f) = make_scene(true);
+    let fid = w_flank.objects[f].id;
+    let mut defeated = false;
+    for step in 0..8 {
+        w_flank.bodies[a].stamina = 1.0;
+        w_flank.bodies[b].stamina = 1.0;
+        w_flank.bodies[a].integrity = 1.0;
+        w_flank.bodies[b].integrity = 1.0;
+        w_flank.begin_tick();
+        if step % 2 == 0 {
+            w_flank.apply_agent_action(a, WorldAction::ApplyForceMatter(f));
+        } else {
+            w_flank.apply_agent_action(b, WorldAction::ApplyForceMatter(f));
+        }
+        w_flank.finish_tick();
+        if !w_flank.objects[f].alive || w_flank.objects[f].id != fid {
+            defeated = true;
+            break;
+        }
+    }
+    assert!(defeated, "alternating strikes by two distinct bodies must flank and defeat large fauna");
+    assert!(w_flank.total_combined_force_hits >= 1);
+    assert_eq!(w_flank.total_large_fauna_coop_kills, 1);
+
+    // 3. enable_combined_force = false blocks flanking.
+    let (mut w_nocf, a, b, f) = make_scene(false);
+    w_nocf.begin_tick();
+    w_nocf.apply_agent_action(a, WorldAction::ApplyForceMatter(f));
+    w_nocf.finish_tick();
+    w_nocf.begin_tick();
+    w_nocf.apply_agent_action(b, WorldAction::ApplyForceMatter(f));
+    w_nocf.finish_tick();
+    assert_eq!(w_nocf.total_combined_force_hits, 0);
+    assert!(w_nocf.objects[f].alive);
+}

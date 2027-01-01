@@ -41,14 +41,32 @@
     4. Surface mark clustering (`85.0%` [5,176/6,090] vs `80.5%` [26,934/33,445]): **NULL** (+4.5% vs +5.0% bar)
   - **Survival comparison:** `full` `8/30` (`6,797` births) vs `no_signals` `11/30` (`9,735`), `no_face_memory` `10/30` (`6,471`), `no_marks` `12/30` (`10,556`).
 
+### Layer 5 — Mutual Dependency, Physical Transfer & Longer Social Credit (working tree on `d48829c`)
+- **Built (zero social rules, zero tinkering):**
+  - **Physical transfer (`GiveCarried`):** `WorldAction::GiveCarried` / `ActionTemplate::GiveCarried` hand-to-hand transfer to adjacent free-handed bodies within lifting capacity (`0.015` stamina, `last_received_from`/`last_received_nutr` symmetric to `last_harmed_by`, `enable_give` toggle, positive face valence on receipt).
+  - **Natural interdependence (`world_core`):** mammalian huddling warmth (`+0.045` per adjacent warm body up to `3` when `tile_temp < 0.50`), gentle injury movement/force impairment below `integrity < 0.70`, sheltered resting heal boost (`1.0 + shelter * 0.5`), multi-tick large-fauna flanking stagger (`recent_force`, `recent_force_actor`, `recent_force_ttl = 2` for *distinct* bodies only), higher large-fauna ratio (`1/2`, cap `area / 55`) and perishable meat moisture (`0.78`), and zero-exploit `nearby_distressed_relief` care affect.
+  - **Auditory working memory, longer credit & hygiene (`mind_core`):** 6-tick `HeardEcho` working memory (fixing the Layer 4 bug where `begin_tick` wiped signals before listeners could react), `context_key_for` priority fix (`NEAR_LARGE_FAUNA > NEAR_FAMILIAR_BAD > INJURED > COLD > NEAR_NUTR`), `TAG_ONLY_EFFECTS` freshness hygiene, unrewarded tag-only curiosity attenuation (`*= 0.20`), crisis `eps *= 0.50`, and single-credit 14-tick delayed credit assignment (positive `4..=14` / negative `4..=10` gated on `had_near_agent` for `SIGNAL_EMITTED | GAVE_ITEM`, with `pe.idea_id == 0` continuing across neutral waiting steps).
+- **Verified Snapshot (150 runs = 10 worlds × 3 seeds × 5 conditions, single run, zero knob tinkering):**
+  - **Tests & First Rule Audit:** **`35/35 PASS`** (29 existing + 6 new Layer 5 invariants), zero compiler warnings.
+  - **Speed Gate:** **`8.49 µs/at` (`101.9 s` extrapolated for 50 gen; limit `180 s`) — PASS.** *(Up from `4.95 µs/at` / `59.4 s` at Layer 4.)*
+  - **Layer 1:** **`600.1t`**, **`I = 0`**, **`O = 35`**, **`A = 7`**, `2.54` chunks. **3/4** gates PASS (`> SimpleReflex` `533.0t`, winter Y2 warmth `0.452 → 0.453` / dmg `0.00041 → 0.00021`, `10/10` chunk worlds; `1.80×` vs `Random` `332.8t` vs Layer 4's `1.72×`). *(Initial Layer 5 draft regressed to `438.5t` due to 3 bugs — `CLOSENESS_ROSE` superstitious delayed credit, uncalibrated single-credit `1..=3` rate, and `all_unrewarded` penalizing physical enablers — which were fixed before running Layer 5.)*
+  - **Pre-Committed Layer 5 Gates:**
+    1. No regressions (`slots = 84 ≤ 256`, `ratio = 1.06×`, `late = 12.40 µs/at`, `coop = 58 [17/41]`, `anc_ck = 794`, `hops = 6`): **PASS**
+    2. Transfer & survival (`food_gives = 6,612`, `ate5 = 38.0% [2,514/6,612] >= 20%`, persisted `10/30` vs `no_give` `10/30`, `no_cf` `11/30`): **NULL**
+    3. Emergent signaling (`I(Context; Token) = 0.00001 bits`, `|appA - appB| = 0.33%`; 1-tick `27.5%/31.6%` vs `27.8%/31.7%`; 5-tick `d(t+5)-d(t)` `+0.567` vs `+0.553`): **NULL**
+    4. Reciprocity & face grouping (`pair_repeat = 64.98%` vs `no_face_memory = 60.27%` **[+4.71%]**, `recip = 5,847` vs `5,786`, `ph5 = 1.208` vs `1.265`): **PASS**
+  - **Survival comparison (`10 worlds × 3 seeds`):** `full` `10/30` (end `11.8`, births `6,220`, `I=10`) vs `no_give` `10/30` (`15.8`, `7,461`, paired `6W/7L`), `no_signals` `11/30` (`17.7`, `8,605`, paired `4W/8L`), `no_face_memory` `8/30` (`12.4`, `6,464`, paired `5W/6L` / births `17W/12L`), `no_combined_force` `11/30` (`20.4`, `8,909`, paired `2W/9L`).
+  - **Surface mark clustering (tick 12,000):** `79.7%` (`4,644/5,827`) vs unmarked `79.4%` (`25,225/31,758`) — pure chance (+0.3%).
+  - **Face audit nuance (`full`):** surviving mean faces `known = 10.47` (`pos = 0.91`, `neg = 0.43`), visible mean dist `pos_face = 1.687` (`n=31,947`) vs `neg_face = 1.256` (`n=21,866`), `strikes = 21,594` vs `no_face_memory = 22,976` — dyad persistence jumped cleanly (+4.71%), but bully-avoidance (`ph5` / `neg_face` distance) has not emerged yet.
+
 ---
 
-## 2. Honest Diagnosis: Why Society Hasn't Ignited Yet
+## 2. Honest Diagnosis: What Layer 5 Proved
 
-Layer 4 gave us a super clear scientific answer instead of fake emergence:
-1. **No real mutual dependency or giving:** lone bodies still survive best on their own in mild worlds, there is no physical way to **hand carried matter** (`Give`) to an adjacent body, and calling another person over never directly solves a crisis the *caller* couldn't handle alone.
-2. **Short credit horizon:** minds only learn 1–3 tick associations, so *"I called while near big prey / hurt → someone came 6 ticks later → we both gained"* is nearly invisible over random babbling.
-3. **Exploration dilution:** adding 10 new raw actions (`EmitSignalA/B`, `MarkNearbySurface`, etc.) taxes stamina and memory slots before returning survival payoff, which is why `full` trailed `no_signals` and `no_marks`.
+Layer 5 produced **the first measurable social-memory effect** (`pair_repeat` `+4.71%`, `full` `10/30` vs `no_face_memory` `8/30`, births `17W/12L`, `30,231` transfers with `38.0%` eaten within 5 ticks and `5,847` reciprocal pairs) **and** a sharp diagnosis of what is still missing:
+1. **Giving & signaling are still unselective overhead:** `full` (`11.8` end) trailed `no_give` (`15.8`) and `no_signals` (`17.7`). Agents hand off food even when hungry (`6,612` food gives, `4,348` to distressed) and emit `~118k` random signals per 30 runs (`I = 0.00001 bits`).
+2. **No asymmetric ecological pressure for distinct vocal calls:** Even with 6-tick auditory echoes, priority context keys, and 14-tick delayed credit, `A` and `B` stay dead-even (`48.0%/30.1%/1.0%/20.8%` vs `48.3%/30.1%/1.1%/20.6%`). Without a real ambient threat (e.g., roaming hazards/predators vs stationary windfalls) or partner-contingent survival payoff (`I` deaths were only `10/6,265`!), both tokens stay symmetric babbling.
+3. **No predictive model of *specific* others yet:** Face memory tracks only a single scalar valence — so agents can't anticipate whether a specific nearby face is about to give food or strike them.
 
 ---
 
@@ -56,20 +74,12 @@ Layer 4 gave us a super clear scientific answer instead of fake emergence:
 
 > Every future layer obeys [BIBLE.md](BIBLE.md): zero social rules, pre-committed gates, matched-seed ablations, honest reporting.
 
-### Layer 5 — Mutual Dependency, Physical Transfer & Longer Social Credit (Next)
-- **What we add (pure nature & general learning only):**
-  1. **Physical transfer (`GiveCarried`):** one body can physically hand/transfer the object it carries to an adjacent body (no rules for "sharing", "payment", or "debt" — just hand-to-hand physics, like a mother dropping food to a child).
-  2. **Stronger natural interdependence:** harder physical events/crises where a lone body genuinely struggles (e.g., rich perishable large-prey windfalls requiring help before rot, thermal/injury recovery assisted by proximity/warmth/food transfer, or harsher solo-risk worlds with high cooperative upside).
-  3. **Longer social credit horizon:** extend episodic/delayed credit window (or event-anchored memory) so an action like calling or giving can actually receive credit 5–15 ticks later when a partner arrives or returns a gain.
-  4. **Exploration hygiene:** stop wasting random stamina/memory on unrewarded babbling and marking so new abilities don't regress basic foraging.
-- **Pre-committed ablation controls:** `full`, `no_give`, `no_signals`, `no_face_memory`, `no_combined_force`.
-- **What we watch for (zero rules):** does `full` finally beat solo/no-give controls on survival? Do signals acquire non-zero mutual information (`I >> 0.01 bits`)? Do reciprocal pairs/bands persist above chance?
-
-### Layer 6 — Modeling Other Minds, Expectations & Collective Choice
+### Layer 6 — Modeling Other Minds, Expectations & Collective Choice (Next)
 - **What we add (general cognition only):**
   1. **Predicting specific others:** compact expectation memory of what a familiar face tends to do next (e.g. give, strike, leave, move toward food).
   2. **Expectation-violation feelings:** wire `anger`, `unfairness`, and `pride` cleanly to *broken expectations* (e.g. helping someone who strikes you, or losing food you carried) — strictly raw feeling intensity, never directives.
   3. **Weighing multiple voices:** allow a mind to integrate several heard signals/postures in the same window before committing to move or act.
+  4. **Selective transfer & communication cost check:** verify whether predicting others (and optionally adding real ambient ecological threats like roaming predators / storms in a separate matched control) lets agents distinguish allies from bullies and break signal symmetry.
 - **What finally becomes possible to observe:** pushback against bullies (multiple victims turning on one aggressor), voluntary following of skilled/reliable individuals, early **leaders vs consensus vs voting** — or completely unfamiliar governance forms.
 
 ### Layer 7 — Live Visual Viewer (Sim / Game Foundation)
@@ -87,7 +97,7 @@ Layer 4 gave us a super clear scientific answer instead of fake emergence:
 
 When picking this project back up in a new session:
 1. Read `BIBLE.md` and `plan.md` first.
-2. Run `cargo test --workspace` (expect **29/29 PASS**, zero warnings, First Rule audit clean).
+2. Run `cargo test --workspace` (expect **35/35 PASS**, zero warnings, First Rule audit clean).
 3. Run the speed gate check if touching hot loops (`cargo run --release -p sim_runner -- --bench-speed`).
-4. Pick up at **Layer 5** above — design and pre-commit its exact success gates **before** editing code.
+4. Pick up at **Layer 6** above — design and pre-commit its exact success gates **before** editing code.
 5. Remember to stay honest: if a layer stays `NULL`, report it plainly and ask what's missing in nature or learning rather than tweaking knobs.

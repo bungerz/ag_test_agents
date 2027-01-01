@@ -115,8 +115,14 @@ pub struct MatterObject {
     pub carried_by: Option<usize>,
     /// Invisible provenance ID for experiment auditing (never exposed to minds).
     pub origin_lineage: u64,
-    /// Marks whether this slot represents an existing physical object.
+    /// Tracks whether this slot represents an existing physical object.
     pub alive: bool,
+    /// Physical momentum from a recent unabsorbed force on this object (enables multi-tick flanking).
+    pub recent_force: f32,
+    /// Entity ID of the body that applied the recent force (0 = none).
+    pub recent_force_actor: u64,
+    /// Remaining ticks of physical stagger window.
+    pub recent_force_ttl: u8,
 }
 
 impl MatterObject {
@@ -138,6 +144,9 @@ impl MatterObject {
             carried_by: None,
             origin_lineage: id,
             alive: true,
+            recent_force: 0.0,
+            recent_force_actor: 0,
+            recent_force_ttl: 0,
         }
     }
 
@@ -169,5 +178,6 @@ impl MatterObject {
         mix(h, self.fauna_energy.to_bits() as u64);
         mix(h, self.marks.len as u64);
         mix(h, self.marks.clarity.to_bits() as u64);
+        mix(h, self.recent_force_ttl as u64);
     }
 }

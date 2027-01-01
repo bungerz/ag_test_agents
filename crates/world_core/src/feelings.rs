@@ -38,6 +38,7 @@ impl FeelingState {
         harm_this_tick: f32,
         nearby_bodies: usize,
         nearby_distressed_young: bool,
+        nearby_distressed_relief: f32,
         novelty_stimulus: f32,
     ) -> Self {
         let d_energy = energy - prev[0];
@@ -54,7 +55,9 @@ impl FeelingState {
         let proximity = (nearby_bodies as f32 / 4.0).clamp(0.0, 1.0);
 
         Self {
-            closeness: (proximity * dna.closeness_sens).clamp(0.0, 1.0),
+            closeness: (proximity * dna.closeness_sens
+                + nearby_distressed_relief.clamp(0.0, 1.0) * 0.45 * dna.care_sens)
+                .clamp(0.0, 1.0),
             fear: ((harm_this_tick * 3.0 + (0.45 - warmth).max(0.0) * 1.2 + (0.35 - energy).max(0.0) * 1.1)
                 * dna.fear_sens)
                 .clamp(0.0, 1.0),

@@ -111,6 +111,14 @@ pub struct Body {
     pub harm_this_tick: f32,
     /// Entity ID of the adjacent body that struck this body this tick (0 = none).
     pub last_harmed_by: u64,
+    /// Entity ID of the adjacent body that handed a carried object to this body this tick (0 = none).
+    pub last_received_from: u64,
+    /// Usable nutrition of the object received this tick (0.0 if none/non-food).
+    pub last_received_nutr: f32,
+    /// Number of hand-to-hand transfers performed by this body.
+    pub give_events: u32,
+    /// Previous tick's overall bodily comfort for recovery detection.
+    pub prev_comfort: f32,
     /// Recent energy/warmth change tracked for homeostatic delta.
     pub prev_homeostasis: [f32; 4],
     /// Current raw feeling state.
@@ -190,6 +198,10 @@ impl Body {
             resting_this_tick: false,
             harm_this_tick: 0.0,
             last_harmed_by: 0,
+            last_received_from: 0,
+            last_received_nutr: 0.0,
+            give_events: 0,
+            prev_comfort: if start_adult { 0.85 } else { 0.72 },
             prev_homeostasis: if start_adult {
                 [0.90, 0.85, 1.0, 1.0]
             } else {

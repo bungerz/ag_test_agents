@@ -79,6 +79,8 @@ pub fn fill_perception(
         homeostatic_delta: b.feelings.homeostatic_delta,
     };
     out.last_harmed_by = b.last_harmed_by;
+    out.last_received_from = b.last_received_from;
+    out.last_received_nutr = b.last_received_nutr;
     out.carrying = b.carrying.and_then(|cidx| {
         let obj = &world.objects[cidx];
         if obj.alive {
@@ -229,5 +231,6 @@ pub fn to_world_action(action: Action) -> WorldAction {
         Action::Rest => WorldAction::Rest,
         Action::EmitSignal(tok, len) => WorldAction::EmitSignal(tok, len),
         Action::MarkSurface(h, tok, len) => WorldAction::MarkSurface(h, tok, len),
+        Action::GiveCarried(h) => WorldAction::GiveCarried(h),
     }
 }

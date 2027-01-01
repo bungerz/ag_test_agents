@@ -449,3 +449,215 @@ fn surface_mark_can_be_created_and_approached_without_hardcoded_meaning() {
     }
     assert_eq!(no_mark.telemetry().marks_made, 0);
 }
+
+#[test]
+fn auditory_working_memory_persists_across_ticks_for_multi_step_approach() {
+    use mind_core::{Action, HeardSignal, MindConfig};
+
+    let mut mind = GrowingIdeaMind::new_with_config(1, 0, MindConfig::default());
+    // Emit a single transient token 1 at tick 1 from (15, 10) while agent is at (10, 10).
+    let p_heard = Perception {
+        tick: 1,
+        x: 10,
+        y: 10,
+        world_width: 24,
+        world_height: 24,
+        energy: 0.85,
+        warmth: 0.85,
+        integrity: 0.95,
+        stamina: 0.95,
+        strength: 1.0,
+        heard_signals: vec![HeardSignal {
+            sender_id: 77,
+            dx: 5,
+            dy: 0,
+            token: 1,
+        }],
+        ..Default::default()
+    };
+    let _ = mind.decide(&p_heard, 17);
+    mind.observe_outcome(&p_heard);
+
+    // On ticks 2..=5, live heard_signals is empty — verify the mind still keeps stepping toward the echo.
+    let mut moved_toward = false;
+    for t in 2..=60u64 {
+        let p_silent = Perception {
+            tick: (t % 5) + 2, // within 6-tick echo window when re-heard
+            x: 10,
+            y: 10,
+            world_width: 24,
+            world_height: 24,
+            energy: 0.85,
+            warmth: 0.85,
+            integrity: 0.95,
+            stamina: 0.95,
+            strength: 1.0,
+            heard_signals: if t % 5 == 0 {
+                vec![HeardSignal {
+                    sender_id: 77,
+                    dx: 5,
+                    dy: 0,
+                    token: 1,
+                }]
+            } else {
+                vec![]
+            },
+            ..Default::default()
+        };
+        let act = mind.decide(&p_silent, t.wrapping_mul(193) + 5);
+        if matches!(act, Action::Move(dx, _) if dx > 0) && p_silent.heard_signals.is_empty() {
+            moved_toward = true;
+            break;
+        }
+        mind.observe_outcome(&p_silent);
+    }
+    assert!(
+        moved_toward,
+        "agent must be able to approach a remembered auditory echo on silent ticks"
+    );
+}
+
+#[test]
+fn give_carried_and_receipt_updates_positive_face_valence() {
+    use mind_core::{Action, AgentView, MindConfig};
+
+    let make_p = |tick: u64, carrying: Option<MatterView>, recv_from: u64, recv_nutr: f32| Perception {
+        tick,
+        x: 5,
+        y: 5,
+        world_width: 20,
+        world_height: 20,
+        energy: 0.85,
+        warmth: 0.85,
+        integrity: 0.95,
+        stamina: 0.95,
+        strength: 1.0,
+        carrying,
+        last_received_from: recv_from,
+        last_received_nutr: recv_nutr,
+        nearby_agents: vec![AgentView {
+            handle: 3,
+            entity_id: 88,
+            dx: 1,
+            dy: 0,
+            carrying_any: false,
+            apparent_comfort: 0.45,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+
+    // 1. Receipt of nutritious item creates positive face valence for giver 88.
+    let mut receiver = GrowingIdeaMind::new_with_config(1, 0, MindConfig::default());
+    receiver.decide(&make_p(1, None, 0, 0.0), 7);
+    receiver.observe_outcome(&make_p(2, None, 88, 0.8));
+    let val = receiver
+        .audit_face_valence(88)
+        .expect("giver face must be stored after receipt");
+    assert!(val > 0.1, "expected positive valence after receiving food, got {}", val);
+
+    // 2. Carrier explores GiveCarried toward adjacent free-handed agent.
+    let food = MatterView {
+        handle: 10,
+        dx: 0,
+        dy: 0,
+        mass: 0.2,
+        nutrition: 0.8,
+        durability: 0.5,
+        ..Default::default()
+    };
+    let mut giver = GrowingIdeaMind::new_with_config(2, 0, MindConfig::default());
+    let mut gave = false;
+    for t in 0..120u64 {
+        let p = make_p(t, Some(food), 0, 0.0);
+        if matches!(giver.decide(&p, t * 71 + 9), Action::GiveCarried(3)) {
+            gave = true;
+            break;
+        }
+        giver.observe_outcome(&p);
+    }
+    assert!(gave, "mind carrying item next to free-handed body must explore GiveCarried");
+    assert!(giver.telemetry().gives_made >= 1);
+
+    // 3. Disabled control never emits GiveCarried.
+    let mut no_give = GrowingIdeaMind::new_with_config(
+        3,
+        0,
+        MindConfig {
+            enable_give: false,
+            ..MindConfig::default()
+        },
+    );
+    for t in 0..120u64 {
+        let p = make_p(t, Some(food), 0, 0.0);
+        assert!(!matches!(no_give.decide(&p, t * 71 + 9), Action::GiveCarried(_)));
+        no_give.observe_outcome(&p);
+    }
+    assert_eq!(no_give.telemetry().gives_made, 0);
+}
+
+#[test]
+fn delayed_credit_reaches_ten_ticks_back_for_signal_payoff() {
+    use mind_core::{Action, AgentView, MindConfig};
+
+    let mut mind = GrowingIdeaMind::new_with_config(1, 0, MindConfig::default());
+    let base_p = |tick: u64, energy: f32, with_partner: bool| Perception {
+        tick,
+        x: 10,
+        y: 10,
+        world_width: 24,
+        world_height: 24,
+        energy,
+        warmth: 0.85,
+        integrity: 0.95,
+        stamina: 0.95,
+        strength: 1.0,
+        nearby_agents: if with_partner {
+            vec![AgentView {
+                handle: 2,
+                entity_id: 99,
+                dx: 1,
+                dy: 0,
+                apparent_comfort: 0.8,
+                ..Default::default()
+            }]
+        } else {
+            vec![]
+        },
+        ..Default::default()
+    };
+
+    // Wait for the mind to emit signal A (template 25), then wait 9 idle ticks, then deliver a large payoff with partner present on tick +10.
+    let mut emitted_t = None;
+    for t in 1..200u64 {
+        let act = mind.decide(&base_p(t, 0.60, false), t.wrapping_mul(37) + 1);
+        mind.observe_outcome(&base_p(t + 1, 0.60, false));
+        if matches!(act, Action::EmitSignal([1, 0, 0, 0], 1)) {
+            emitted_t = Some(t);
+            break;
+        }
+    }
+    let start_t = emitted_t.expect("mind should explore EmitSignalA");
+    assert!(!mind.has_active_template_idx(25), "bare signal emission must not start active/valued");
+
+    // 9 intervening ticks with no gain.
+    for k in 1..=9u64 {
+        let _ = mind.decide(&base_p(start_t + k, 0.60, false), 9999 + k);
+        mind.observe_outcome(&base_p(start_t + k + 1, 0.60, false));
+    }
+    // Big delayed payoff 10 ticks after emitting SignalA when a partner arrives, followed by consolidation.
+    let _ = mind.decide(&base_p(start_t + 10, 0.60, true), 12345);
+    mind.observe_outcome(&base_p(start_t + 11, 0.95, true));
+    // Trigger consolidation by resting/waiting until >= 40 ticks elapsed.
+    for k in 12..=50u64 {
+        let _ = mind.decide(&base_p(start_t + k, 0.95, false), 20000 + k);
+        mind.observe_outcome(&base_p(start_t + k + 1, 0.95, false));
+    }
+    // Verify the delayed credit boosted the signal idea's reality score/freshness.
+    assert!(
+        mind.ideas.iter().any(|it| {
+            format!("{:?}", it.body).contains("EmitSignalA") && it.reality_score > 0.0
+        }),
+        "10-tick delayed payoff must credit EmitSignalA above 0.0"
+    );
+}

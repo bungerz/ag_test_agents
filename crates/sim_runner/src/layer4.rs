@@ -161,6 +161,7 @@ pub fn run_layer4_world(
         enable_face_memory: condition != Layer4Condition::NoFaceMemory,
         enable_signals: condition != Layer4Condition::NoSignals,
         enable_marks: condition != Layer4Condition::NoMarks,
+        enable_give: false,
     };
 
     let mut world = World::new(48, 48, preset, seed);
@@ -168,6 +169,7 @@ pub fn run_layer4_world(
     world.enable_combined_force = true;
     world.enable_signals = config.enable_signals;
     world.enable_marks = config.enable_marks;
+    world.enable_give = false;
 
     let mut minds: Vec<Box<dyn AutonomousMind>> = (0..MAX_LIVING_BODIES)
         .map(|_| Box::new(GrowingIdeaMind::new_with_config(0, 0, config)) as Box<dyn AutonomousMind>)

@@ -81,6 +81,7 @@ pub enum WorldAction {
     Rest,
     EmitSignal([u8; 4], u8),
     MarkSurface(usize, [u8; 4], u8),
+    GiveCarried(usize),
 }
 
 /// One cell of the 2D landscape.
@@ -152,6 +153,8 @@ pub struct World {
     /// Toggles for Layer 4 no_signals / no_marks controls (default true).
     pub enable_signals: bool,
     pub enable_marks: bool,
+    /// Toggle for Layer 5 no_give control (default true).
+    pub enable_give: bool,
     pub total_births: u64,
     pub total_deaths: u64,
     pub max_generation: u32,
@@ -172,6 +175,9 @@ pub struct World {
     pub total_heavy_boulder_coop_moves: u64,
     pub total_signals_emitted: u64,
     pub total_marks_made: u64,
+    pub total_gives: u64,
+    pub total_food_gives: u64,
+    pub total_give_to_distressed: u64,
 }
 
 impl World {
@@ -249,6 +255,7 @@ impl World {
             enable_combined_force: true,
             enable_signals: true,
             enable_marks: true,
+            enable_give: true,
             total_births: 0,
             total_deaths: 0,
             max_generation: 0,
@@ -266,6 +273,9 @@ impl World {
             total_heavy_boulder_coop_moves: 0,
             total_signals_emitted: 0,
             total_marks_made: 0,
+            total_gives: 0,
+            total_food_gives: 0,
+            total_give_to_distressed: 0,
         };
 
         world.populate_initial_nature(plant_density, stone_density, fauna_density);
@@ -724,7 +734,7 @@ impl World {
         for i in 0..target_fauna {
             let x = self.rng.next_range_usize(self.width);
             let y = self.rng.next_range_usize(self.height);
-            let large = i % 3 == 0;
+            let large = i % 2 == 0;
             let props = MatterProps {
                 mass: if large {
                     self.rng.next_range_f32(1.55, 2.40)
