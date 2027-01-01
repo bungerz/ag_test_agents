@@ -4,34 +4,32 @@
 
 **Goal:** people do something we did not put there, and their children build on it.
 
-**Level:** down from the rough model (`crates/macro_sketch`, [SKETCH.md](SKETCH.md)) to the detailed world (`crates/world_core`).
+**Level:** real minds (`crates/mind_core/src/one.rs`) in simple worlds that are all different (`crates/env_v2/src/simple_land.rs`). Rich nature comes later.
 
-**Question:** can the detailed nature have no end, so that what is made opens up new things to make?
+**Question:** do the simple steps work in any world, with nothing ready-made?
 
 **Round:** 1 of 2
 
-**Stop when:** the two rounds are over, whatever they show.
+**Stop when:** the two rounds are over, whatever they show. If it fails, we do not go on to groups.
 
 ## What the rough model told us
 
 - **Know-how snowballs** over generations, if people can copy, put things together and imagine.
 - **They work together** when they need each other, if they can see what others do, talk, and know people apart.
 - **They make customs of their own**, seldom (13 of 60 worlds), if they can tell situations apart and grow up seeing what others do. Without that: none.
-- Wanting more than food did not matter for any of this.
 
-So a real mind needs: copy, put together, imagine, talk, see what others do, know people apart, tell situations apart.
+In the rough model all these abilities were *given*. Now one real mind has to manage them.
 
-In the rough model all of this was *given*. That a real mind can do it is not shown.
+## The three questions, one after the other
 
-## Now
+| | Question | Claims (committed before each run) |
+|---|---|---|
+| **A** | Do the simple steps work in any world? | They clearly live longer than random minds in 48 of 60 worlds. They find the food that takes two steps in half of them. It outlives those who found it, and less so if nobody can see or tell |
+| **B** | Do they organise themselves? | They open together what nobody can open alone. They work with the same people again. They have customs |
+| **C** | Does it snowball? | What they make still goes deeper at the end. Most use things they could not make. They fall back if all made things vanish |
 
-1. Write a plan for a nature without end and have it approved. Nothing is built yet. Known: today's nature ends after a few steps (`crates/world_core/tests/no_end_of_things.rs`). That test has to be turned around.
-
-## After that
-
-2. One new simple mind that can do what the list above says, held against the rough model at every step.
-3. Let it run for many generations, and watch.
+Who decides what: what a body can do and what feels good is ours, like DNA. What comes of a deed is nature's, drawn per world and told to nobody. When, why and with whom is theirs.
 
 ## Used up seeds
 
-Rough model: 0-23 for development; 1000-1059, 2000-2059 and 3000-3059 for final runs. Detailed worlds: see `HISTORY.md`.
+Simple worlds: 0-23 for development; 5000-5059 (A), 6000-6059 (B), 7000-7059 (C) are kept for the final runs. Rough model: 0-23, 1000-1059, 2000-2059, 3000-3059. Detailed worlds: see `HISTORY.md`.

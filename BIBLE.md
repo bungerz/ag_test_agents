@@ -21,6 +21,8 @@ In the long run, this simulation can also become the foundation of a live sim or
 2. **More to want than food.** People who are fed and want nothing have no reason to invent, to deal with each other or to argue. More *feelings*, never instructions.
 3. **One simple mind that learns in general:** it copies, puts together, imagines and talks.
 
+**The order:** people first. Nature is kept simple, but without a last step, until people with a real mind can organise themselves in any simple world. Rich nature comes after that.
+
 Then let it run for many generations, and mostly watch.
 
 ---
@@ -98,6 +100,8 @@ Zero external dependencies (`no_std`-style pure Rust, fast single-core execution
 | **`crates/world_core`** | Pure physics, 10-attribute continuous matter, seasons, biology, DNA + plasticity, spatial `4×4` body grid, signals, weathering marks, cooperative forces. | Zero AI, zero social rules, zero knowledge of `mind_core`. |
 | **`crates/mind_core`** | World-agnostic `AutonomousMind` trait, blank-at-birth `GrowingIdeaMind` (causal memory, 1–4 hop backward chaining, delayed credit, rest chunking, forgetting, face memory, social copying), plus `SimpleReflexMind` and `RandomMind` baselines. | **Zero dependency on `world_core`.** Only sees `Perception` and emits `Action`. |
 | **`crates/mind_core/src/v2`** | The mind now being developed: `MacroHumanMind`, one blank mind for any world. It gets unnamed features, a list of possible actions and its own feelings; it forms its own kinds of thing and situations, learns what each deed brings (`results.rs`), watches others (`watching.rs`) and weighs all it knows side by side (`scales.rs`). Skills (`routines.rs`) are built but switched off. | Zero dependency on `world_core` and on the Phase 1 ideas. Nothing tells it what a feature or an action means. |
+| **`crates/mind_core/src/one.rs`** | The next mind: one memory used for everything (learning, imagining, copying, knowing people, telling). | The same as for v2. |
+| **`crates/env_v2/src/simple_land.rs`** | Simple worlds that are all different: a few places, things, hands. What is made stays and can be used by those who could not make it. | No knowledge of any mind. What comes of a deed is told to nobody. |
 | **`crates/env_v2`** | Worlds for the v2 mind: an adapter to the wilderness of `world_core`, and small test rooms (alien world, arena, crisis, World 5, migration). | What the test rooms contain was placed there by us, so it never counts as something people made. |
 | **`crates/macro_sketch`** | The whole idea in a rough model, in seasons and generations (see `SKETCH.md`). | No dependencies. What it gives its people ready-made is not shown to be learnable. |
 | **`crates/sim_runner`** | Zero-allocation sensory-motor bridge (`VIEW_RADIUS = 4`, `HEAR_RADIUS = 6`), deterministic multi-world/multi-seed experiment suites, speed benchmark, and First Rule static audit. | Only place allowed to inspect hidden audit provenance for reporting. |
