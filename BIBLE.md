@@ -56,6 +56,7 @@ What people build and use becomes ordinary **nature** for the generations born a
 
 ### What Earlier Attempts Taught Us
 - Small sensible-looking rules creep in one at a time until we have written people's lives ourselves.
+- **Top-down design works well.** Check the whole idea in a rough, fast model first (`SKETCH.md`), then replace one rough part after the other with a real one, and check the whole again each time. One day of this showed more about the idea than weeks of repairing single pieces.
 - Polishing one piece for days is a trap — get people living together early, even if each piece is rough.
 - If everybody soon has enough on their own, nobody needs anybody and nothing grows. There must be things worth doing that one person cannot do alone.
 - Knowledge that dies with its owner leads nowhere. It must be able to outlast people.
