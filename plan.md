@@ -1,7 +1,7 @@
 # plan.md — Living Master Roadmap & Honest Ledger
 
 > See [BIBLE.md](BIBLE.md) for the non-negotiable First Rule, Mill Principle, architecture boundaries, and scientific honesty contract.
-> **Repository:** `https://github.com/bungerz/ag_test_agents.git`. The repair step (section 1b) is on branch `claude/epic-brahmagupta-x54h68`.
+> **Repository:** `https://github.com/bungerz/ag_test_agents.git`. The repair step (section 1b) and Layer 5 (section 1c) are on branch `claude/epic-brahmagupta-x54h68`.
 
 ---
 
@@ -9,11 +9,11 @@
 
 ### Layer 0 + Layer 1 — Pure Physics, Speed Gate & Blank-Slate Learner (`7366654`)
 - **Built:** 10-attribute continuous matter, seasons, fire/drying/rot/germination, shelter buffering, path wear, shaping/binding, deterministic replay, `AutonomousMind` contract, and blank-at-birth `GrowingIdeaMind` (causal memory, 1–4 hop backward chaining, delayed credit, rest chunking) vs `SimpleReflexMind` and `RandomMind`.
-- **Status:** Built, **3 of 4 gates pass**. The original baseline passed 4/4 on one seed. On 200 fresh worlds, survival is `1.75×` Random before the repair step and `1.67×` after it, so gate 1 (`≥ 2×`) **FAILS**. Beating `SimpleReflex`, the winter gate and the chunk gate pass.
+- **Status:** Built, **3 of 4 gates pass**. The original baseline passed 4/4 on one seed. On 200 fresh worlds, survival is `1.75×` Random before the repair step and `1.67×` after it, so gate 1 (`≥ 2×`) **FAILS**. Beating `SimpleReflex`, the winter gate and the chunk gate pass. **Since Layer 5 all 4 pass** (`2.87×`, section 1c).
 
 ### Layer 2 — Generations, DNA/Plasticity, Lifecycle & Natural Forgetting (`4874bfc`)
 - **Built:** biological reproduction, inherited DNA baselines (4 body + 8 feeling sensitivities), childhood malnutrition stunting, mammalian infancy clinging/nursing, old-age senescence, slot recycling (`MAX_LIVING_BODIES = 256`), natural plant senescence, organic decomposition, bounded memory (`MAX_IDEAS = 192`), freshness decay, orphan-chunk pruning, and Mill Principle suite.
-- **Status (corrected):** Built, but **not verified as first written here**. Its own persistence gate needs 70% of worlds and it never got there: `4/10` originally, `69/200` on fresh worlds before the repair step, `47/200` after it. **FAIL.**
+- **Status (corrected):** Built, but **not verified as first written here**. Its own persistence gate needs 70% of worlds and it never got there: `4/10` originally, `69/200` on fresh worlds before the repair step, `47/200` after it, `123/200` after Layer 5. **FAIL.**
   - Natural forgetting: PASS. Flat speed: FAIL on 200 worlds (`1.26×` before, `1.53×` after; bar `1.25×`).
   - Mill shift gate: FAIL before (`21.1%` drop, bar 50%), PASS after (`55.8%`, recovered).
   - `SimpleReflex` persists in `6/200` and `Random` in `0/200`, so learning does matter.
@@ -105,15 +105,81 @@ Repairs 1-7 were planned. Repairs 8 and 9 were found by checking the result agai
 
 ---
 
+## 1c. Layer 5: Clear Minds & Knowledge That Outlives People (done, both verdicts PASS)
+
+**Why it came before giving:** people starved beside food while knowing how to get it. Each action was credited with everything that ever happened at the same moment (superstition), so starving people made sounds and scratched marks to bring food.
+
+**In one line:** people now learn what really causes what, and children learn it by watching. But **about two thirds of the extra births came from better eyes** (step 2a), which are body, not learning.
+
+### What was built
+
+Births are the mean change per matched world against the step before, on 200 development worlds (seeds `0-19`, Layer 4 `full`).
+
+| Step | Change | Births vs step before (95%) | Worlds persisting |
+|---|---|---|---|
+| 0 | Measure starving (observes only) | none, worlds identical | 49 |
+| 1 | **Real causes.** An action causes something only as far as it happens more often with it than without it. Removes `wanted_effects_for`, our own list of which effect serves which need. | **+105** (+73 to +137) | 76 |
+| 2a | **Eyes.** How full a plant is can be seen. | **+342** (+295 to +391) | 110 |
+| 2b | **Circumstances.** A cause keeps the one circumstance that decides whether it works, and a plan sees what its own steps bring along. | +25 (−8 to +57) | 117 |
+| 2c | **Sequences keep account** of their result also when a plan leads up to them. | **+57** (+21 to +95) | 131 |
+| 3 | **Watching is a weaker form of living.** What visibly happens around a watched person counts half as often as one's own life, failures included. | **+39** (+4 to +74) | 135 |
+
+- **Step 2a was not in the approved plan.** Tracing showed that 41% of strikes hit a plant with nothing left, and nothing people could see told the two apart. The user approved it separately. A mind that has lived nothing favours neither plant (permanent test).
+- **Steps 2b and 2c came from one traced person** who repeated "pick up fuel, put it down" next to a full plant until they died. "Putting down brings food" was averaged over whatever was carried (8 of 11 tries without fuel, 0 of 95 with it), and a remembered sequence that kept failing never learned that it failed.
+- **Half weight** is done as "counts with chance one half". Watching never teaches in which circumstances something works, because another person's situation cannot be seen in full.
+- **Permanent test that the planner knows nothing:** swap the histories of two actions and the plans swap too.
+
+### Final verdicts (fresh seeds `200-219`, 200 worlds per condition, run once; before = `4c2387b`, Layer 5 = `717e4b4`)
+
+1. **Correctness: PASS.** 76 tests, zero warnings, replay bit-identical.
+2. **Limits: PASS.** Speed gate `143.7 s` (limit `180 s`, was `104.8 s`); memory bounds hold.
+3. **Clear minds: PASS.** Layer 4 `full` is BETTER than before: births **+555** per world (+495 to +614), worlds persisting **136 vs 50**. Starving days survived: **41.3%** (41.0 to 41.7; bar 40%, 32.3% before). The second half passes by a small margin.
+4. **Knowledge outlives people: PASS.** Layer 3 `full` is BETTER than `no_copying`: births **+90** per world (+49 to +129). Worlds persisting 132 vs 121 (p = 0.052), not clear on its own. Before Layer 5 there was no difference (−10, −37 to +18).
+5. **Gates:**
+
+| Gate | Before | Layer 5 |
+|---|---|---|
+| Layer 1: 2× Random / beats reflex / winter / chunks | FAIL (`1.68×`) / PASS / PASS / PASS | **PASS (`2.87×`)** / PASS / PASS / PASS |
+| Layer 2: persistence / flat speed / forgetting / Mill shift | FAIL (51/200) / FAIL (`1.55×`) / PASS / PASS | FAIL (**123/200**, bar 140) / FAIL (`1.60×`) / PASS / PASS |
+| Layer 3: cooperation / culture / flat speed | PASS / PASS / FAIL (`1.63×`) | PASS / PASS / FAIL (`1.54×`) |
+| Layer 3 survival gate | FAIL (joint force, object curiosity) | FAIL (**object curiosity only**) |
+| Layer 4: no regressions / faces / signals / marks | FAIL (`1.50×`) / PASS / NULL / NULL | FAIL (`1.66×`) / **NULL** / NULL / NULL |
+| Layer 4 survival gate | FAIL (signals, marks) | FAIL (**marks only**) |
+| Learned context (50% of adults) | NULL (9.5%) | NULL (**2.5%**) |
+
+**Ruins (`mill3`): no help, and slightly the other way.** Right after the hard time, binding is held by 1.9 points fewer people where ruins were left standing (−3.0 to −0.8). Why is not known.
+
+### Not part of the verdicts: what did it?
+
+Run afterwards on the same fresh worlds, to keep eyesight and learning apart.
+
+| Layer 4 `full`, step by step | Births (95%) | Worlds persisting | Starving days survived |
+|---|---|---|---|
+| Before | – | 50 | 32.3% |
+| + real causes (step 1) | +83 (+55 to +112) | 70 | 40.4% |
+| + eyes (step 2a) | **+360** (+313 to +409) | 117 | 40.2% |
+| + circumstances, sequences, watching (2b, 2c, 3) | +111 (+77 to +147) | 136 | 41.3% |
+
+- **Learning the real causes meets verdict 3 without the eyes** (BETTER, 40.4%), only with a much smaller gain. The eyes brought many more people but not a larger share of starving days survived.
+- **Verdict 4 is not all watching.** Without watching, copying already brings +39 births (+3 to +74) now that minds are clear. Watching adds +51 (+14 to +87). It does not change how many worlds persist (132 vs 131).
+
+### What to read with care
+- **The controls do not use the new eyes.** `Random` and `SimpleReflex` behave exactly as before, so part of the jump in Layer 1 is eyesight: `1.68×` before, `2.37×` with real causes, `2.70×` with eyes, `2.87×` at the end. The bar of `2×` is passed without the eyes.
+- **Two gates went backwards.** Faces passed by a hair before (64.7% vs 63.1%) and no longer do; fewer adults hold a learned *when*. The second was announced in advance.
+- **Flat speed still fails in Layers 2, 3 and 4.** Each person costs 1.5 to 1.7 times more to run late in a world than early. The hard speed limit holds.
+- **Older death counts are slightly low.** A death is missed when the place of the dead person is taken by a newborn in the same tick (about 5% of starvation deaths). The starving measure above does not have this error.
+
+---
+
 ## 2. Honest Diagnosis: Why Society Hasn't Ignited Yet
 
-Rewritten from the final run above.
+Rewritten from the Layer 5 final run.
 
-1. **Knowing *when* dies with each person.** Among living people, 1% hold a learned context in their first year, 8% in the second, 18% in the third and 55% in the fourth. Few get that far: before the repairs the median age at death was about two-thirds of a year. Copying passes on the action but not the situation it was used in, so every generation starts again.
-2. **Nobody needs anybody.** Working together happens far more often after the repairs (607 → 2,934 joint feats, mostly moving boulders), yet worlds without combined force do just as well (54 vs 46 persisting, p = 0.19). There is also no way to hand something to another person.
-3. **Trying new things costs and does not pay back.** Marks (−90 births per world), signals (−48) and curiosity about objects (−51) all cost survival. The price is measured. Our best guess, still to be tested, is that the benefit is missing because of points 1 and 2.
-4. **Voices are heard but mean nothing.** Listeners can now hear, and still react the same to both sounds (`0.02%` difference, bar 2%). This NULL is now a real one.
-5. **Hunger is the only danger.** 87% of deaths are starvation and none are from cold, so shelter, fire and company against winter have little to offer. Six of the ten lands almost never keep anyone alive (0 or 1 of 20 worlds).
+1. **Life now holds, so the next lack shows.** Seven of the ten lands keep people alive in most worlds (two did before). Three stay almost empty: harsh winter 5, dry scrub 3 and cold steppe 0 of 20 worlds. Starvation is still 78% of deaths (88% before), and nobody dies of cold.
+2. **Hardly anybody needs anybody.** Joint feats rose from 2,806 to 32,259 (2.8 times as many per person born), and joint force now brings a few more births (+50, +13 to +88). But as many worlds persist without it (132 vs 134), and there is no way to hand something to another person. Perfect giving, tested in advance, changed nothing in this nature.
+3. **Two kinds of trying still cost more than they bring:** marks (−83 births per world, −121 to −45) and curiosity about objects (−77, −112 to −41). Clearer minds did not remove these costs.
+4. **Sounds mean nothing, yet people with sounds do better.** Births +92 (+53 to +131) where they used to cost 55, while the sounds carry no information (`0.00000 bits`) and listeners react the same to both (`0.01%`). We do not know why, and it is not speech.
+5. **Knowing *when* is rare.** 2.5% of adults hold a learned context. Causes now carry their own circumstances (step 2b), which this measure does not count.
 6. **Two feelings are not connected.** Caring and pride are computed but the mind never feels them as something that matters.
 
 ---
@@ -122,8 +188,8 @@ Rewritten from the final run above.
 
 > Every future layer obeys [BIBLE.md](BIBLE.md): zero social rules, pre-committed gates, matched-seed ablations, honest reporting.
 
-### Layer 5 — Clear Minds & Knowledge That Outlives People (Next)
-- **Status:** approved plan, pass marks fixed below **before any code**. Development seeds `0-19`; the verdict uses fresh seeds `200-219`, once.
+### Layer 5 — Clear Minds & Knowledge That Outlives People (Done, results in section 1c)
+- **Status:** done. Kept here as it was written **before any code**, so the pass marks can be checked against the results.
 - **Why this comes before giving (measured on development worlds):** people starve beside food, and they know better. 81% of starving people saw food during their last day, and in about 90% of dying moments they already knew how to find, reach and eat it. They spent 25% of that time on sounds and marks and 2% eating.
 - **Cause: superstition.** An action is credited with everything that ever happened at the same moment and never loses that credit. 74% of plans start with a step that has no real link to the goal.
 - **Best possible case for each idea** (perfect versions in scratch copies, never part of the project; births per matched world, 95%):
@@ -148,7 +214,7 @@ Rewritten from the final run above.
   5. **All Layer 1-4 gates and the survival gate:** reported as they fall, thresholds unchanged.
 - **What may look worse, said in advance:** adults holding a learned *when* fell from 10% to 2% in the prototype; more people alive may keep the flat-speed gates failing; the harshest lands may stay empty.
 
-### Layer 6 — Needing Each Other: Nature, Giving, Caring & Pride
+### Layer 6 — Needing Each Other: Nature, Giving, Caring & Pride (Next)
 - **Status:** needs its own plan and pre-committed gates. It comes after Layer 5 because even perfect giving changes nothing in a nature where one person alone is enough.
 - **Candidates (pure nature & general learning only):**
   1. **Stronger natural interdependence:** things worth doing that one body cannot do alone (e.g. large prey that rots before one person can use it, or recovery helped by warmth and food from others).
@@ -181,8 +247,8 @@ Rewritten from the final run above.
 
 When picking this project back up in a new session:
 1. Read `BIBLE.md` and `plan.md` first.
-2. Run `cargo test --workspace` (expect **57/57 PASS**, zero warnings, First Rule audit clean).
+2. Run `cargo test --workspace` (expect **76/76 PASS**, zero warnings, First Rule audit clean).
 3. Run the speed gate check if touching hot loops (`cargo run --release -p sim_runner -- --bench-speed`).
-   Compare builds with `--seeds 20 --only full --json-out x.json` and `--compare before.json after.json`. Three seeds are too few to read survival. Seeds `100-119` are used up; take new ones for the next verdict.
-4. Pick up at **Layer 5** above. Its pass marks are fixed; do not change them.
+   Compare builds with `--seeds 20 --only full --json-out x.json` and `--compare before.json after.json`. Three seeds are too few to read survival. Seeds `100-119` and `200-219` are used up; take new ones (`300-319`) for the next verdict.
+4. Pick up at **Layer 6** above. It needs its own plan, and pass marks fixed before any code.
 5. Remember to stay honest: if a layer stays `NULL`, report it plainly and ask what's missing in nature or learning rather than tweaking knobs.
