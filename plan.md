@@ -164,13 +164,38 @@
 
 ## 3. Forward Roadmap — Phase 3: Temporal Skills, Grounded Communication & Cultural Divergence
 
-> Phase 3 is **roadmap only** (no Phase 3 code written yet). Every step obeys [BIBLE.md](BIBLE.md): zero social rules, zero domain hacks in `mind_core/src/v2/`, pre-committed gates, matched-seed ablations, honest reporting.
+> Every step obeys [BIBLE.md](BIBLE.md): zero social rules, zero domain hacks in `mind_core/src/v2/`, pre-committed gates, matched-seed ablations, honest reporting.
 
-### Phase 3.1 — Decoupled Communication Stream & Multi-Step Routine Chunks
-- **Decoupled attentional channel for signals & surface marks:** separate transient acoustic cues (`heard_a`, `heard_b`) and durable marks out of core bodily `self_proto` clustering into a gated secondary cue stream that only modulates action scoring once a cue correlates with future payoff or hazard.
-  - *Target:* stop random babbling from fracturing survival learning (`Gate 8` `full` closing the gap from `56.2t` toward `no_signals`'s `141.2t`+) and create the first viable path to `I(Context; Token) > 0`.
-- **Multi-step System 1 routine chunks ("Inventions → Second Nature"):** compress recurring rewarded 2–4 step sequences (e.g., `Move → Extract → Eat`, `Detox → Consume`, `Gather → Shelter → Warm`) into reusable domain-agnostic routine chunks that execute unless surprise or acute deficit interrupts them.
-  - *Target:* push Wilderness multi-gen persistence (`Gate 7`) from `0/10` to `>= 2/10` at `< 15.0 µs/at` without domain predicates, and lift Migration late-A habit crystallization (`Gate 3`) past `>= 30%`.
+### Phase 3.1 — Sounds That Don't Confuse, and Skills Made of Several Steps (IN PROGRESS)
+> Written and committed **before** any change in behaviour, so the pass marks can be checked against the results.
+
+**What the code showed first (matched worlds, seeds `0-19`):**
+- **Phase 2's explanation of the sound problem is half right.** Crisis world, mean life: `55.6t` with sounds, `91.1t` when sounds can be made but nobody hears them, `151.9t` without sounds. Hearing confuses people, but wasted turns or false credit do more than half of the harm.
+- **Hearing is broken.** Sounds are erased at the start of each tick, so people only hear those who acted earlier in the same tick.
+- **Two hand-written rules are in the v2 mind.** `face_adj` tells people to approach who they like and avoid who they dislike, and a copied action promises energy nobody saw. Test for anything built in: *if it is like DNA, keep it; if it is tinkering, remove it.*
+- **False credit.** Whatever happened before a meal gets credit for the meal.
+- **More than 9 in 10 wilderness deaths are starvation.** 0 of 200 worlds last `3,600t`.
+
+**Steps, one at a time, each with a failing test first:**
+1. **Repairs:** (a) everyone hears a sound at exactly one decision; (b) `face_adj` goes, what to do about a person must be learned; (c) a copied action only says "it looked good for them"; (d) an earlier action earns only what it brings above the person's average.
+2. **A separate sense for cues:** sounds and place marks leave the bodily state. A cue changes a choice only once its effect is clearly beyond luck. "This person hurt or helped me" is a cue like any other.
+3. **Skills of 2-4 steps,** judged by their whole result, failures included, given up when surprised or in acute need, bounded (`MAX_ROUTINES = 32`) and forgotten when unused.
+
+**Pass marks (fresh seeds `100-119`, run once):**
+
+| # | Gate | Pass when |
+|---|---|---|
+| 1 | Correct | All tests pass, no warnings, replay identical, Phase 1 results unchanged |
+| 2 | Limits | `< 15.0 µs` per person per tick in both wilderness runs; memory bounds hold |
+| 3 | Sounds no longer harm | Crisis `full` lives `>= 1.50×` Random **and** is not significantly worse than `no_signals` |
+| 4 | People last | `>= 20%` of 200 wilderness worlds persist (the old "2 of 10") |
+| 5 | Second nature | `>= 30%` of late actions are habits or skills, and the other four parts of old Gate 3 hold |
+| 6 | Skills matter | `full` significantly better than `no_routines` in wilderness births or persistence |
+| 7 | Nothing lost | Old Gates 2, 4, 5, 6 still pass at unchanged bars |
+
+Gates 1 and 2 are required, the rest are reported as PASS, NULL or FAIL. "Significantly" means a 95% range of matched-world differences that excludes zero, or exact McNemar `p < 0.05` on persisting worlds. Whether sounds gain meaning is reported, not promised: in the crisis world a listener cannot tell where a sound comes from.
+
+**May look worse, said in advance:** survival can drop after 1b and 1c, and people may strike each other more until they learn better.
 
 ### Phase 3.2 — Competence & Reliability in Face Models + Multi-Step Youth Imitation
 - **Richer individual `FaceModel`:** extend beyond scalar help/harm valence to track *observed competence* (who consistently gains vitality when watched) and *signal reliability* (whose calls actually predicted windfalls or hazards).

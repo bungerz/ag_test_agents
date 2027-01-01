@@ -73,6 +73,8 @@ pub struct CrisisFrontierEnv {
     pub cave_mark_token: u8,
     pub cave_mark_clarity: f32,
     pub enable_signals: bool,
+    /// When false, sounds can still be made at the usual cost but nobody perceives them.
+    pub enable_hearing: bool,
     pub enable_marks: bool,
     pub enable_reproduction: bool,
     pub births_this_tick: Vec<CrisisBirthEvent>,
@@ -121,6 +123,7 @@ impl CrisisFrontierEnv {
             cave_mark_token: 0,
             cave_mark_clarity: 0.0,
             enable_signals: true,
+            enable_hearing: true,
             enable_marks: true,
             enable_reproduction: false,
             births_this_tick: Vec::new(),
@@ -174,7 +177,7 @@ impl CrisisFrontierEnv {
         let mut heard_a = 0.0f32;
         let mut heard_b = 0.0f32;
         for (j, o) in self.agents.iter().enumerate() {
-            if j != agent_idx && o.alive {
+            if self.enable_hearing && j != agent_idx && o.alive {
                 if o.last_signal == 1 {
                     heard_a = 1.0;
                 } else if o.last_signal == 2 {
@@ -247,15 +250,16 @@ impl CrisisFrontierEnv {
             let oc =
                 (o.energy * 0.35 + o.warmth * 0.25 + o.integrity * 0.30 + o.stamina * 0.10)
                     .clamp(0.0, 1.0);
+            let heard = if self.enable_hearing { o.last_signal } else { 0 };
             let mut af = [0.0f32; ENTITY_FEAT_DIM];
             af[0] = if o.carrying_food > 0 { 1.0 } else { 0.0 };
             af[1] = (o.carrying_food as f32 / 3.0).clamp(0.0, 1.0);
             af[2] = oc;
-            af[3] = if o.last_signal == 1 { 1.0 } else { 0.0 };
-            af[4] = if o.last_signal == 2 { 1.0 } else { 0.0 };
+            af[3] = if heard == 1 { 1.0 } else { 0.0 };
+            af[4] = if heard == 2 { 1.0 } else { 0.0 };
             let mut sig = [0.0f32; SIGNAL_DIM];
-            if o.last_signal > 0 {
-                sig[0] = o.last_signal as f32 / 4.0;
+            if heard > 0 {
+                sig[0] = heard as f32 / 4.0;
             }
             out.entities.push(PerceivedEntity {
                 handle: j,

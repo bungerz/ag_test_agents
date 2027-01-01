@@ -6,8 +6,12 @@ mod layer2;
 mod layer3;
 mod layer4;
 mod layer5;
+mod parallel;
 mod replay_export;
 mod runner;
+mod stats;
+mod v2_life;
+mod v2_records;
 mod v2_suite;
 
 use bench::run_speed_bench;
@@ -25,9 +29,7 @@ use runner::{reports_to_json, run_layer1_suite, MindKind};
 use std::collections::HashMap;
 use std::env;
 use std::fs;
-use v2_suite::{
-    print_v2_multigen_summary, print_v2_summary, run_v2_multigen_only, run_v2_suite,
-};
+use v2_suite::{print_v2_summary, run_v2_suite, V2Opts};
 
 fn main() {
     let args: Vec<String> = env::args().collect();
@@ -37,6 +39,7 @@ fn main() {
     let mut seeds: usize = 1;
     let mut json_out: Option<String> = None;
     let mut export_replay: Option<String> = None;
+    let mut v2_opts = V2Opts::default();
 
     let mut i = 1;
     while i < args.len() {
@@ -64,6 +67,31 @@ fn main() {
                 if i + 1 < args.len() {
                     json_out = Some(args[i + 1].clone());
                     i += 1;
+                }
+            }
+            "--seed-offset" => {
+                if i + 1 < args.len() {
+                    v2_opts.seed_offset = args[i + 1].parse().unwrap_or(0);
+                    i += 1;
+                }
+            }
+            "--bench" => {
+                if i + 1 < args.len() {
+                    v2_opts.benches = Some(args[i + 1].clone());
+                    i += 1;
+                }
+            }
+            "--only" => {
+                if i + 1 < args.len() {
+                    v2_opts.only = Some(args[i + 1].clone());
+                    i += 1;
+                }
+            }
+            "--compare" => {
+                if i + 2 < args.len() {
+                    let read = |p: &str| fs::read_to_string(p).expect("failed reading json report");
+                    v2_records::print_before_after(&read(&args[i + 1]), &read(&args[i + 2]));
+                    return;
                 }
             }
             "--export-replay" => {
@@ -143,15 +171,17 @@ fn main() {
             }
             print_layer5_summary(&reports, seeds);
         }
-        Some("v2") => {
-            let v2_seeds = if seeds > 1 { seeds } else { 5 };
-            let report = run_v2_suite(v2_seeds);
+        Some("v2") | Some("v2-multigen") => {
+            v2_opts.seeds = if seeds > 1 { seeds } else { 5 };
+            if suite.as_deref() == Some("v2-multigen") {
+                v2_opts.benches = Some("arena_multigen,wilderness_multigen".to_string());
+            }
+            let report = run_v2_suite(&v2_opts);
+            if let Some(ref path) = json_out {
+                fs::write(path, report.records.to_json()).expect("failed writing json output");
+                println!("Wrote JSON report to {}", path);
+            }
             print_v2_summary(&report);
-        }
-        Some("v2-multigen") => {
-            let v2_seeds = if seeds > 1 { seeds } else { 5 };
-            let (am, wm) = run_v2_multigen_only(v2_seeds);
-            print_v2_multigen_summary(&am, &wm, v2_seeds);
         }
         Some("mill") => {
             let mill = run_mill_principle_suite();
@@ -172,7 +202,7 @@ fn main() {
 
     if !bench_speed && suite.is_none() && export_replay.is_none() {
         eprintln!(
-            "Usage: sim_runner [--bench-speed] [--suite layer1|layer2|layer3|layer4|layer5|v2|v2-multigen|mill|mill3 --worlds 10 --seeds 1] [--json-out path] [--export-replay path]"
+            "Usage: sim_runner [--bench-speed] [--suite layer1|layer2|layer3|layer4|layer5|v2|v2-multigen|mill|mill3 --worlds 10 --seeds 1] [--json-out path] [--export-replay path]\n       v2 only: [--seed-offset 0] [--bench crisis,arena] [--only full] [--compare before.json after.json]"
         );
     }
 }
