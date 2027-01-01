@@ -11,6 +11,8 @@ pub struct FeelingState {
     pub fear: f32,
     /// Drive triggered by unfamiliar physical state or surroundings.
     pub curiosity: f32,
+    /// What unfamiliar surroundings alone stir up, however comfortable the body is.
+    pub newness: f32,
     /// Irritation from pain, injury, or thwarted physical state.
     pub anger: f32,
     /// Satisfaction from recent bodily improvement or successful exertion.
@@ -64,6 +66,7 @@ impl FeelingState {
             curiosity: ((novelty_stimulus.clamp(0.0, 1.0) * 0.7 + comfort * 0.3)
                 * dna.curiosity_sens)
                 .clamp(0.0, 1.0),
+            newness: (novelty_stimulus.clamp(0.0, 1.0) * 0.7 * dna.curiosity_sens).clamp(0.0, 1.0),
             anger: ((harm_this_tick * 3.5 + deficit * 0.25) * dna.anger_sens).clamp(0.0, 1.0),
             pride: ((homeostatic_delta.max(0.0) * 6.0) * dna.pride_sens).clamp(0.0, 1.0),
             care: (if nearby_distressed_young { 0.8 } else { 0.0 } * dna.care_sens).clamp(0.0, 1.0),

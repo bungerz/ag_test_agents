@@ -54,6 +54,8 @@ pub struct MacroMindConfig {
     /// One is drawn to what one is unsure of only as far as trying has been teaching something,
     /// and wavers only as long as one is unsure.
     pub enable_learned_doubt: bool,
+    /// Effort is felt at full strength too, unless a need presses, and comfort makes nobody curious.
+    pub enable_felt_effort: bool,
 }
 
 impl Default for MacroMindConfig {
@@ -66,6 +68,7 @@ impl Default for MacroMindConfig {
             enable_routines: true,
             enable_satiety: true,
             enable_learned_doubt: true,
+            enable_felt_effort: true,
         }
     }
 }
@@ -405,10 +408,14 @@ impl MacroHumanMind {
         let we = (1.0 - e).powf(1.3) * 2.4 + 0.25;
         let ww = (1.0 - w).powf(1.3) * 2.1 + 0.15;
         let wi = (1.0 - i).powf(1.4) * 2.6 + 0.25;
-        let ws = (1.0 - s).powf(1.5) * 0.7;
+        let mut ws = (1.0 - s).powf(1.5) * 0.7;
         let bodily_ok = ((e - 0.50) * 2.2).clamp(0.0, 1.0)
             * ((w - 0.45) * 2.2).clamp(0.0, 1.0)
             * ((i - 0.65) * 3.0).clamp(0.0, 1.0);
+        // Effort is always felt, but a pressing need drowns it, as pain drowns tiredness.
+        if self.config.enable_felt_effort {
+            ws += USUAL_NEEDS[3] * bodily_ok;
+        }
         let w_soc = (1.0 - obs.feelings.closeness).max(0.0) * 0.12 * bodily_ok;
         let needs = [we, ww, wi, ws, w_soc];
         if self.config.enable_satiety {
@@ -1400,8 +1407,13 @@ impl UniversalMind for MacroHumanMind {
 
             // Exploration bonus rises with curiosity, surprise, and youth plasticity; drops with acute fear/injury.
             let injury_caution = (1.0 - (0.85 - obs.homeostasis[2]).max(0.0) * 1.4).clamp(0.22, 1.0);
+            let curiosity = if self.config.enable_felt_effort {
+                obs.feelings.newness
+            } else {
+                obs.feelings.curiosity
+            };
             let curios_w = ((0.14
-                + obs.feelings.curiosity * 0.22
+                + curiosity * 0.22
                 + self.surprise_ema * 0.35
                 + plasticity * 0.14)
                 * (1.0 - obs.feelings.fear * 0.55)

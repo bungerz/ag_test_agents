@@ -201,6 +201,7 @@ impl AlienChemistryEnv {
             closeness: 0.0,
             fear,
             curiosity: (0.45 + comfort * 0.35).clamp(0.0, 1.0),
+            newness: 0.45,
             anger: (1.0 - ag.integrity).clamp(0.0, 1.0),
             pride: 0.0,
             care: 0.0,

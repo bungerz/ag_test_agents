@@ -69,6 +69,7 @@ fn conditions(bench: &str) -> Vec<Condition> {
     let no_routines = mind("no_routines", MacroMindConfig { enable_routines: false, ..all });
     let no_satiety = mind("no_satiety", MacroMindConfig { enable_satiety: false, ..all });
     let no_doubt = mind("no_doubt", MacroMindConfig { enable_learned_doubt: false, ..all });
+    let no_effort = mind("no_effort", MacroMindConfig { enable_felt_effort: false, ..all });
     let no_social = mind("no_social_obs", MacroMindConfig { enable_social_obs: false, ..all });
     match bench {
         "alien" => vec![full, no_salience, random],
@@ -76,7 +77,7 @@ fn conditions(bench: &str) -> Vec<Condition> {
         "wilderness" => vec![full, random],
         "arena" => vec![full, no_faces, no_habits, random],
         "arena_multigen" => vec![full, no_social, no_habits, no_routines, random],
-        "wilderness_multigen" => vec![full, no_social, no_routines, no_satiety, no_doubt, random],
+        "wilderness_multigen" => vec![full, no_social, no_routines, no_satiety, no_doubt, no_effort, random],
         "crisis" => vec![
             full,
             world("no_signals", WorldChange::NoSounds),

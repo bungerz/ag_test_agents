@@ -77,6 +77,7 @@ impl WildernessAdapter {
             closeness: b.feelings.closeness,
             fear: b.feelings.fear,
             curiosity: b.feelings.curiosity,
+            newness: b.feelings.newness,
             anger: b.feelings.anger,
             pride: b.feelings.pride,
             care: b.feelings.care,

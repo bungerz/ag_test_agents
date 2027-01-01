@@ -1437,3 +1437,84 @@ fn v2_equal_options_are_chosen_equally() {
     }
     assert!(chosen.iter().all(|&c| (1_400..=2_600).contains(&c)), "{chosen:?} of 8000");
 }
+
+/// Someone at full strength who knows three things to do: nothing happens (verb 0), it only takes
+/// effort (1), or it takes the same effort and feeds a little (2). Returns how often each of the
+/// two offered verbs is chosen by 200 people with this much energy.
+fn efforts_made(energy: f32, offered: [u8; 2]) -> [u32; 2] {
+    let act = |verb| ActionOption { verb, target_slot: None, param: 0 };
+    let mut chosen = [0; 2];
+    for seed in 0..200u64 {
+        let mut mind = without_skills();
+        let mut live = |t: u64, energy: f32, options: &[ActionOption]| {
+            let mut obs = UniversalObservation {
+                tick: t,
+                age_ratio: 0.3,
+                homeostasis: [energy, 0.95, 1.0, 1.0],
+                feelings: FeelingSignals { comfort: 0.9, closeness: 1.0, ..Default::default() },
+                options: options.to_vec(),
+                ..Default::default()
+            };
+            let i = mind.decide(&obs, seed * 7919 + t);
+            obs.tick += 1;
+            obs.homeostasis[3] -= if options[i].verb > 0 { 0.012 } else { 0.0 };
+            obs.homeostasis[0] += if options[i].verb == 2 { 0.01 } else { 0.0 };
+            mind.observe_outcome(&obs);
+            i
+        };
+        let mut rng = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x51;
+        for t in 0..150 {
+            live(t, energy, &[act((pseudo_f32(&mut rng) * 3.0) as u8)]);
+        }
+        chosen[live(150, energy, &offered.map(act))] += 1;
+    }
+    chosen
+}
+
+/// Effort is felt at full strength too, so nobody makes it for nothing. A pressing need drowns
+/// that feeling: the hungry make the effort even for a little food.
+#[test]
+fn v2_effort_is_felt_unless_a_need_presses() {
+    let idle = efforts_made(0.97, [0, 1]);
+    assert!(idle[1] < 20, "made an effort for nothing {} of 200 times", idle[1]);
+    let hungry = efforts_made(0.3, [0, 2]);
+    assert!(hungry[1] > 180, "hungry, made the effort for food {} of 200 times", hungry[1]);
+}
+
+/// Being comfortable does not make one curious. New surroundings do.
+#[test]
+fn v2_newness_feeds_curiosity_and_comfort_does_not() {
+    let act = |verb| ActionOption { verb, target_slot: None, param: 0 };
+    // Verb 1 is known to bring a little, verb 2 was never tried.
+    let tries = |feelings: FeelingSignals| -> Vec<bool> {
+        (0..400u64).map(|seed| {
+            let all = MacroMindConfig::default();
+            let config = MacroMindConfig { enable_routines: false, enable_habits: false, ..all };
+            let mut mind = MacroHumanMind::new_with_config(config);
+            let gain = 0.10 + 0.002 * (seed % 100) as f32;
+            for t in 0..20 {
+                one_tick(&mut mind, seed, t, 1, &[act(1)], &[], |_| (gain, 1));
+            }
+            let obs = UniversalObservation {
+                tick: 20,
+                age_ratio: 0.01,
+                homeostasis: [0.4, 0.8, 0.9, 0.9],
+                feelings,
+                options: vec![act(1), act(2)],
+                ..Default::default()
+            };
+            mind.decide(&obs, seed) == 1
+        }).collect()
+    };
+    // The body's older curiosity rises with comfort.
+    let feel = |comfort: f32, newness| FeelingSignals {
+        comfort,
+        curiosity: 0.7 * newness + 0.3 * comfort,
+        newness,
+        ..Default::default()
+    };
+    assert_eq!(tries(feel(0.6, 0.2)), tries(feel(1.0, 0.2)), "comfort changed what was tried");
+    let count = |v: Vec<bool>| v.iter().filter(|&&b| b).count();
+    let (old, new) = (count(tries(feel(0.6, 0.0))), count(tries(feel(0.6, 1.0))));
+    assert!(new > old + 40, "tried something new {new} times in new surroundings, {old} in old");
+}
