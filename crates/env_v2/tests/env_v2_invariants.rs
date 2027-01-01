@@ -217,3 +217,89 @@ fn crisis_frontier_deterministic_replay_and_asymmetric_mechanics() {
     assert!(env.agents[1].integrity < 0.85, "agent standing in hazard_loc must take integrity damage");
     assert!(env.cave_mark_clarity < 1.0 && env.cave_mark_clarity > 0.9, "surface mark must weather naturally");
 }
+
+/// Runs four ticks with two people where only `speaker` makes one sound, in the first tick.
+/// Returns whether the other one heard it at each decision.
+fn heard_at_each_decision(
+    speaker: usize,
+    mut begin: impl FnMut(),
+    mut perceive: impl FnMut(usize, &mut UniversalObservation) -> bool,
+    mut speak: impl FnMut(usize, &UniversalObservation),
+    mut finish: impl FnMut(),
+) -> Vec<bool> {
+    let mut heard = Vec::new();
+    let mut obs = UniversalObservation::default();
+    for tick in 0..4 {
+        begin();
+        for i in 0..2 {
+            let hears = perceive(i, &mut obs);
+            if i != speaker {
+                heard.push(hears);
+            } else if tick == 0 {
+                speak(i, &obs);
+            }
+        }
+        finish();
+    }
+    heard
+}
+
+/// Everyone in earshot must hear a sound when making exactly one decision, whether their turn
+/// comes before or after the speaker's.
+#[test]
+fn a_sound_is_heard_at_exactly_one_decision_whatever_the_turn_order() {
+    use env_v2::CrisisFrontierEnv;
+    use std::cell::RefCell;
+    use world_core::WorldAction;
+
+    for speaker in 0..2 {
+        let crisis = RefCell::new(CrisisFrontierEnv::new(2, 5));
+        let arena = RefCell::new(MacroArenaEnv::new(2, 5));
+        let wild = RefCell::new(World::new(24, 24, WorldPreset::TemperateValley, 1));
+        for x in [10, 12] {
+            let mut w = wild.borrow_mut();
+            let dna = Dna::sample_baseline(&mut w.rng);
+            w.spawn_body(x, 10, dna, true);
+        }
+        let in_crisis = heard_at_each_decision(
+            speaker,
+            || crisis.borrow_mut().begin_tick(),
+            |i, obs| {
+                crisis.borrow().fill_observation(i, obs);
+                obs.self_features[6] > 0.0
+            },
+            |i, obs| {
+                let choice = obs.options.iter().position(|o| o.verb == 3 && o.param == 1).unwrap();
+                crisis.borrow_mut().apply_action(i, obs, choice);
+            },
+            || crisis.borrow_mut().finish_tick(),
+        );
+        let in_arena = heard_at_each_decision(
+            speaker,
+            || arena.borrow_mut().begin_tick(),
+            |i, obs| {
+                arena.borrow().fill_observation(i, obs);
+                obs.self_features[7] > 0.0
+            },
+            |i, obs| {
+                let choice = obs.options.iter().position(|o| o.verb == 5 && o.param == 1).unwrap();
+                arena.borrow_mut().apply_action(i, obs, choice);
+            },
+            || arena.borrow_mut().finish_tick(),
+        );
+        let in_wilderness = heard_at_each_decision(
+            speaker,
+            || wild.borrow_mut().begin_tick(),
+            |i, obs| {
+                WildernessAdapter::fill_observation(&wild.borrow(), i, obs);
+                obs.self_features[11] > 0.0
+            },
+            |i, _| wild.borrow_mut().apply_agent_action(i, WorldAction::EmitSignal([1, 0, 0, 0], 1)),
+            || wild.borrow_mut().finish_tick(),
+        );
+        let once = [false, true, false, false];
+        assert_eq!(in_crisis, once, "crisis world, speaker {speaker}");
+        assert_eq!(in_arena, once, "arena, speaker {speaker}");
+        assert_eq!(in_wilderness, once, "wilderness, speaker {speaker}");
+    }
+}

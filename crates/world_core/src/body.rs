@@ -105,6 +105,8 @@ pub struct Body {
     pub last_visible_effects: u32,
     /// Most recent involuntary/voluntary signal emitted.
     pub last_signal: ([u8; 4], u8),
+    /// Last tick's signal, which everyone nearby can hear at exactly one decision.
+    pub audible_signal: ([u8; 4], u8),
     /// Whether this body rested during the current tick.
     pub resting_this_tick: bool,
     /// Recent physical harm received this tick (feeds raw pain/fear/anger/unfairness).
@@ -195,6 +197,7 @@ impl Body {
             last_visible_schema: 255,
             last_visible_effects: 0,
             last_signal: ([0; 4], 0),
+            audible_signal: ([0; 4], 0),
             resting_this_tick: false,
             harm_this_tick: 0.0,
             last_harmed_by: 0,

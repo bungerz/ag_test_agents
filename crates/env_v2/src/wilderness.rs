@@ -111,8 +111,8 @@ impl WildernessAdapter {
                 return;
             }
             let ob = &world.bodies[j];
-            if ob.last_signal.1 > 0 {
-                heard_any = (ob.last_signal.0[0] as f32 / 4.0).clamp(0.25, 1.0);
+            if ob.audible_signal.1 > 0 {
+                heard_any = (ob.audible_signal.0[0] as f32 / 4.0).clamp(0.25, 1.0);
             }
             let dx = (ob.x as i32 - bx as i32).clamp(-127, 127) as i8;
             let dy = (ob.y as i32 - by as i32).clamp(-127, 127) as i8;
@@ -138,9 +138,9 @@ impl WildernessAdapter {
                 })
                 .unwrap_or((0.0, 0.0, 0.0));
             let mut sig = [0.0f32; SIGNAL_DIM];
-            if ob.last_signal.1 > 0 {
-                for k in 0..(ob.last_signal.1 as usize).min(SIGNAL_DIM) {
-                    sig[k] = (ob.last_signal.0[k] as f32 / 4.0).clamp(0.0, 1.0);
+            if ob.audible_signal.1 > 0 {
+                for k in 0..(ob.audible_signal.1 as usize).min(SIGNAL_DIM) {
+                    sig[k] = (ob.audible_signal.0[k] as f32 / 4.0).clamp(0.0, 1.0);
                 }
             }
             let mut feats = [0.0f32; ENTITY_FEAT_DIM];
@@ -152,7 +152,7 @@ impl WildernessAdapter {
             feats[9] = ob.feelings.comfort;
             feats[13] = if ob.age_ticks < CHILDHOOD_TICKS { 1.0 } else { 0.0 };
             feats[14] = c_any;
-            feats[15] = if ob.last_signal.1 > 0 { 1.0 } else { 0.0 };
+            feats[15] = if ob.audible_signal.1 > 0 { 1.0 } else { 0.0 };
 
             out.entities.push(PerceivedEntity {
                 handle: j,

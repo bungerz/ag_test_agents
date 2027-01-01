@@ -46,7 +46,10 @@ pub struct ArenaAgent {
     pub repro_cooldown: u32,
     pub last_verb: u8,
     pub last_param: u8,
+    /// Sound others can currently hear: made last tick, audible for exactly one decision.
     pub last_signal: u8,
+    /// Sound made during the current tick; becomes audible when the tick finishes.
+    pub voiced_signal: u8,
     pub last_harmed_by: u64,
     pub last_received_from: u64,
 }
@@ -113,6 +116,7 @@ impl MacroArenaEnv {
                 last_verb: 255,
                 last_param: 0,
                 last_signal: 0,
+                voiced_signal: 0,
                 last_harmed_by: 0,
                 last_received_from: 0,
             });
@@ -159,7 +163,6 @@ impl MacroArenaEnv {
             if ag.alive {
                 ag.last_harmed_by = 0;
                 ag.last_received_from = 0;
-                ag.last_signal = 0;
                 ag.last_verb = 255;
                 ag.last_param = 0;
             }
@@ -476,7 +479,7 @@ impl MacroArenaEnv {
                 let tok = if opt.param == 2 { 2 } else { 1 };
                 self.agents[agent_idx].stamina =
                     (self.agents[agent_idx].stamina - 0.015).max(0.0);
-                self.agents[agent_idx].last_signal = tok;
+                self.agents[agent_idx].voiced_signal = tok;
                 let ctx = self.agents[agent_idx].loc.min(3);
                 if tok == 1 {
                     self.stats.signals_a += 1;
@@ -676,6 +679,7 @@ impl MacroArenaEnv {
                     last_verb: 255,
                     last_param: 0,
                     last_signal: 0,
+                    voiced_signal: 0,
                     last_harmed_by: 0,
                     last_received_from: 0,
                 };
@@ -711,6 +715,10 @@ impl MacroArenaEnv {
             }
         }
         self.stats.reciprocal_pairs = recip;
+        // Sound travels at the tick boundary, so turn order never decides who hears it.
+        for ag in &mut self.agents {
+            ag.last_signal = std::mem::take(&mut ag.voiced_signal);
+        }
         self.tick += 1;
     }
 

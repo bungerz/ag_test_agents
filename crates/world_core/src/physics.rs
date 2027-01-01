@@ -92,6 +92,10 @@ impl World {
         self.resolve_pending_forces();
         self.step_environment();
         self.step_bodies();
+        // Sound travels at the tick boundary, so turn order never decides who hears it.
+        for b in &mut self.bodies {
+            b.audible_signal = b.last_signal;
+        }
         self.rebuild_body_grid();
         self.tick += 1;
     }
