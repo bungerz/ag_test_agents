@@ -5,7 +5,7 @@
 //! cross-world "Second Nature" migration experiments. Zero social rules.
 
 use mind_core::v2::{
-    ActionOption, PerceivedEntity, UniversalObservation, ENTITY_FEAT_DIM, SELF_FEAT_DIM,
+    ActionOption, PerceivedEntity, UniversalObservation, CUE_DIM, ENTITY_FEAT_DIM, SELF_FEAT_DIM,
 };
 use mind_core::FeelingSignals;
 use world_core::SeededRng;
@@ -208,6 +208,7 @@ impl AlienChemistryEnv {
             comfort,
             homeostatic_delta: 0.0,
         };
+        out.cues = [0.0; CUE_DIM];
         out.self_features = [0.0; SELF_FEAT_DIM];
         out.self_features[0] = ambient_cold;
         out.self_features[1] = ag.energy;

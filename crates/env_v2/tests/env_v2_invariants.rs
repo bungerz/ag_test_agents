@@ -266,7 +266,7 @@ fn a_sound_is_heard_at_exactly_one_decision_whatever_the_turn_order() {
             || crisis.borrow_mut().begin_tick(),
             |i, obs| {
                 crisis.borrow().fill_observation(i, obs);
-                obs.self_features[6] > 0.0
+                obs.cues[0] > 0.0
             },
             |i, obs| {
                 let choice = obs.options.iter().position(|o| o.verb == 3 && o.param == 1).unwrap();
@@ -279,7 +279,7 @@ fn a_sound_is_heard_at_exactly_one_decision_whatever_the_turn_order() {
             || arena.borrow_mut().begin_tick(),
             |i, obs| {
                 arena.borrow().fill_observation(i, obs);
-                obs.self_features[7] > 0.0
+                obs.cues[0] > 0.0
             },
             |i, obs| {
                 let choice = obs.options.iter().position(|o| o.verb == 5 && o.param == 1).unwrap();
@@ -292,7 +292,7 @@ fn a_sound_is_heard_at_exactly_one_decision_whatever_the_turn_order() {
             || wild.borrow_mut().begin_tick(),
             |i, obs| {
                 WildernessAdapter::fill_observation(&wild.borrow(), i, obs);
-                obs.self_features[11] > 0.0
+                obs.cues[0] > 0.0
             },
             |i, _| wild.borrow_mut().apply_agent_action(i, WorldAction::EmitSignal([1, 0, 0, 0], 1)),
             || wild.borrow_mut().finish_tick(),
@@ -301,5 +301,65 @@ fn a_sound_is_heard_at_exactly_one_decision_whatever_the_turn_order() {
         assert_eq!(in_crisis, once, "crisis world, speaker {speaker}");
         assert_eq!(in_arena, once, "arena, speaker {speaker}");
         assert_eq!(in_wilderness, once, "wilderness, speaker {speaker}");
+    }
+}
+
+/// Sounds and marks at a place are cues. They must leave a person's own situation and the looks
+/// of other people exactly as they were, or every sound would seem to be a new situation.
+#[test]
+fn sounds_and_place_marks_are_cues_and_nothing_else() {
+    use env_v2::CrisisFrontierEnv;
+    use world_core::WorldAction;
+
+    let same_but_for_cues = |quiet: &UniversalObservation, cued: &UniversalObservation, cue: usize| {
+        assert_eq!(quiet.cues, [0.0; 4]);
+        assert!(cued.cues[cue] > 0.5, "cue {cue} missing: {:?}", cued.cues);
+        assert_eq!(quiet.self_features, cued.self_features);
+        for (a, b) in quiet.entities.iter().zip(&cued.entities).filter(|(a, _)| a.is_agent) {
+            assert_eq!(a.features, b.features);
+        }
+    };
+    let (mut quiet, mut cued) = (UniversalObservation::default(), UniversalObservation::default());
+    for token in 1..=2u8 {
+        let cue = token as usize - 1;
+
+        let mut crisis = CrisisFrontierEnv::new(2, 5);
+        for a in &mut crisis.agents {
+            a.loc = 0;
+        }
+        crisis.fill_observation(0, &mut quiet);
+        crisis.agents[1].last_signal = token;
+        crisis.fill_observation(0, &mut cued);
+        same_but_for_cues(&quiet, &cued, cue);
+        crisis.agents[1].last_signal = 0;
+        crisis.cave_mark_token = token;
+        crisis.cave_mark_clarity = 1.0;
+        crisis.fill_observation(0, &mut cued);
+        same_but_for_cues(&quiet, &cued, 2 + cue);
+
+        let mut arena = MacroArenaEnv::new(2, 5);
+        for a in &mut arena.agents {
+            a.loc = 0;
+        }
+        arena.fill_observation(0, &mut quiet);
+        arena.agents[1].last_signal = token;
+        arena.fill_observation(0, &mut cued);
+        same_but_for_cues(&quiet, &cued, cue);
+
+        let listen = |speak: bool, out: &mut UniversalObservation| {
+            let mut wild = World::new(24, 24, WorldPreset::TemperateValley, 1);
+            for x in [10, 12] {
+                let dna = Dna::sample_baseline(&mut wild.rng);
+                wild.spawn_body(x, 10, dna, true);
+            }
+            wild.begin_tick();
+            let sound = if speak { ([token, 0, 0, 0], 1) } else { ([0; 4], 0) };
+            wild.apply_agent_action(1, WorldAction::EmitSignal(sound.0, sound.1));
+            wild.finish_tick();
+            WildernessAdapter::fill_observation(&wild, 0, out);
+        };
+        listen(false, &mut quiet);
+        listen(true, &mut cued);
+        same_but_for_cues(&quiet, &cued, cue);
     }
 }

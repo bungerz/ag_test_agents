@@ -936,3 +936,125 @@ fn v2_a_real_cause_of_a_later_meal_gets_the_credit() {
     let earned = later_values(|_, done| done.len() > 2 && done[done.len() - 3] == 1);
     assert!(earned[1] > earned[0] + 0.05 && earned[1] > earned[2] + 0.05, "{earned:?}");
 }
+
+/// One life of `ticks` where verb 0 or verb 1 may bring a meal. `meal(tick, verb, cue)` decides.
+/// At each tick one of two cues is there; it is shown to the mind only if `shown`.
+/// Returns every `(cue, choice)`.
+fn life_among_cues(
+    seed: u64,
+    ticks: u64,
+    shown: bool,
+    meal: impl Fn(u64, u8, usize) -> bool,
+) -> Vec<(usize, u8)> {
+    let options: Vec<ActionOption> =
+        (0..2).map(|verb| ActionOption { verb, target_slot: None, param: 0 }).collect();
+    let mut mind = MacroHumanMind::new();
+    let mut rng = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x77;
+    (0..ticks)
+        .map(|t| {
+            let cue = (pseudo_f32(&mut rng) < 0.5) as usize;
+            let mut obs = UniversalObservation {
+                tick: t,
+                age_ratio: t as f32 / (ticks * 2) as f32,
+                homeostasis: [0.5, 0.8, 0.9, 0.9],
+                feelings: FeelingSignals { comfort: 0.7, curiosity: 0.5, ..Default::default() },
+                options: options.clone(),
+                ..Default::default()
+            };
+            if shown {
+                obs.cues[cue] = 1.0;
+            }
+            let choice = mind.decide(&obs, seed * 7919 + t);
+            obs.tick += 1;
+            obs.homeostasis[0] = if meal(t, choice as u8, cue) { 0.7 } else { 0.49 };
+            mind.observe_outcome(&obs);
+            (cue, choice as u8)
+        })
+        .collect()
+}
+
+/// A life among sounds that mean nothing must be the same life as one in silence.
+#[test]
+fn v2_cues_that_mean_nothing_never_change_a_choice() {
+    let changed = (0..60u64)
+        .filter(|&seed| {
+            let meal = |t: u64, verb: u8, _| {
+                let mut h = (seed * 10_007 + t).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x51;
+                pseudo_f32(&mut h) < if verb == 0 { 0.35 } else { 0.2 }
+            };
+            life_among_cues(seed, 1000, true, meal) != life_among_cues(seed, 1000, false, meal)
+        })
+        .count();
+    assert!(changed <= 2, "meaningless cues changed {changed} of 60 lives");
+}
+
+/// Cues that really tell which action feeds must come to guide the choice, and since nothing
+/// about them is built in, swapping what they mean must swap the behaviour.
+#[test]
+fn v2_cues_that_mean_something_guide_the_choice_whatever_they_mean() {
+    for swapped in [false, true] {
+        let feeds = |cue: usize| (cue == 1) != swapped;
+        let mut right = 0;
+        for seed in 0..20u64 {
+            let life = life_among_cues(seed, 600, true, |_, verb, cue| (verb == 1) == feeds(cue));
+            right += life[400..].iter().filter(|(cue, c)| (*c == 1) == feeds(*cue)).count();
+        }
+        let share = right as f32 / 4000.0;
+        assert!(share > 0.85, "swapped={swapped}: only {share:.2} of the late choices were right");
+    }
+}
+
+/// How someone treated us before is a cue like any other: two people who look the same, one who
+/// hits whoever comes close and one who feeds them, must come to be treated differently by a
+/// mind that remembers faces, because of what happened and not because we said so.
+#[test]
+fn v2_a_remembered_person_is_treated_by_what_came_of_it() {
+    let chosen_well = |enable_face_models: bool| {
+        let mut well = 0;
+        for seed in 0..20u64 {
+            let mut mind = MacroHumanMind::new_with_config(MacroMindConfig {
+                enable_face_models,
+                ..Default::default()
+            });
+            let mut rng = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x3;
+            for t in 0..500u64 {
+                // The two stand in a random order.
+                let kind_first = pseudo_f32(&mut rng) < 0.5;
+                let person = |identity| PerceivedEntity {
+                    handle: identity as usize,
+                    identity,
+                    is_agent: true,
+                    dist_norm: 0.5,
+                    ..Default::default()
+                };
+                let who = if kind_first { [8, 7] } else { [7, 8] };
+                let mut obs = UniversalObservation {
+                    tick: t,
+                    age_ratio: t as f32 / 1000.0,
+                    homeostasis: [0.5, 0.8, 0.8, 0.9],
+                    feelings: FeelingSignals { comfort: 0.7, curiosity: 0.5, ..Default::default() },
+                    entities: who.map(person).to_vec(),
+                    options: (0..2)
+                        .map(|s| ActionOption { verb: 2, target_slot: Some(s), param: 0 })
+                        .collect(),
+                    ..Default::default()
+                };
+                let met = who[mind.decide(&obs, seed * 7919 + t)];
+                obs.tick += 1;
+                if met == 7 {
+                    obs.homeostasis[2] = 0.6;
+                    obs.last_contact_harm_id = 7;
+                } else {
+                    obs.homeostasis[0] = 0.6;
+                    obs.last_contact_help_id = 8;
+                }
+                mind.observe_outcome(&obs);
+                well += (t >= 300 && met == 8) as u32;
+            }
+        }
+        well as f32 / 4000.0
+    };
+    let (remembering, forgetting) = (chosen_well(true), chosen_well(false));
+    assert!(remembering > 0.85, "remembering faces: {remembering:.2}");
+    assert!((0.4..0.6).contains(&forgetting), "without faces: {forgetting:.2}");
+}

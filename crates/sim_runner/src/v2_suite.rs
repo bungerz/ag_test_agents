@@ -329,7 +329,12 @@ fn run_migration(seed: u64) -> BTreeMap<String, f64> {
 }
 
 /// Microseconds per person per tick of the full mind, alone on one core.
+/// The best of three runs: other programs on the machine can only make a run slower.
 fn measure_speed(bench: &'static str) -> f64 {
+    (0..3).map(|_| time_one_run(bench)).fold(f64::INFINITY, f64::min)
+}
+
+fn time_one_run(bench: &'static str) -> f64 {
     let jobs: Vec<Job> = (0..WorldPreset::ALL.len())
         .map(|p| Job { bench, condition: conditions(bench)[0], preset: Some(p), seed_idx: 0 })
         .collect();

@@ -3,7 +3,7 @@
 //! zero domain-specific predicates or macro-action names.
 
 use mind_core::v2::{
-    ActionOption, PerceivedEntity, UniversalObservation, ENTITY_FEAT_DIM, SIGNAL_DIM,
+    ActionOption, PerceivedEntity, UniversalObservation, CUE_DIM, ENTITY_FEAT_DIM, SIGNAL_DIM,
 };
 use mind_core::FeelingSignals;
 use world_core::scales::{CHILDHOOD_TICKS, DAY_TICKS, LIFT_RATIO, YEAR_TICKS};
@@ -100,7 +100,8 @@ impl WildernessAdapter {
         let season_phase = ((world.tick % YEAR_TICKS as u64) as f32) / YEAR_TICKS as f32;
         let day_phase = ((world.tick % DAY_TICKS as u64) as f32) / DAY_TICKS as f32;
 
-        let mut heard_any = 0.0f32;
+        // Cues 0-1: the two sounds a body can make.
+        out.cues = [0.0; CUE_DIM];
         out.entities.clear();
 
         // 1. Collect nearby living bodies (up to 4 closest within VIEW_RADIUS) and check heard signals.
@@ -111,8 +112,8 @@ impl WildernessAdapter {
                 return;
             }
             let ob = &world.bodies[j];
-            if ob.audible_signal.1 > 0 {
-                heard_any = (ob.audible_signal.0[0] as f32 / 4.0).clamp(0.25, 1.0);
+            if let (1.., token @ 1..=2) = (ob.audible_signal.1, ob.audible_signal.0[0]) {
+                out.cues[token as usize - 1] = 1.0;
             }
             let dx = (ob.x as i32 - bx as i32).clamp(-127, 127) as i8;
             let dy = (ob.y as i32 - by as i32).clamp(-127, 127) as i8;
@@ -152,7 +153,6 @@ impl WildernessAdapter {
             feats[9] = ob.feelings.comfort;
             feats[13] = if ob.age_ticks < CHILDHOOD_TICKS { 1.0 } else { 0.0 };
             feats[14] = c_any;
-            feats[15] = if ob.audible_signal.1 > 0 { 1.0 } else { 0.0 };
 
             out.entities.push(PerceivedEntity {
                 handle: j,
@@ -287,7 +287,7 @@ impl WildernessAdapter {
             tile.shelter,
             season_phase,
             day_phase,
-            heard_any,
+            0.0,
         ];
 
         out.options.clear();

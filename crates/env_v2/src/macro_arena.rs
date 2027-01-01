@@ -5,7 +5,7 @@
 //! transfer, force/recoil, and cross-location acoustic signals — zero social rules.
 
 use mind_core::v2::{
-    ActionOption, PerceivedEntity, UniversalObservation, ENTITY_FEAT_DIM, SELF_FEAT_DIM,
+    ActionOption, PerceivedEntity, UniversalObservation, CUE_DIM, ENTITY_FEAT_DIM, SELF_FEAT_DIM,
     SIGNAL_DIM,
 };
 use mind_core::FeelingSignals;
@@ -201,15 +201,11 @@ impl MacroArenaEnv {
             homeostatic_delta: 0.0,
         };
 
-        let mut heard_a = 0.0f32;
-        let mut heard_b = 0.0f32;
+        // Cues 0-1: the two sounds.
+        out.cues = [0.0; CUE_DIM];
         for (j, o) in self.agents.iter().enumerate() {
-            if j != agent_idx && o.alive {
-                if o.last_signal == 1 {
-                    heard_a = 1.0;
-                } else if o.last_signal == 2 {
-                    heard_b = 1.0;
-                }
+            if j != agent_idx && o.alive && o.last_signal > 0 {
+                out.cues[o.last_signal as usize - 1] = 1.0;
             }
         }
 
@@ -221,8 +217,6 @@ impl MacroArenaEnv {
         out.self_features[4] = if self.is_cold_wave() { 1.0 } else { 0.0 };
         out.self_features[5] = (co_located as f32 / 6.0).clamp(0.0, 1.0);
         out.self_features[6] = (ag.strength / 1.5).clamp(0.0, 1.0);
-        out.self_features[7] = heard_a;
-        out.self_features[8] = heard_b;
 
         out.last_contact_harm_id = ag.last_harmed_by;
         out.last_contact_help_id = ag.last_received_from;
@@ -270,8 +264,6 @@ impl MacroArenaEnv {
             af[1] = if o.carrying_food > 0 { 1.0 } else { 0.0 };
             af[2] = (o.carrying_food as f32 / 3.0).clamp(0.0, 1.0);
             af[3] = o_comfort;
-            af[4] = if o.last_signal == 1 { 1.0 } else { 0.0 };
-            af[5] = if o.last_signal == 2 { 1.0 } else { 0.0 };
             let mut sig = [0.0f32; SIGNAL_DIM];
             if o.last_signal > 0 {
                 sig[0] = o.last_signal as f32 / 4.0;

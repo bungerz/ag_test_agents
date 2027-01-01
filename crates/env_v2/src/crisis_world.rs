@@ -5,7 +5,7 @@
 //! inside the shelter cave — zero social rules.
 
 use mind_core::v2::{
-    ActionOption, PerceivedEntity, UniversalObservation, ENTITY_FEAT_DIM, SELF_FEAT_DIM,
+    ActionOption, PerceivedEntity, UniversalObservation, CUE_DIM, ENTITY_FEAT_DIM, SELF_FEAT_DIM,
     SIGNAL_DIM,
 };
 use mind_core::FeelingSignals;
@@ -177,16 +177,15 @@ impl CrisisFrontierEnv {
             + if hazard_here { 0.45 } else { 0.0 })
         .clamp(0.0, 1.0);
 
-        let mut heard_a = 0.0f32;
-        let mut heard_b = 0.0f32;
+        // Cues 0-1: the two sounds. Cues 2-3: the two marks, at the place that holds them.
+        out.cues = [0.0; CUE_DIM];
         for (j, o) in self.agents.iter().enumerate() {
-            if self.enable_hearing && j != agent_idx && o.alive {
-                if o.last_signal == 1 {
-                    heard_a = 1.0;
-                } else if o.last_signal == 2 {
-                    heard_b = 1.0;
-                }
+            if self.enable_hearing && j != agent_idx && o.alive && o.last_signal > 0 {
+                out.cues[o.last_signal as usize - 1] = 1.0;
             }
+        }
+        if ag.loc == 0 && self.cave_mark_token > 0 {
+            out.cues[1 + self.cave_mark_token as usize] = self.cave_mark_clarity;
         }
 
         out.tick = self.tick;
@@ -211,12 +210,6 @@ impl CrisisFrontierEnv {
         out.self_features[3] = if hazard_here { 1.0 } else { 0.0 };
         out.self_features[4] = if windfall_here { 1.0 } else { 0.0 };
         out.self_features[5] = (co_located as f32 / 6.0).clamp(0.0, 1.0);
-        out.self_features[6] = heard_a;
-        out.self_features[7] = heard_b;
-        if ag.loc == 0 && self.cave_mark_clarity > 0.01 {
-            out.self_features[8] = self.cave_mark_clarity;
-            out.self_features[9] = (self.cave_mark_token as f32 / 2.0).clamp(0.0, 1.0);
-        }
 
         out.last_contact_harm_id = ag.last_harmed_by;
         out.last_contact_help_id = ag.last_received_from;
@@ -258,8 +251,6 @@ impl CrisisFrontierEnv {
             af[0] = if o.carrying_food > 0 { 1.0 } else { 0.0 };
             af[1] = (o.carrying_food as f32 / 3.0).clamp(0.0, 1.0);
             af[2] = oc;
-            af[3] = if heard == 1 { 1.0 } else { 0.0 };
-            af[4] = if heard == 2 { 1.0 } else { 0.0 };
             let mut sig = [0.0f32; SIGNAL_DIM];
             if heard > 0 {
                 sig[0] = heard as f32 / 4.0;

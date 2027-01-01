@@ -2,14 +2,16 @@
 //! Strictly zero dependency on Phase 1 `idea.rs` predicates or templates.
 
 pub mod concepts;
+pub mod cues;
 pub mod macro_mind;
 pub mod protocol;
 
 pub use concepts::{ConceptSpace, EntityConcept, FeatureSalience, SelfProto, MAX_CONCEPTS, MAX_SELF_PROTOS};
+pub use cues::MAX_CUE_ACTIONS;
 pub use macro_mind::{
     lifespan_plasticity, MacroHumanMind, MacroMindConfig, MAX_FACES, MAX_HABITS, MAX_MODELS,
 };
 pub use protocol::{
     mix64, ActionOption, PerceivedEntity, UniversalMind, UniversalMindTelemetry,
-    UniversalObservation, UniversalRandomMind, ENTITY_FEAT_DIM, SELF_FEAT_DIM, SIGNAL_DIM,
+    UniversalObservation, UniversalRandomMind, CUE_DIM, ENTITY_FEAT_DIM, SELF_FEAT_DIM, SIGNAL_DIM,
 };

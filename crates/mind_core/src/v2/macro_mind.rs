@@ -10,6 +10,7 @@
 //! Zero domain predicates, zero macro-action names, zero social rules.
 
 use crate::v2::concepts::{dist_band, ConceptSpace, FeatureSalience, RunningMean};
+use crate::v2::cues::{CueAction, CueSense, CUE_DISLIKED, CUE_LIKED};
 use crate::v2::protocol::{
     mix64, ActionOption, PerceivedEntity, UniversalMind, UniversalMindTelemetry,
     UniversalObservation, ENTITY_FEAT_DIM, SELF_FEAT_DIM,
@@ -20,6 +21,8 @@ pub const MAX_HABITS: usize = 96;
 pub const MAX_FACES: usize = 16;
 const MAX_EPISODES: usize = 24;
 const TRACE_LEN: usize = 10;
+/// A remembered person calls up a feeling once their valence is beyond this.
+const FELT: f32 = 0.08;
 /// How much later consequences count next to immediate ones.
 const LATER_WEIGHT: f32 = 0.55;
 const MODEL_HASH_CAP: usize = 512;
@@ -62,6 +65,17 @@ struct ModelKey {
     target_concept: u16,
     verb: u8,
     param_bucket: u8,
+}
+
+impl ModelKey {
+    #[inline]
+    fn without_situation(&self) -> CueAction {
+        CueAction {
+            target_concept: self.target_concept,
+            verb: self.verb,
+            param_bucket: self.param_bucket,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -161,6 +175,7 @@ pub struct MacroHumanMind {
     val_cache_gen: u32,
     habits: Vec<HabitEntry>,
     faces: [FaceModel; MAX_FACES],
+    cues: CueSense,
     /// Recent visible peer apparent_state snapshots `(identity, state, tick)` for delta-grounded learning.
     peer_prev_state: [(u64, f32, u64); 8],
     peer_prev_pos: usize,
@@ -179,6 +194,8 @@ pub struct MacroHumanMind {
     prev_self_proto: u16,
     prev_age_ratio: f32,
     prev_key: ModelKey,
+    /// Cues that were there when the action was chosen.
+    prev_cues: u32,
     prev_target_feat: Option<[f32; ENTITY_FEAT_DIM]>,
     prev_target_is_agent: bool,
     prev_target_band: u8,
@@ -222,6 +239,7 @@ impl MacroHumanMind {
             val_cache_gen: 0,
             habits: Vec::with_capacity(MAX_HABITS),
             faces: [FaceModel::default(); MAX_FACES],
+            cues: CueSense::default(),
             peer_prev_state: [(0, 0.0, 0); 8],
             peer_prev_pos: 0,
             episodes: [Episode::default(); MAX_EPISODES],
@@ -237,6 +255,7 @@ impl MacroHumanMind {
             prev_self_proto: 0,
             prev_age_ratio: 0.0,
             prev_key: ModelKey::default(),
+            prev_cues: 0,
             prev_target_feat: None,
             prev_target_is_agent: false,
             prev_target_band: 0,
@@ -292,6 +311,19 @@ impl MacroHumanMind {
             return None;
         }
         self.faces.iter().find(|f| f.identity == identity)
+    }
+
+    /// The feeling that meeting this person calls up, as a cue.
+    #[inline]
+    fn feeling_about(&self, person: &PerceivedEntity) -> u32 {
+        if !person.is_agent {
+            return 0;
+        }
+        match self.face_model(person.identity).map_or(0.0, |f| f.valence) {
+            v if v < -FELT => CUE_DISLIKED,
+            v if v > FELT => CUE_LIKED,
+            _ => 0,
+        }
     }
 
     fn record_face_contact(&mut self, identity: u64, tick: u64, delta_v: f32, is_harm: bool, is_help: bool) -> f32 {
@@ -903,6 +935,7 @@ impl MacroHumanMind {
             if self.prev_key.target_concept == old_id {
                 self.prev_key.target_concept = keep_id;
             }
+            self.cues.rename_concept(old_id, keep_id);
             for step in &mut self.trace {
                 if step.valid && step.key.target_concept == old_id {
                     step.key.target_concept = keep_id;
@@ -1063,6 +1096,15 @@ impl UniversalMind for MacroHumanMind {
 
         let needs = Self::need_weights(obs);
         let comfort = obs.feelings.comfort;
+        let cues = CueSense::noticed(&obs.cues);
+        // Something that has come to mean something is here: that deserves a thought.
+        let wide_awake = self.cues.meaningful() != 0
+            && obs
+                .entities
+                .iter()
+                .fold(cues, |all, e| all | self.feeling_about(e))
+                & self.cues.meaningful()
+                != 0;
         let min_vital = obs.homeostasis[0].min(obs.homeostasis[1]).min(obs.homeostasis[2]);
 
         // --- SYSTEM 1: "Second Nature" Crystallized Habits ---
@@ -1074,6 +1116,7 @@ impl UniversalMind for MacroHumanMind {
             && !self.habits.is_empty()
             && self.surprise_ema < 0.18
             && comfort > 0.25
+            && !wide_awake
         {
             let mut best_habit: Option<(usize, f32)> = None;
             let need_check = min_vital < 0.40;
@@ -1227,7 +1270,16 @@ impl UniversalMind for MacroHumanMind {
 
                 h = mix64(h.wrapping_add(oi as u64 + 19));
                 let noise = ((h >> 40) as f32) * (1.0 / (1u64 << 24) as f32) * 0.06;
-                let total_score = imm_val + rollout_val + curios_w * uncertainty + noise;
+                let cued_val = if self.cues.meaningful() != 0 {
+                    let at_hand = cues | target_ent.map_or(0, |e| self.feeling_about(e));
+                    self.cues
+                        .shift(key.without_situation(), at_hand)
+                        .map_or(0.0, |shift| Self::value_of_delta(shift, 0.0, needs))
+                } else {
+                    0.0
+                };
+                let total_score =
+                    imm_val + cued_val + rollout_val + curios_w * uncertainty + noise;
                 if total_score > best_score {
                     best_score = total_score;
                     best_oi = oi;
@@ -1255,6 +1307,7 @@ impl UniversalMind for MacroHumanMind {
             verb: opt.verb,
             param_bucket: Self::param_bucket(opt),
         };
+        self.prev_cues = cues | target_ent.map_or(0, |e| self.feeling_about(e));
         self.prev_target_feat = target_ent.map(|e| e.features);
         self.prev_target_is_agent = target_ent.map(|e| e.is_agent).unwrap_or(false);
         self.prev_target_band = target_ent.map(|e| dist_band(e.dist_norm)).unwrap_or(0);
@@ -1339,6 +1392,13 @@ impl UniversalMind for MacroHumanMind {
                     face_surprise = face_surprise.max(v);
                 }
             }
+        }
+
+        // What came beyond the expectation may have to do with the cues that were there.
+        if let Some(ci) = self.find_model_exact_idx(self.prev_key).filter(|&ci| self.models[ci].uses > 0) {
+            let expected = self.models[ci].pred_homeo_delta;
+            let beyond = std::array::from_fn(|k| delta[k] - expected[k]);
+            self.cues.record(self.prev_key.without_situation(), self.prev_cues, &beyond);
         }
 
         // 4. Update System 2 forward model & surprise EMA (same units: direct model prediction error).

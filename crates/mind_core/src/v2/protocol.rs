@@ -7,6 +7,8 @@ use crate::interface::FeelingSignals;
 pub const ENTITY_FEAT_DIM: usize = 16;
 /// Fixed-width unnamed continuous feature vector for the agent's local/carried context.
 pub const SELF_FEAT_DIM: usize = 12;
+/// Fixed-width unnamed cues: things that are there without being part of the body's own situation.
+pub const CUE_DIM: usize = 4;
 /// Fixed-width continuous signal channel.
 pub const SIGNAL_DIM: usize = 4;
 
@@ -56,6 +58,9 @@ pub struct UniversalObservation {
     pub feelings: FeelingSignals,
     /// Unnamed continuous internal/carried/ambient context features in [0.0, 1.0].
     pub self_features: [f32; SELF_FEAT_DIM],
+    /// Unnamed cues in [0.0, 1.0], such as sounds heard and marks at this place.
+    /// What they mean, if anything, is never told.
+    pub cues: [f32; CUE_DIM],
     /// Identity of adjacent body that physically harmed this body this tick (0 = none).
     pub last_contact_harm_id: u64,
     /// Identity of adjacent body that physically transferred/assisted this body this tick (0 = none).
