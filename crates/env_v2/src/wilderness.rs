@@ -100,6 +100,11 @@ impl WildernessAdapter {
 
         let mut heard_tok1 = 0.0f32;
         let mut heard_tok2 = 0.0f32;
+        let mut heard_dir_pos_x = 0.0f32;
+        let mut heard_dir_neg_x = 0.0f32;
+        let mut heard_dir_pos_y = 0.0f32;
+        let mut heard_dir_neg_y = 0.0f32;
+        let mut best_sig_d = usize::MAX;
         out.entities.clear();
 
         // 1. Collect nearby living bodies (up to 4 closest within VIEW_RADIUS) and check heard signals.
@@ -110,16 +115,23 @@ impl WildernessAdapter {
                 return;
             }
             let ob = &world.bodies[j];
+            let dx = (ob.x as i32 - bx as i32).clamp(-127, 127) as i8;
+            let dy = (ob.y as i32 - by as i32).clamp(-127, 127) as i8;
+            let d = dx.unsigned_abs().max(dy.unsigned_abs()) as usize;
             if ob.last_signal.1 > 0 {
                 if ob.last_signal.0[0] == 2 {
                     heard_tok2 = 1.0;
                 } else {
                     heard_tok1 = 1.0;
                 }
+                if d < best_sig_d {
+                    best_sig_d = d;
+                    heard_dir_pos_x = if dx > 0 { 1.0 } else { 0.0 };
+                    heard_dir_neg_x = if dx < 0 { 1.0 } else { 0.0 };
+                    heard_dir_pos_y = if dy > 0 { 1.0 } else { 0.0 };
+                    heard_dir_neg_y = if dy < 0 { 1.0 } else { 0.0 };
+                }
             }
-            let dx = (ob.x as i32 - bx as i32).clamp(-127, 127) as i8;
-            let dy = (ob.y as i32 - by as i32).clamp(-127, 127) as i8;
-            let d = dx.unsigned_abs().max(dy.unsigned_abs()) as usize;
             if d <= VIEW_RADIUS && n_ag < 16 {
                 agent_candidates[n_ag] = (d, j, dx, dy);
                 n_ag += 1;
@@ -333,6 +345,10 @@ impl WildernessAdapter {
         out.ambient_cues[1] = heard_tok2;
         out.ambient_cues[2] = local_mark1;
         out.ambient_cues[3] = local_mark2;
+        out.ambient_cues[4] = heard_dir_pos_x;
+        out.ambient_cues[5] = heard_dir_neg_x;
+        out.ambient_cues[6] = heard_dir_pos_y;
+        out.ambient_cues[7] = heard_dir_neg_y;
 
         out.options.clear();
         if !build_options {
@@ -391,6 +407,8 @@ impl WildernessAdapter {
         let lift_cap = b.strength * LIFT_RATIO;
         let has_carry = b.carrying.is_some();
 
+        // Pass A: emit locomotion (Approach/Retreat) and same-tile Eat across all visible entities first
+        // so dense contact tiles never truncate Approach options to d = 2..=4 entities.
         for (slot, ent) in out.entities.iter().enumerate() {
             let slot_u16 = slot as u16;
             if ent.dist_norm > 0.01 {
@@ -408,72 +426,80 @@ impl WildernessAdapter {
                         param: 0,
                     });
                 }
-            }
-            // Adjacent/contact interactions (dist <= 1 => dist_norm <= 0.26 for VIEW_RADIUS=4)
-            if ent.dist_norm <= 0.26 {
-                if ent.is_agent {
-                    // verb 8: Force against agent
+            } else if !ent.is_agent {
+                let is_plant = ent.features[10] > 0.5;
+                let is_fauna = ent.features[11] > 0.5;
+                // verb 4: Eat on same tile (dist == 0)
+                if !is_plant && !is_fauna {
                     out.options.push(ActionOption {
-                        verb: 8,
+                        verb: 4,
                         target_slot: Some(slot_u16),
                         param: 0,
                     });
-                    // verb 10: Give carried to free-handed agent
-                    if has_carry && world.enable_give && ent.features[14] < 0.5 {
-                        out.options.push(ActionOption {
-                            verb: 10,
-                            target_slot: Some(slot_u16),
-                            param: 0,
-                        });
-                    }
-                } else {
-                    let is_plant = ent.features[10] > 0.5;
-                    let is_fauna = ent.features[11] > 0.5;
-                    // verb 4: Eat on same tile (dist == 0)
-                    if ent.dist_norm < 0.01 && !is_plant && !is_fauna {
-                        out.options.push(ActionOption {
-                            verb: 4,
-                            target_slot: Some(slot_u16),
-                            param: 0,
-                        });
-                    }
-                    // verb 5: PickUp if hands free and liftable
-                    if !has_carry
-                        && !is_plant
-                        && !is_fauna
-                        && ent.features[0] * 3.0 <= lift_cap
-                    {
-                        out.options.push(ActionOption {
-                            verb: 5,
-                            target_slot: Some(slot_u16),
-                            param: 0,
-                        });
-                    }
-                    // verb 8: ApplyForce on adjacent matter
-                    out.options.push(ActionOption {
-                        verb: 8,
-                        target_slot: Some(slot_u16),
-                        param: 0,
-                    });
-                    // verb 9: Bind if carrying and inanimate
-                    if has_carry && !is_plant && !is_fauna {
-                        out.options.push(ActionOption {
-                            verb: 9,
-                            target_slot: Some(slot_u16),
-                            param: 0,
-                        });
-                    }
-                    // verb 12: MarkSurface on inanimate matter
-                    if world.enable_marks && !is_plant && !is_fauna && ent.features[9] >= 0.25 {
-                        out.options.push(ActionOption {
-                            verb: 12,
-                            target_slot: Some(slot_u16),
-                            param: 1,
-                        });
-                    }
                 }
             }
-            if out.options.len() >= 44 {
+        }
+
+        // Pass B: contact/adjacent physical manipulations (dist <= 1 => dist_norm <= 0.26).
+        for (slot, ent) in out.entities.iter().enumerate() {
+            if ent.dist_norm > 0.26 {
+                continue;
+            }
+            let slot_u16 = slot as u16;
+            if ent.is_agent {
+                // verb 8: Force against agent
+                out.options.push(ActionOption {
+                    verb: 8,
+                    target_slot: Some(slot_u16),
+                    param: 0,
+                });
+                // verb 10: Give carried to free-handed agent
+                if has_carry && world.enable_give && ent.features[14] < 0.5 {
+                    out.options.push(ActionOption {
+                        verb: 10,
+                        target_slot: Some(slot_u16),
+                        param: 0,
+                    });
+                }
+            } else {
+                let is_plant = ent.features[10] > 0.5;
+                let is_fauna = ent.features[11] > 0.5;
+                // verb 5: PickUp if hands free and liftable
+                if !has_carry
+                    && !is_plant
+                    && !is_fauna
+                    && ent.features[0] * 3.0 <= lift_cap
+                {
+                    out.options.push(ActionOption {
+                        verb: 5,
+                        target_slot: Some(slot_u16),
+                        param: 0,
+                    });
+                }
+                // verb 8: ApplyForce on adjacent matter
+                out.options.push(ActionOption {
+                    verb: 8,
+                    target_slot: Some(slot_u16),
+                    param: 0,
+                });
+                // verb 9: Bind if carrying and inanimate
+                if has_carry && !is_plant && !is_fauna {
+                    out.options.push(ActionOption {
+                        verb: 9,
+                        target_slot: Some(slot_u16),
+                        param: 0,
+                    });
+                }
+                // verb 12: MarkSurface on inanimate matter
+                if world.enable_marks && !is_plant && !is_fauna && ent.features[9] >= 0.25 {
+                    out.options.push(ActionOption {
+                        verb: 12,
+                        target_slot: Some(slot_u16),
+                        param: 1,
+                    });
+                }
+            }
+            if out.options.len() >= 48 {
                 break;
             }
         }

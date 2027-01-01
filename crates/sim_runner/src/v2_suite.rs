@@ -17,7 +17,7 @@ use mind_core::v2::{
 };
 use std::time::Instant;
 use world_core::scales::MAX_LIVING_BODIES;
-use world_core::{Dna, World, WorldPreset};
+use world_core::{DeathCause, Dna, World, WorldPreset};
 
 #[inline]
 fn agent_seed(world_seed: u64, tick: u64, idx: usize) -> u64 {
@@ -108,6 +108,10 @@ pub struct WildernessMultiGenSummary {
     pub mean_habits: f64,
     pub habit_fire_frac: f64,
     pub routine_fires: u64,
+    pub deaths_s: u64,
+    pub deaths_h: u64,
+    pub deaths_i: u64,
+    pub deaths_o: u64,
     pub us_per_agent_tick: f64,
 }
 
@@ -843,6 +847,10 @@ fn run_wilderness_multigen_suite() -> Vec<WildernessMultiGenSummary> {
         let mut h_fires = 0u64;
         let mut r_fires = 0u64;
         let mut d_fires = 0u64;
+        let mut deaths_s = 0u64;
+        let mut deaths_h = 0u64;
+        let mut deaths_i = 0u64;
+        let mut deaths_o = 0u64;
         let mut elapsed_secs = 0.0f64;
         let mut agent_ticks = 0u64;
 
@@ -938,6 +946,13 @@ fn run_wilderness_multigen_suite() -> Vec<WildernessMultiGenSummary> {
                         minds[i].observe_outcome(&obs[i]);
                         slot_alive_prev[i] = true;
                     } else if slot_alive_prev[i] {
+                        match world.bodies[i].death_cause {
+                            DeathCause::Starvation => deaths_s += 1,
+                            DeathCause::Hypothermia => deaths_h += 1,
+                            DeathCause::Injury => deaths_i += 1,
+                            DeathCause::OldAge => deaths_o += 1,
+                            DeathCause::Alive => {}
+                        }
                         let tel = minds[i].telemetry();
                         social_priors += tel.social_priors_seeded;
                         social_routines += tel.social_routines_seeded;
@@ -991,6 +1006,10 @@ fn run_wilderness_multigen_suite() -> Vec<WildernessMultiGenSummary> {
                 0.0
             },
             routine_fires: r_fires,
+            deaths_s,
+            deaths_h,
+            deaths_i,
+            deaths_o,
             us_per_agent_tick: if agent_ticks > 0 {
                 (elapsed_secs * 1e6) / agent_ticks as f64
             } else {
@@ -1260,11 +1279,15 @@ pub fn print_v2_multigen_summary(
     println!("\n--- PHASE 2.2: WORLD 1 MULTI-GEN WILDERNESS (10 presets, 3600t) ---");
     for c in wild_mg {
         println!(
-            "  {:<15}: persisted={}/10 | births={} max_gen={} | priors={} s_rout={} spawns={:.1} | habits={:.1} habit_rate={:.1}% rout={} | speed={:.2} us/at",
+            "  {:<15}: persisted={}/10 | births={} max_gen={} | deaths={}/{}/{}/{} | priors={} s_rout={} spawns={:.1} | habits={:.1} habit_rate={:.1}% rout={} | speed={:.2} us/at",
             c.name,
             c.persisted_worlds,
             c.total_births,
             c.max_generation,
+            c.deaths_s,
+            c.deaths_h,
+            c.deaths_i,
+            c.deaths_o,
             c.social_priors_seeded,
             c.social_routines_seeded,
             c.mean_spawn_links,

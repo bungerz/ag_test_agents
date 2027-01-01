@@ -163,6 +163,7 @@ struct PeerObsSlot {
 struct TraceStep {
     key: ModelKey,
     realized_val: f32,
+    active_cue_mask: u8,
     valid: bool,
 }
 
@@ -1187,6 +1188,58 @@ impl MacroHumanMind {
             }
         }
 
+        if need_recompute {
+            self.recompute_cue_gates();
+        }
+    }
+
+    /// Propagates substantial 1-2 step delayed outcomes back to cue-action entries for near-neutral
+    /// preparatory/movement steps (`|step_realized_val| < 0.08`), closing `Hear(cue) -> Move -> Reward/Pain`.
+    fn update_cue_delayed(
+        &mut self,
+        key: ModelKey,
+        cue_mask: u8,
+        step_realized_val: f32,
+        delayed_val: f32,
+        plasticity: f32,
+    ) {
+        if !self.config.enable_cue_stream || step_realized_val.abs() >= 0.08 {
+            return;
+        }
+        let vbit = 1u32 << (key.verb & 31);
+        if (self.cue_verb_mask & vbit) == 0 {
+            return;
+        }
+        let total_val = (step_realized_val + delayed_val).clamp(-1.5, 1.5);
+        let mut need_recompute = false;
+        for st in &mut self.cue_stats {
+            if st.verb != key.verb
+                || st.param_bucket != key.param_bucket
+                || st.target_concept != key.target_concept
+            {
+                continue;
+            }
+            let c = st.cue_idx as usize;
+            if c >= CUE_DIM {
+                continue;
+            }
+            if (cue_mask & (1u8 << c)) != 0 {
+                let dev = (total_val - st.on_mean).abs();
+                let alpha = (0.14 + 0.20 * plasticity).clamp(0.12, 0.38);
+                st.on_mean = st.on_mean * (1.0 - alpha) + total_val * alpha;
+                st.on_abs_dev = st.on_abs_dev * (1.0 - alpha) + dev * alpha;
+                st.freshness = (st.freshness + 0.14).min(1.0);
+                if st.on_uses >= 3 && st.off_uses >= 2 {
+                    need_recompute = true;
+                }
+            } else if st.off_uses >= 1 {
+                let alpha = (0.12 + 0.16 * plasticity).clamp(0.10, 0.32);
+                st.off_mean = st.off_mean * (1.0 - alpha) + total_val * alpha;
+                if st.on_uses >= 3 && st.off_uses >= 2 {
+                    need_recompute = true;
+                }
+            }
+        }
         if need_recompute {
             self.recompute_cue_gates();
         }
@@ -2296,11 +2349,13 @@ impl UniversalMind for MacroHumanMind {
                         (0.0, 0.0, 0.85)
                     };
 
-                // Attenuate repeated exploration of untried targetless actions proven to be zero-effect self-loops.
-                if t_cid == 0 && uncertainty > 0.50 {
+                // Attenuate repeated exploration of targetless actions proven to be zero-effect self-loops
+                // (especially under bodily deficit, unless the action predicts positive direct/delayed/rollout value).
+                if t_cid == 0 && imm_val <= 0.01 && rollout_val <= 0.02 {
                     let sl_cnt = self.self_loop_count(opt.verb, pb);
                     if sl_cnt >= 2 {
-                        uncertainty = (uncertainty / (1.0 + 0.55 * (sl_cnt - 1) as f32)).max(0.15);
+                        let floor = if min_vital < 0.50 { 0.0 } else { 0.02 };
+                        uncertainty = (uncertainty / (1.0 + 0.85 * (sl_cnt - 1) as f32)).max(floor);
                     }
                 }
 
@@ -2703,6 +2758,16 @@ impl UniversalMind for MacroHumanMind {
                 }
                 if step.key != self.prev_key {
                     self.apply_delayed_credit(step.key, realized_val * disc, plasticity);
+                    if back <= 2 && self.cue_verb_mask != 0 {
+                        let cue_disc = if back == 1 { 0.65 } else { 0.40 };
+                        self.update_cue_delayed(
+                            step.key,
+                            step.active_cue_mask,
+                            step.realized_val,
+                            realized_val * cue_disc,
+                            plasticity,
+                        );
+                    }
                     if realized_val > 0.08 && step.key.target_concept == 0 {
                         self.reset_self_loop(step.key.verb, step.key.param_bucket);
                     }
@@ -2712,9 +2777,18 @@ impl UniversalMind for MacroHumanMind {
                 }
             }
         }
+        let mut active_cue_mask = 0u8;
+        if self.config.enable_cue_stream && self.prev_any_active_cue {
+            for c in 0..CUE_DIM {
+                if self.prev_active_cues[c] >= 0.25 {
+                    active_cue_mask |= 1u8 << c;
+                }
+            }
+        }
         self.trace[self.trace_pos] = TraceStep {
             key: self.prev_key,
             realized_val,
+            active_cue_mask,
             valid: true,
         };
         self.trace_pos = (self.trace_pos + 1) % TRACE_LEN;

@@ -2376,4 +2376,336 @@ fn v2_bucketed_concepts_match_exact_lookup_and_remap_spawn_links() {
     assert!(mind.telemetry().concepts_active <= MAX_CONCEPTS);
 }
 
+#[test]
+fn v2_survival_deficit_self_loop_hygiene_stops_spam_but_preserves_delayed_payoff() {
+    let mut mind = MacroHumanMind::new_with_config(MacroMindConfig {
+        enable_habits: false,
+        ..MacroMindConfig::default()
+    });
+    let s0 = [0.0f32; SELF_FEAT_DIM];
+    let mut s1 = [0.0f32; SELF_FEAT_DIM];
+    s1[0] = 1.0;
+
+    let mut tick = 0u64;
+    // 1. Prove verb 3 (param 1) is a zero-effect self-loop 5 times (stays in s0, -0.015 stamina).
+    for _ in 0..5 {
+        let _ = mind.decide(
+            &UniversalObservation {
+                tick,
+                age_ratio: 0.10,
+                homeostasis: [0.55, 0.85, 0.90, 0.90],
+                feelings: FeelingSignals {
+                    comfort: 0.72,
+                    curiosity: 0.50,
+                    ..Default::default()
+                },
+                self_features: s0,
+                options: vec![ActionOption {
+                    verb: 3,
+                    target_slot: None,
+                    param: 1,
+                }],
+                ..Default::default()
+            },
+            tick * 13 + 1,
+        );
+        tick += 1;
+        mind.observe_outcome(&UniversalObservation {
+            tick,
+            age_ratio: 0.10,
+            homeostasis: [0.55, 0.85, 0.90, 0.885],
+            feelings: FeelingSignals {
+                comfort: 0.72,
+                ..Default::default()
+            },
+            self_features: s0,
+            ..Default::default()
+        });
+        tick += 1;
+    }
+
+    // 2. Under acute energy deficit (0.30), offer proven zero-effect self-loop verb 3 (slot 0)
+    //    vs untried movement verb 0 (slot 1): mind must NOT spam the proven self-loop.
+    let mut chose_move = 0usize;
+    for trial in 0..10u64 {
+        let obs = UniversalObservation {
+            tick: tick + trial,
+            age_ratio: 0.10,
+            homeostasis: [0.30, 0.85, 0.90, 0.90],
+            feelings: FeelingSignals {
+                comfort: 0.58,
+                curiosity: 0.45,
+                ..Default::default()
+            },
+            self_features: s0,
+            options: vec![
+                ActionOption {
+                    verb: 3,
+                    target_slot: None,
+                    param: 1,
+                },
+                ActionOption {
+                    verb: 0,
+                    target_slot: None,
+                    param: 1,
+                },
+            ],
+            ..Default::default()
+        };
+        if mind.decide(&obs, 9100 + trial) == 1 {
+            chose_move += 1;
+        }
+    }
+    assert_eq!(
+        chose_move, 10,
+        "under bodily deficit, mind must prefer untried movement over proven zero-effect self-loop (10/10), got {}/10",
+        chose_move
+    );
+
+    // Flush the 10-step eligibility trace with neutral idle ticks so Part 1's dead self-loop
+    // does not inherit delayed credit from Part 3.
+    for _ in 0..10 {
+        let idle = UniversalObservation {
+            tick,
+            age_ratio: 0.10,
+            homeostasis: [0.55, 0.85, 0.90, 0.90],
+            feelings: FeelingSignals {
+                comfort: 0.72,
+                ..Default::default()
+            },
+            self_features: s0,
+            options: vec![ActionOption {
+                verb: 6,
+                target_slot: None,
+                param: 0,
+            }],
+            ..Default::default()
+        };
+        let _ = mind.decide(&idle, tick * 7 + 1);
+        tick += 1;
+        mind.observe_outcome(&idle);
+    }
+
+    // 3. Now reward verb 3 (param 2) via a 1-step delayed payoff (+0.30 energy next tick):
+    //    delayed credit must reset self-loop attenuation and make verb 3 (param 2) preferred over verb 3 (param 1).
+    for _ in 0..8 {
+        let _ = mind.decide(
+            &UniversalObservation {
+                tick,
+                age_ratio: 0.10,
+                homeostasis: [0.45, 0.85, 0.90, 0.90],
+                feelings: FeelingSignals {
+                    comfort: 0.68,
+                    ..Default::default()
+                },
+                self_features: s0,
+                options: vec![ActionOption {
+                    verb: 3,
+                    target_slot: None,
+                    param: 2,
+                }],
+                ..Default::default()
+            },
+            tick * 17 + 2,
+        );
+        tick += 1;
+        let mid = UniversalObservation {
+            tick,
+            age_ratio: 0.10,
+            homeostasis: [0.45, 0.85, 0.90, 0.885],
+            feelings: FeelingSignals {
+                comfort: 0.68,
+                ..Default::default()
+            },
+            self_features: s0,
+            options: vec![ActionOption {
+                verb: 6,
+                target_slot: None,
+                param: 0,
+            }],
+            ..Default::default()
+        };
+        mind.observe_outcome(&mid);
+        let _ = mind.decide(&mid, tick * 17 + 3);
+        tick += 1;
+        mind.observe_outcome(&UniversalObservation {
+            tick,
+            age_ratio: 0.10,
+            homeostasis: [0.75, 0.85, 0.90, 0.90],
+            feelings: FeelingSignals {
+                comfort: 0.84,
+                ..Default::default()
+            },
+            self_features: s1,
+            ..Default::default()
+        });
+        tick += 1;
+    }
+
+    let mut chose_rewarded_sig = 0usize;
+    for trial in 0..10u64 {
+        let obs = UniversalObservation {
+            tick: tick + trial,
+            age_ratio: 0.10,
+            homeostasis: [0.35, 0.85, 0.90, 0.90],
+            feelings: FeelingSignals {
+                comfort: 0.62,
+                curiosity: 0.20,
+                ..Default::default()
+            },
+            self_features: s0,
+            options: vec![
+                ActionOption {
+                    verb: 3,
+                    target_slot: None,
+                    param: 1,
+                },
+                ActionOption {
+                    verb: 3,
+                    target_slot: None,
+                    param: 2,
+                },
+            ],
+            ..Default::default()
+        };
+        if mind.decide(&obs, 9200 + trial) == 1 {
+            chose_rewarded_sig += 1;
+        }
+    }
+    assert!(
+        chose_rewarded_sig >= 8,
+        "delayed payoff must preserve/prefer rewarded signal over dead self-loop (>= 8/10), got {}/10",
+        chose_rewarded_sig
+    );
+}
+
+#[test]
+fn v2_delayed_cue_conditioning_learns_two_step_cue_move_reward() {
+    // Two-step instrumental cue conditioning:
+    //   cue 0 active -> Move(param 1) (neutral) -> Extract (+0.32 energy next tick)
+    //   cue 1 active -> Move(param 2) (neutral) -> Extract (+0.32 energy next tick)
+    //   wrong move   -> Extract (0 energy / -0.05)
+    let mut mind = MacroHumanMind::new_with_config(MacroMindConfig {
+        enable_habits: false,
+        ..MacroMindConfig::default()
+    });
+    let move_opts = vec![
+        ActionOption {
+            verb: 0,
+            target_slot: None,
+            param: 1,
+        },
+        ActionOption {
+            verb: 0,
+            target_slot: None,
+            param: 2,
+        },
+    ];
+    let extract_opt = vec![ActionOption {
+        verb: 1,
+        target_slot: None,
+        param: 0,
+    }];
+    let idle_opt = vec![ActionOption {
+        verb: 6,
+        target_slot: None,
+        param: 0,
+    }];
+
+    let mut tick = 0u64;
+    let mut eval_correct = 0usize;
+    for trial in 0..80usize {
+        let which = trial % 2;
+        let mut cues = [0.0f32; CUE_DIM];
+        cues[which] = 1.0;
+
+        // Step 0: Hear directional cue at Shelter, choose Move(1) vs Move(2).
+        let obs0 = UniversalObservation {
+            tick,
+            age_ratio: 0.08,
+            homeostasis: [0.55, 0.80, 0.90, 0.90],
+            feelings: FeelingSignals {
+                comfort: 0.72,
+                curiosity: 0.35,
+                ..Default::default()
+            },
+            self_features: [0.0; SELF_FEAT_DIM],
+            ambient_cues: cues,
+            options: move_opts.clone(),
+            ..Default::default()
+        };
+        let choice = mind.decide(&obs0, tick * 47 + 5);
+        let ok = choice == which;
+        if trial >= 60 && ok {
+            eval_correct += 1;
+        }
+        tick += 1;
+
+        // Step 1: Move itself is slightly costly (-0.02 stamina), then agent runs Extract.
+        let mut sf_arrived = [0.0f32; SELF_FEAT_DIM];
+        sf_arrived[0] = (choice as f32 + 1.0) / 3.0;
+        let obs1 = UniversalObservation {
+            tick,
+            age_ratio: 0.08,
+            homeostasis: [0.54, 0.80, 0.90, 0.86],
+            feelings: FeelingSignals {
+                comfort: 0.71,
+                ..Default::default()
+            },
+            self_features: sf_arrived,
+            options: extract_opt.clone(),
+            ..Default::default()
+        };
+        mind.observe_outcome(&obs1);
+        let _ = mind.decide(&obs1, tick * 47 + 6);
+        tick += 1;
+
+        // Step 2: Delayed payoff arrives 1 tick after the cue-guided Move.
+        let (ne, ni) = if ok { (0.86, 0.90) } else { (0.50, 0.72) };
+        mind.observe_outcome(&UniversalObservation {
+            tick,
+            age_ratio: 0.08,
+            homeostasis: [ne, 0.80, ni, 0.86],
+            feelings: FeelingSignals {
+                comfort: if ok { 0.84 } else { 0.58 },
+                ..Default::default()
+            },
+            self_features: sf_arrived,
+            ..Default::default()
+        });
+        tick += 1;
+
+        // Two silent cooldown ticks so cue_echo decays cleanly between alternating trials.
+        for _ in 0..3 {
+            let silent = UniversalObservation {
+                tick,
+                age_ratio: 0.08,
+                homeostasis: [0.65, 0.80, 0.90, 0.90],
+                feelings: FeelingSignals {
+                    comfort: 0.75,
+                    ..Default::default()
+                },
+                self_features: [0.0; SELF_FEAT_DIM],
+                options: idle_opt.clone(),
+                ..Default::default()
+            };
+            let _ = mind.decide(&silent, tick * 19 + 1);
+            tick += 1;
+            mind.observe_outcome(&silent);
+        }
+    }
+
+    assert!(
+        mind.telemetry().active_gated_cues >= 1,
+        "2-step delayed cue conditioning must open >= 1 cue gate, got {}",
+        mind.telemetry().active_gated_cues
+    );
+    assert!(
+        eval_correct >= 15,
+        "mind must follow 2-step delayed directional cues (>= 15/20), got {}/20",
+        eval_correct
+    );
+}
+
+
 

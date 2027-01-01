@@ -217,3 +217,44 @@ fn crisis_frontier_deterministic_replay_and_asymmetric_mechanics() {
     assert!(env.agents[1].integrity < 0.85, "agent standing in hazard_loc must take integrity damage");
     assert!(env.cave_mark_clarity < 1.0 && env.cave_mark_clarity > 0.9, "surface mark must weather naturally");
 }
+
+#[test]
+fn crisis_and_wilderness_expose_two_ear_directional_acoustics() {
+    // Part A: CrisisFrontierEnv encodes heard token by source ridge (locs 1..=3) in ambient_cues[0..6]
+    //         and Shelter Cave weathered marks in ambient_cues[6..8].
+    let mut env = env_v2::CrisisFrontierEnv::new(3, 99);
+    env.agents[0].loc = 0; // Listener in Shelter Cave
+    env.agents[1].loc = 2; // Speaker A at South Valley (loc 2 -> ridge idx 1)
+    env.agents[2].loc = 3; // Speaker B at East Basin (loc 3 -> ridge idx 2)
+    env.begin_tick();
+    env.agents[1].last_signal = 1;
+    env.agents[2].last_signal = 2;
+    env.cave_mark_token = 1;
+    env.cave_mark_clarity = 0.80;
+
+    let mut obs = UniversalObservation::default();
+    env.fill_observation(0, &mut obs);
+    assert_eq!(obs.ambient_cues[1], 1.0, "token 1 from loc 2 must set ambient_cues[1]");
+    assert_eq!(obs.ambient_cues[5], 1.0, "token 2 from loc 3 must set ambient_cues[5]");
+    assert!(
+        obs.ambient_cues[6] > 0.75,
+        "Shelter Cave mark 1 must appear in ambient_cues[6], got {}",
+        obs.ambient_cues[6]
+    );
+    assert_eq!(obs.ambient_cues[0], 0.0, "silent ridge 1 must remain 0.0");
+
+    // Part B: WildernessAdapter encodes nearest vocalizer's cardinal direction in ambient_cues[4..8].
+    let mut world = World::new(24, 24, WorldPreset::TemperateValley, 77);
+    let dna = Dna::sample_baseline(&mut world.rng);
+    let listener = world.spawn_body(10, 10, dna, true);
+    let speaker = world.spawn_body(13, 10, dna, true); // +x direction, dist=3 <= HEAR_RADIUS
+    world.begin_tick();
+    world.bodies[speaker].last_signal = ([1, 0, 0, 0], 1);
+
+    let mut wobs = UniversalObservation::default();
+    WildernessAdapter::fill_observation(&world, listener, &mut wobs);
+    assert_eq!(wobs.ambient_cues[0], 1.0, "heard token 1 must set ambient_cues[0]");
+    assert_eq!(wobs.ambient_cues[4], 1.0, "speaker at +x must set ambient_cues[4]");
+    assert_eq!(wobs.ambient_cues[5], 0.0, "opposite -x sector must remain 0.0");
+}
+

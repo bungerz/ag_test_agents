@@ -171,14 +171,15 @@ impl CrisisFrontierEnv {
             + if hazard_here { 0.45 } else { 0.0 })
         .clamp(0.0, 1.0);
 
-        let mut heard_a = 0.0f32;
-        let mut heard_b = 0.0f32;
+        // Two-ear directional acoustics: encode heard token (1 or 2) by source ridge (locs 1..=3).
+        let mut heard_dir = [0.0f32; 6];
         for (j, o) in self.agents.iter().enumerate() {
-            if j != agent_idx && o.alive {
+            if j != agent_idx && o.alive && o.loc >= 1 && o.loc < CRISIS_LOCATIONS {
+                let ridge_idx = o.loc - 1;
                 if o.last_signal == 1 {
-                    heard_a = 1.0;
+                    heard_dir[ridge_idx] = 1.0;
                 } else if o.last_signal == 2 {
-                    heard_b = 1.0;
+                    heard_dir[3 + ridge_idx] = 1.0;
                 }
             }
         }
@@ -207,13 +208,14 @@ impl CrisisFrontierEnv {
         out.self_features[5] = (co_located as f32 / 6.0).clamp(0.0, 1.0);
 
         out.ambient_cues = [0.0; CUE_DIM];
-        out.ambient_cues[0] = heard_a;
-        out.ambient_cues[1] = heard_b;
+        for k in 0..6 {
+            out.ambient_cues[k] = heard_dir[k];
+        }
         if ag.loc == 0 && self.cave_mark_clarity > 0.01 {
             if self.cave_mark_token == 1 {
-                out.ambient_cues[2] = self.cave_mark_clarity;
+                out.ambient_cues[6] = self.cave_mark_clarity;
             } else if self.cave_mark_token == 2 {
-                out.ambient_cues[3] = self.cave_mark_clarity;
+                out.ambient_cues[7] = self.cave_mark_clarity;
             }
         }
 
