@@ -563,54 +563,35 @@ fn print_migration(r: &Records) {
     );
 }
 
-/// Pass marks fixed in `plan.md` before Phase 3.1 was written. Gate 1 (tests) is checked by cargo.
+/// Pass marks fixed in `plan.md` before Phase 3.2 was written. Gate 1 (tests) is checked by cargo,
+/// and the second half of gate 2 (at most 5% slower) by running the older program alongside.
 fn print_gates(report: &V2Report) {
     let r = &report.records;
     let life = |bench: &str, c: &str| r.ratio(bench, c, "ticks_lived", "lives");
     let has = |bench: &str, c: &str| r.of(bench, c).next().is_some();
-    println!("\n=== PHASE 3.1 GATES ===");
+    println!("\n=== PHASE 3.2 GATES ===");
     if !report.speed.is_empty() {
         let ok = report.speed.iter().all(|(_, us)| *us < SPEED_LIMIT);
         println!("2. Limits (< {SPEED_LIMIT:.1} us in every wilderness run): {}", pass(ok, "FAIL"));
-    }
-    if has("crisis", "full") && has("crisis", "random") && has("crisis", "no_signals") {
-        let times = life("crisis", "full") / life("crisis", "random").max(1.0);
-        let cmp = Comparison::paired(r.of("crisis", "full"), r.of("crisis", "no_signals"));
-        let harmed = cmp.is_some_and(|c| c.worse());
-        println!(
-            "3. Sounds no longer harm ({times:.2}x random, bar 1.50x; worse than no_signals: {}): {}",
-            if harmed { "yes" } else { "no" },
-            pass(times >= 1.5 && !harmed, "FAIL")
-        );
     }
     if has("wilderness_multigen", "full") {
         let n = r.of("wilderness_multigen", "full").count();
         let lasting =
             r.of("wilderness_multigen", "full").filter(|x| x.get("end_living") > 0.0).count();
         println!(
-            "4. People last ({lasting} of {n} worlds, bar 20%): {}",
+            "3. People last ({lasting} of {n} worlds, bar 20%): {}",
             pass(lasting * 5 >= n, "FAIL")
         );
     }
     if let Some(m) = Migration::read(r) {
-        println!(
-            "5. Second nature ({:.1}%, bar 30%; other four parts hold: {}): {}",
-            100.0 * m.second_nature(),
-            if m.other_four_hold() { "yes" } else { "no" },
-            pass(m.second_nature() >= 0.30 && m.other_four_hold(), "NULL")
-        );
+        let ok = m.other_four_hold();
+        println!("4. Nobody grows dull (four parts of the migration test): {}", pass(ok, "FAIL"));
     }
-    if let Some(cmp) = Comparison::paired(
-        r.of("wilderness_multigen", "full"),
-        r.of("wilderness_multigen", "no_routines"),
-    ) {
-        println!(
-            "6. Skills matter in the wilderness ({}): {}",
-            cmp.describe(),
-            pass(cmp.better_at_lasting(), "NULL")
-        );
+    println!("5. Nothing lost (Phase 2 gates at unchanged bars):");
+    if has("crisis", "full") && has("crisis", "random") {
+        let times = life("crisis", "full") / life("crisis", "random").max(1.0);
+        println!("   crisis ({times:.2}x random, bar 1.50x): {}", pass(times >= 1.5, "FAIL"));
     }
-    println!("7. Nothing lost (Phase 2 gates at unchanged bars):");
     if has("alien", "full") && has("alien", "random") {
         let times = life("alien", "full") / life("alien", "random").max(1.0);
         let s = |k: &str| r.ratio("alien", "full", k, "lives");
@@ -637,5 +618,16 @@ fn print_gates(report: &V2Report) {
             && m("full", "coop_born") > 0.0
             && m("full", "births") >= 2.0 * m("random", "births");
         println!("   old 6, arena over generations: {}", pass(ok, "NULL"));
+    }
+    println!("6. Every part earns its place in the wilderness:");
+    for part in ["no_satiety", "no_doubt", "no_effort"] {
+        let bench = "wilderness_multigen";
+        if let Some(cmp) = Comparison::paired(r.of(bench, "full"), r.of(bench, part)) {
+            println!(
+                "   full vs {part} ({}): {}",
+                cmp.describe(),
+                pass(cmp.better_at_lasting(), "NULL")
+            );
+        }
     }
 }
