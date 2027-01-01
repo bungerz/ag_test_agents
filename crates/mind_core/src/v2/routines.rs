@@ -46,6 +46,8 @@ struct Routine {
     ticks: [f32; MAX_STEPS],
     /// Average of everything that came of it, beyond what usually happens in that time.
     result: [f32; 4],
+    /// How far its result usually is from what was expected of it.
+    doubt: f32,
     /// Times it happened since it was first noticed, and how often it paid off.
     tried: u32,
     paid: u32,
@@ -61,8 +63,11 @@ impl Routine {
         self.tried = self.tried.saturating_add(1);
         self.paid = self.paid.saturating_add(paid as u32);
         let rate = (1.0 / self.tried as f32).max(SLOWEST);
-        for (k, r) in self.result.iter_mut().enumerate() {
-            *r += (deeds.iter().map(|d| d.beyond[k]).sum::<f32>() - *r) * rate;
+        let came: [f32; 4] = std::array::from_fn(|k| deeds.iter().map(|d| d.beyond[k]).sum());
+        let wrong: [f32; 4] = std::array::from_fn(|k| (came[k] - self.result[k]).abs());
+        self.doubt += (overall(&wrong).min(1.0) - self.doubt) * 0.28;
+        for (r, c) in self.result.iter_mut().zip(&came) {
+            *r += (c - *r) * rate;
         }
         if paid {
             for (t, d) in self.ticks.iter_mut().zip(deeds) {
@@ -108,15 +113,15 @@ pub struct Routines {
 }
 
 impl Routines {
-    /// Skills that can be started: `(number, first step, result, times tried)`.
+    /// Skills that can be started: `(number, first step, result, times tried, doubt)`.
     /// The result is held back while there is little evidence, counts less the more steps it
     /// takes to get there, and covers one usual tick, so that it compares with a single action.
-    pub fn ready(&self) -> impl Iterator<Item = (usize, ActionKind, [f32; 4], u32)> + '_ {
+    pub fn ready(&self) -> impl Iterator<Item = (usize, ActionKind, [f32; 4], u32, f32)> + '_ {
         self.known.iter().enumerate().filter(|(_, r)| r.proven()).map(|(i, r)| {
             let trust = r.tried as f32 / (r.tried as f32 + 2.0);
             let worth = trust * LATER.powi(r.len as i32 - 1);
             let result = std::array::from_fn(|k| r.result[k] * worth + self.usual[k]);
-            (i, r.steps[0], result, r.tried)
+            (i, r.steps[0], result, r.tried, r.doubt)
         })
     }
 
@@ -253,6 +258,7 @@ impl Routines {
                 len,
                 ticks: [0.0; MAX_STEPS],
                 result: [0.0; 4],
+                doubt: 0.45,
                 tried: 0,
                 paid: 0,
                 freshness: 0.5,
@@ -400,7 +406,7 @@ mod tests {
             let roll = mix64(t.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x17);
             let meal = (roll >> 32) % 5 == 0;
             r.live_through(act((roll % 3) as u8), &[if meal { 0.3 } else { 0.0 }, 0.0, 0.0, 0.0]);
-            for (_, _, result, _) in r.ready() {
+            for (_, _, result, ..) in r.ready() {
                 ready += 1.0;
                 claimed += overall(&std::array::from_fn(|k| result[k] - r.usual[k]));
             }
@@ -420,7 +426,7 @@ mod tests {
             live(&mut r, &[9; 50], 0.0);
         }
         let worth = |len: usize| {
-            let (i, _, result, _) =
+            let (i, _, result, ..) =
                 r.ready().find(|(i, ..)| r.known[*i].len == len).expect("skill not ready");
             (overall(&result), r.known[i].tried)
         };

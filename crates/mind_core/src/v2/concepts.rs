@@ -289,6 +289,11 @@ impl RunningMean {
         }
     }
 
+    #[inline]
+    pub fn mean(&self) -> Change {
+        self.mean
+    }
+
     /// The average, held back towards `usual` while there is little evidence.
     #[inline]
     pub fn held_to(&self, usual: &Change) -> Change {

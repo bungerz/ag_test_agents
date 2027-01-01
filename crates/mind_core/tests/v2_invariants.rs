@@ -384,116 +384,115 @@ fn v2_episodic_caution_and_concept_reclustering() {
     );
 
     // 2. Test episodic one-shot caution: after 2 severe hits on high f[9], avoid a new high-f[9] entity with fresh distractors.
-    let mut mind = MacroHumanMind::new();
-    let make_toxic = |rng: &mut u64| {
-        let mut f = [0.0f32; ENTITY_FEAT_DIM];
-        for k in 0..ENTITY_FEAT_DIM {
-            f[k] = pseudo_f32(rng);
-        }
-        f[9] = 0.92;
-        f
-    };
-    let make_safe = |rng: &mut u64| {
-        let mut f = [0.0f32; ENTITY_FEAT_DIM];
-        for k in 0..ENTITY_FEAT_DIM {
-            f[k] = pseudo_f32(rng);
-        }
-        f[9] = 0.08;
-        f[4] = 0.90;
-        f
-    };
-
-    for t in 0..2u64 {
-        let tox = make_toxic(&mut rng);
-        let obs = UniversalObservation {
-            tick: t * 2,
-            age_ratio: 0.05,
-            homeostasis: [0.65, 0.8, 0.95, 0.9],
-            feelings: FeelingSignals {
-                comfort: 0.78,
-                curiosity: 0.5,
-                ..Default::default()
-            },
-            entities: vec![PerceivedEntity {
-                handle: 10 + t as usize,
-                dist_norm: 0.0,
-                features: tox,
-                ..Default::default()
-            }],
-            options: vec![ActionOption {
-                verb: 0,
-                target_slot: Some(0),
-                param: 0,
-            }],
-            ..Default::default()
-        };
-        let _ = mind.decide(&obs, 100 + t);
-        mind.observe_outcome(&UniversalObservation {
-            tick: t * 2 + 1,
-            age_ratio: 0.05,
-            homeostasis: [0.61, 0.8, 0.55, 0.85],
-            feelings: FeelingSignals {
-                comfort: 0.45,
-                fear: 0.5,
-                ..Default::default()
-            },
-            ..Default::default()
-        });
-    }
-
-    // Now offer a brand-new high-f[9] entity alongside a safe entity across 12 trials (fresh distractors each time).
+    //    Counted over 50 lives of 12 choices each, because single choices are close to coin flips.
     let mut avoided = 0usize;
-    for k in 0..12u64 {
-        let tox = make_toxic(&mut rng);
-        let safe = make_safe(&mut rng);
-        let obs = UniversalObservation {
-            tick: 10 + k,
-            age_ratio: 0.05,
-            homeostasis: [0.65, 0.8, 0.60, 0.85],
-            feelings: FeelingSignals {
-                comfort: 0.55,
-                curiosity: 0.5,
-                fear: 0.35,
-                ..Default::default()
-            },
-            entities: vec![
-                PerceivedEntity {
-                    handle: 100 + k as usize,
+    for _ in 0..50 {
+        let mut mind = MacroHumanMind::new();
+        let make_toxic = |rng: &mut u64| {
+            let mut f = [0.0f32; ENTITY_FEAT_DIM];
+            for k in 0..ENTITY_FEAT_DIM {
+                f[k] = pseudo_f32(rng);
+            }
+            f[9] = 0.92;
+            f
+        };
+        let make_safe = |rng: &mut u64| {
+            let mut f = [0.0f32; ENTITY_FEAT_DIM];
+            for k in 0..ENTITY_FEAT_DIM {
+                f[k] = pseudo_f32(rng);
+            }
+            f[9] = 0.08;
+            f[4] = 0.90;
+            f
+        };
+
+        for t in 0..2u64 {
+            let tox = make_toxic(&mut rng);
+            let obs = UniversalObservation {
+                tick: t * 2,
+                age_ratio: 0.05,
+                homeostasis: [0.65, 0.8, 0.95, 0.9],
+                feelings: FeelingSignals {
+                    comfort: 0.78,
+                    curiosity: 0.5,
+                    ..Default::default()
+                },
+                entities: vec![PerceivedEntity {
+                    handle: 10 + t as usize,
                     dist_norm: 0.0,
                     features: tox,
                     ..Default::default()
-                },
-                PerceivedEntity {
-                    handle: 200 + k as usize,
-                    dist_norm: 0.0,
-                    features: safe,
-                    ..Default::default()
-                },
-            ],
-            options: vec![
-                ActionOption {
+                }],
+                options: vec![ActionOption {
                     verb: 0,
                     target_slot: Some(0),
                     param: 0,
+                }],
+                ..Default::default()
+            };
+            let _ = mind.decide(&obs, 100 + t);
+            mind.observe_outcome(&UniversalObservation {
+                tick: t * 2 + 1,
+                age_ratio: 0.05,
+                homeostasis: [0.61, 0.8, 0.55, 0.85],
+                feelings: FeelingSignals {
+                    comfort: 0.45,
+                    fear: 0.5,
+                    ..Default::default()
                 },
-                ActionOption {
-                    verb: 0,
-                    target_slot: Some(1),
-                    param: 0,
+                ..Default::default()
+            });
+        }
+
+        // Now offer a brand-new high-f[9] entity alongside a safe entity across 12 trials (fresh distractors each time).
+        for k in 0..12u64 {
+            let tox = make_toxic(&mut rng);
+            let safe = make_safe(&mut rng);
+            let obs = UniversalObservation {
+                tick: 10 + k,
+                age_ratio: 0.05,
+                homeostasis: [0.65, 0.8, 0.60, 0.85],
+                feelings: FeelingSignals {
+                    comfort: 0.55,
+                    curiosity: 0.5,
+                    fear: 0.35,
+                    ..Default::default()
                 },
-            ],
-            ..Default::default()
-        };
-        let c = mind.decide(&obs, 500 + k * 17);
-        if c == 1 {
-            avoided += 1;
+                entities: vec![
+                    PerceivedEntity {
+                        handle: 100 + k as usize,
+                        dist_norm: 0.0,
+                        features: tox,
+                        ..Default::default()
+                    },
+                    PerceivedEntity {
+                        handle: 200 + k as usize,
+                        dist_norm: 0.0,
+                        features: safe,
+                        ..Default::default()
+                    },
+                ],
+                options: vec![
+                    ActionOption {
+                        verb: 0,
+                        target_slot: Some(0),
+                        param: 0,
+                    },
+                    ActionOption {
+                        verb: 0,
+                        target_slot: Some(1),
+                        param: 0,
+                    },
+                ],
+                ..Default::default()
+            };
+            let c = mind.decide(&obs, 500 + k * 17);
+            if c == 1 {
+                avoided += 1;
+            }
         }
     }
-    assert!(
-        avoided >= 10,
-        "episodic caution should avoid unfamiliar high-f[9] entity after severe hits, avoided {}/12",
-        avoided
-    );
+    assert!(avoided >= 500, "avoided the kind of thing that hurt {avoided} of 600 times");
 }
 
 #[test]
@@ -1308,9 +1307,9 @@ fn v2_imagination_does_not_count_on_things_that_are_not_there() {
     assert!(share > 0.6, "rested only {share:.2} of the time with nothing to eat around");
 }
 
-/// Someone who knows verb 0 as a meal (directly, or `steps` ticks later) and verb 1 as doing
-/// nothing. Lives 200 such lives and returns how often the last choice was the meal, for a body
-/// with this much energy. Between learning and choosing, `full_meals` meals are eaten when full.
+/// Someone who knows verb 0 as a meal (directly, or `steps` ticks later) and verb 1 as warming a
+/// little. Lives 200 such lives and returns how often the last choice was the meal, for a body with
+/// this much energy. Between learning and choosing, `full_meals` meals are eaten when full.
 fn meals_chosen(energy: f32, steps: usize, full_meals: u64) -> u32 {
     let act = |verb| ActionOption { verb, target_slot: None, param: 0 };
     let mut chosen = 0;
@@ -1337,7 +1336,8 @@ fn meals_chosen(energy: f32, steps: usize, full_meals: u64) -> u32 {
             let fed = due[due.len() - 1 - steps];
             tick += 1;
             obs.tick = tick;
-            obs.homeostasis[0] = if fed { (energy + 0.25).min(1.0) } else { energy - 0.005 };
+            obs.homeostasis[0] = if fed { (energy + 0.25).min(1.0) } else { energy };
+            obs.homeostasis[1] += if verb == 1 { 0.08 } else { 0.0 };
             mind.observe_outcome(&obs);
             verb
         };
@@ -1355,14 +1355,14 @@ fn meals_chosen(energy: f32, steps: usize, full_meals: u64) -> u32 {
     chosen
 }
 
-/// A full body gains nothing more, so a meal is no reason to do anything then, whether it would
-/// come at once or a little later. A hungry body does go for it.
+/// A full body gains nothing more, so it prefers a little warmth to a meal, whether the meal would
+/// come at once or a little later. A hungry body goes for the meal.
 #[test]
 fn v2_a_full_body_expects_nothing_from_a_meal() {
     for steps in [0, 2] {
         let (hungry, full) = (meals_chosen(0.4, steps, 0), meals_chosen(1.0, steps, 0));
         assert!(hungry > 170, "{steps} steps: hungry, chose the meal {hungry} of 200 times");
-        assert!((50..=150).contains(&full), "{steps} steps: full, chose the meal {full} of 200 times");
+        assert!(full < 50, "{steps} steps: full, chose the meal {full} of 200 times");
     }
 }
 
@@ -1373,4 +1373,67 @@ fn v2_eating_when_full_does_not_unlearn_the_meal() {
         let chosen = meals_chosen(0.4, steps, 200);
         assert!(chosen > 170, "{steps} steps: hungry again, chose the meal {chosen} of 200 times");
     }
+}
+
+/// A life among endless new things: every tick shows another thing at another place. Verbs 1 to 3
+/// do something with the thing, verb 0 only brings a little ease. What comes of the first three is
+/// told by `brings(tick, how the thing looks)`, the look from 0 to 1. Returns how often the things were tried in each
+/// stretch of 100 ticks, as a share.
+fn tries_among_new_things(ticks: u64, brings: impl Fn(u64, f32) -> f32) -> Vec<f32> {
+    let mut tried = vec![0.0; (ticks / 100) as usize];
+    for seed in 0..40u64 {
+        let mut mind = without_skills();
+        let mut rng = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x33;
+        for t in 0..ticks {
+            let mut features = [0.0; ENTITY_FEAT_DIM];
+            features.iter_mut().for_each(|f| *f = pseudo_f32(&mut rng));
+            let thing = PerceivedEntity { handle: t as usize, features, ..Default::default() };
+            let mut options: Vec<ActionOption> = (1..4)
+                .map(|verb| ActionOption { verb, target_slot: Some(0), param: 0 })
+                .collect();
+            options.push(ActionOption { verb: 0, target_slot: None, param: 0 });
+            let place = (pseudo_f32(&mut rng) * 10.0) as usize;
+            let outcome = |v| (if v == 0 { 0.01 } else { brings(t, features[4]) }, place);
+            let verb = one_tick(&mut mind, seed, t, place, &options, &[thing], outcome);
+            tried[(t / 100) as usize] += (verb != 0) as u32 as f32 / 4_000.0;
+        }
+    }
+    tried
+}
+
+/// Where nothing ever comes of trying, one stops trying, however many things are still untried.
+/// Where one can learn to tell things apart, one goes on, although it gains nothing on average.
+#[test]
+fn v2_curiosity_fades_where_trying_teaches_nothing() {
+    let dull = tries_among_new_things(600, |_, _| 0.0);
+    let telling = tries_among_new_things(600, |_, look| if look < 0.5 { 0.15 } else { -0.15 });
+    assert!(dull[0] > 0.3, "the young did not try things at all: {dull:?}");
+    assert!(dull[5] < 0.2, "still trying although nothing ever came of it: {dull:?}");
+    assert!(telling[5] > 0.5, "stopped trying although there was much to learn: {telling:?}");
+}
+
+/// Curiosity that has faded comes back when there is something to learn again.
+#[test]
+fn v2_curiosity_comes_back_when_the_world_changes() {
+    let tried = tries_among_new_things(1200, |t, look| {
+        if t < 600 || look > 0.3 { 0.0 } else { 0.2 }
+    });
+    assert!(tried[5] < 0.2 && tried[11] > 2.0 * tried[5] + 0.1, "{tried:?}");
+}
+
+/// Where nothing makes a difference and all of it is known, no option is preferred, in
+/// particular not because of its place in the list.
+#[test]
+fn v2_equal_options_are_chosen_equally() {
+    let act = |verb| ActionOption { verb, target_slot: None, param: 0 };
+    let options: Vec<ActionOption> = (0..4).map(act).collect();
+    let mut chosen = [0u32; 4];
+    for seed in 0..40u64 {
+        let mut mind = without_skills();
+        for t in 0..400 {
+            let verb = one_tick(&mut mind, seed, t, 1, &options, &[], |_| (0.0, 1));
+            chosen[verb as usize] += (t >= 200) as u32;
+        }
+    }
+    assert!(chosen.iter().all(|&c| (1_400..=2_600).contains(&c)), "{chosen:?} of 8000");
 }

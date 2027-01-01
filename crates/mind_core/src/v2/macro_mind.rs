@@ -51,6 +51,9 @@ pub struct MacroMindConfig {
     pub enable_routines: bool,
     /// A gain counts only as far as the body still lacks something.
     pub enable_satiety: bool,
+    /// One is drawn to what one is unsure of only as far as trying has been teaching something,
+    /// and wavers only as long as one is unsure.
+    pub enable_learned_doubt: bool,
 }
 
 impl Default for MacroMindConfig {
@@ -62,6 +65,7 @@ impl Default for MacroMindConfig {
             enable_salience: true,
             enable_routines: true,
             enable_satiety: true,
+            enable_learned_doubt: true,
         }
     }
 }
@@ -107,6 +111,8 @@ struct CausalEntry {
     later: RunningMean,
     /// How much better that is than what usually follows in the same situation.
     beyond_usual: Change,
+    /// What usually follows there.
+    usual: Change,
     pred_next_self_proto: u16,
     /// Positive when this action moved closer to the target entity, negative when farther.
     pred_closer: f32,
@@ -136,34 +142,73 @@ impl Body {
         (0..4).map(|k| delta[k].min(self.lacks[k]) * self.needs[k]).sum()
     }
 
-    /// What a change at once and another one later are worth together.
+    /// What a change at once is worth together with what comes later beyond the usual. A usual
+    /// gain that a full body could not use anyway is no loss when it does not come.
     #[inline]
-    fn worth_both(&self, now: &Change, later: &Change) -> f32 {
+    fn worth_both(&self, now: &Change, later: &Change, usual: &Change) -> f32 {
         let mut sum = 0.0;
         for k in 0..5 {
             let now = now[k].min(self.lacks[k]);
             let room = self.lacks[k] - now.max(0.0);
-            sum += now * self.needs[k] + (later[k] * LATER_WEIGHT).min(room) * self.needs_later[k];
+            let usual = usual[k] * LATER_WEIGHT;
+            let later = (usual + later[k] * LATER_WEIGHT).min(room) - usual.min(room);
+            sum += now * self.needs[k] + later * self.needs_later[k];
         }
         sum
     }
 }
 
 impl CausalEntry {
+    /// How far what happened is from what was expected.
+    #[inline]
+    fn misfit(&self, delta: &[f32; 4]) -> f32 {
+        (0..4).map(|k| (delta[k] - self.pred_homeo_delta[k]).abs() * USUAL_NEEDS[k]).sum()
+    }
+
     /// What this action is worth to this body.
     #[inline]
     fn value(&self, body: &Body) -> f32 {
         let [e, w, i, s] = self.pred_homeo_delta;
-        body.worth_both(&[e, w, i, s, self.pred_social_delta], &self.beyond_usual)
+        body.worth_both(&[e, w, i, s, self.pred_social_delta], &self.beyond_usual, &self.usual)
             + if self.uses == 0 { self.seen_gain } else { 0.0 }
     }
 }
 
 const NOTHING: Change = [0.0; 5];
 
+/// Everyone is born expecting a lot from trying something new.
+const BORN_OPEN: f32 = 0.85;
+/// Kinds of action told apart when it comes to how surprising new things are.
+const DEEDS: usize = 16;
+
+/// How wrong one usually is about a kind of action. What one is born with counts as one
+/// experience.
+#[derive(Clone, Copy, Debug)]
+struct Wrongness {
+    wrong: f32,
+    n: u32,
+}
+
+impl Wrongness {
+    const fn born(wrong: f32) -> Self {
+        Self { wrong, n: 1 }
+    }
+
+    fn learn(&mut self, wrong: f32, slowest: f32) {
+        self.n = self.n.saturating_add(1);
+        self.wrong += (wrong.min(1.0) - self.wrong) * (1.0 / self.n as f32).max(slowest);
+    }
+}
+
 #[inline]
 fn minus(a: &Change, b: &Change) -> Change {
     std::array::from_fn(|k| a[k] - b[k])
+}
+
+/// Doubt after having been this wrong.
+#[inline]
+fn less_or_more_sure(doubt: f32, wrong: f32) -> f32 {
+    (doubt * 0.72 + wrong.clamp(0.0, 1.0) * 0.28).clamp(0.02, 1.0)
 }
 
 /// Overall value of a change, for a body that needs everything in the usual proportion.
@@ -248,6 +293,10 @@ pub struct MacroHumanMind {
     has_episodes: bool,
     trace: [TraceStep; TRACE_LEN],
     trace_pos: usize,
+    /// How wrong one usually is about things one does not know yet, and about things one does
+    /// know, for each kind of action. The difference is what getting to know them teaches.
+    unknown: [Wrongness; DEEDS],
+    known: [Wrongness; DEEDS],
     /// What usually follows within a few ticks, whatever one does and wherever one is.
     usual_later: RunningMean,
     // Previous tick snapshot for honest causal learning
@@ -315,6 +364,8 @@ impl MacroHumanMind {
             has_episodes: false,
             trace: [TraceStep::default(); TRACE_LEN],
             trace_pos: 0,
+            unknown: [Wrongness::born(BORN_OPEN); DEEDS],
+            known: [Wrongness::born(0.0); DEEDS],
             usual_later: RunningMean::default(),
             has_prev: false,
             prev_homeo: [0.0; 4],
@@ -638,6 +689,36 @@ impl MacroHumanMind {
         }
     }
 
+    /// How wrong one expects to be about an action never done here: as much as one is about it
+    /// elsewhere, or about anything new if it was never done at all.
+    #[inline]
+    fn doubt_about_new(&self, key: ModelKey) -> f32 {
+        self.find_model_exact_idx(key.anywhere())
+            .map(|ci| &self.models[ci])
+            .filter(|m| m.uses > 0)
+            .map_or(self.unknown[key.verb as usize % DEEDS].wrong, |m| m.uncertainty)
+    }
+
+    /// The part of a doubt that trying would take away. One stays as wrong as one is about
+    /// things one knows: that much is luck, and trying teaches nothing about it.
+    #[inline]
+    fn teachable(&self, doubt: f32, verb: u8) -> f32 {
+        (doubt - self.known[verb as usize % DEEDS].wrong).max(0.0)
+    }
+
+    /// How wrong one was about an action never done here before, and the doubt that remains.
+    fn first_time(&mut self, key: ModelKey, delta: &[f32; 4], plasticity: f32) -> (f32, f32) {
+        let doubt = self.doubt_about_new(key);
+        let wrong = match self.find_model_exact_idx(key.anywhere()) {
+            Some(ci) if self.models[ci].uses > 0 => self.models[ci].misfit(delta),
+            _ => CausalEntry::default().misfit(delta),
+        };
+        if key == key.anywhere() {
+            self.unknown[key.verb as usize % DEEDS].learn(wrong, 0.03 + 0.05 * plasticity);
+        }
+        (wrong, less_or_more_sure(doubt, wrong))
+    }
+
     fn update_model(
         &mut self,
         key: ModelKey,
@@ -648,16 +729,25 @@ impl MacroHumanMind {
         plasticity: f32,
     ) -> (f32, u32) {
         let lr_base = 0.14 + 0.34 * plasticity;
-        // Novel experience has moderate baseline surprise.
-        let novel = (Self::neutral_net_delta(delta, social_d).abs().clamp(0.05, 0.50), 0);
-        if let Some(ci) = self.find_model_exact_idx(key) {
-            if self.models[ci].uses == 0 {
+        let found = self.find_model_exact_idx(key);
+        let done_before = found.is_some_and(|ci| self.models[ci].uses > 0);
+        // How surprising a first time is, and how much doubt it leaves.
+        let (novel, doubt) = if done_before {
+            (0.0, 0.0)
+        } else if self.config.enable_learned_doubt {
+            self.first_time(key, &delta, plasticity)
+        } else {
+            (Self::neutral_net_delta(delta, social_d).abs().clamp(0.05, 0.50), 0.45)
+        };
+        let novel = (novel, 0);
+        if let Some(ci) = found {
+            if !done_before {
                 let m = &mut self.models[ci];
                 m.pred_homeo_delta = delta;
                 m.pred_social_delta = social_d;
                 m.pred_next_self_proto = next_self_proto;
                 m.pred_closer = closer_delta;
-                m.uncertainty = 0.45;
+                m.uncertainty = doubt;
                 m.uses = 1;
                 m.freshness = 0.85;
                 return novel;
@@ -665,10 +755,8 @@ impl MacroHumanMind {
             let (err, prev_uses) = {
                 let m = &mut self.models[ci];
                 let prev_uses = m.uses;
-                let err = (delta[0] - m.pred_homeo_delta[0]).abs() * 2.2
-                    + (delta[1] - m.pred_homeo_delta[1]).abs() * 1.6
-                    + (delta[2] - m.pred_homeo_delta[2]).abs() * 2.5
-                    + (delta[3] - m.pred_homeo_delta[3]).abs() * 0.35;
+                let err = m.misfit(&delta);
+                self.known[key.verb as usize % DEEDS].learn(err, 0.03 + 0.05 * plasticity);
                 // Surprise accelerates adaptation slightly even in adulthood, while maturity stabilizes normal updates.
                 let inertia =
                     1.0 / (1.0 + (m.uses.min(20) as f32) * (0.06 * (1.0 - plasticity * 0.7)));
@@ -680,7 +768,7 @@ impl MacroHumanMind {
                 m.pred_social_delta = m.pred_social_delta * (1.0 - lr) + social_d * lr;
                 m.pred_next_self_proto = next_self_proto;
                 m.pred_closer = m.pred_closer * (1.0 - lr) + closer_delta * lr;
-                m.uncertainty = (m.uncertainty * 0.72 + err.clamp(0.0, 1.0) * 0.28).clamp(0.02, 1.0);
+                m.uncertainty = less_or_more_sure(m.uncertainty, err);
                 m.uses = m.uses.saturating_add(1);
                 m.freshness = (m.freshness + 0.18).min(1.0);
                 (err, prev_uses)
@@ -715,9 +803,10 @@ impl MacroHumanMind {
             pred_social_delta: social_d,
             later: RunningMean::default(),
             beyond_usual: NOTHING,
+            usual: NOTHING,
             pred_next_self_proto: next_self_proto,
             pred_closer: closer_delta,
-            uncertainty: 0.45,
+            uncertainty: doubt,
             uses: 1,
             seen_gain: 0.0,
             freshness: 0.85,
@@ -737,18 +826,21 @@ impl MacroHumanMind {
         let slowest = 0.03 + 0.05 * plasticity;
         self.usual_later.add(&step.followed_by, slowest);
         let mut usual = self.usual_later.held_to(&NOTHING);
+        let mut average = self.usual_later.mean();
         let situation = step.key.self_proto;
         if let Some(p) = self.concepts.self_protos.iter_mut().find(|p| p.id == situation) {
             p.usual_later.add(&step.followed_by, slowest);
             usual = p.usual_later.held_to(&usual);
+            average = p.usual_later.mean();
         }
         let earned = minus(&step.followed_by, &usual);
         // Pooled over situations, only the difference an action made in each of them counts:
         // what is usual at a good place is not its doing.
         if let Some(ci) = self.find_model_exact_idx(step.key.anywhere()) {
             let m = &mut self.models[ci];
-            m.later.add(&earned, slowest);
+            m.later.add(&minus(&step.followed_by, &average), slowest);
             m.beyond_usual = m.later.held_to(&NOTHING);
+            m.usual = usual;
         }
         let mut proven = false;
         for m in self.models.iter_mut().filter(|m| m.key.self_proto == situation) {
@@ -757,6 +849,7 @@ impl MacroHumanMind {
                 m.later.add(&step.followed_by, slowest);
             }
             m.beyond_usual = minus(&m.later.held_to(&usual), &usual);
+            m.usual = usual;
             if just_done && overall(&m.beyond_usual) > 0.025 {
                 m.freshness = (m.freshness + 0.08).min(1.0);
                 proven = true;
@@ -919,6 +1012,7 @@ impl MacroHumanMind {
                     pred_social_delta: 0.0,
                     later: RunningMean::default(),
                     beyond_usual: NOTHING,
+                    usual: NOTHING,
                     pred_next_self_proto: next_self_proto,
                     pred_closer: 0.0,
                     uncertainty: 0.82,
@@ -1318,6 +1412,14 @@ impl UniversalMind for MacroHumanMind {
             let mut best_oi = 0usize;
             let mut h = mix64(rng_seed ^ 0x517cc1b727220a95);
             let use_ep = self.has_episodes;
+            let learned = self.config.enable_learned_doubt;
+            // One is drawn to what one is unsure of, and wavers as long as one is unsure. Between
+            // options that are otherwise equal, chance decides.
+            let whim = |h: u64, doubt: f32| {
+                let chance = ((h >> 40) as f32) * (1.0 / (1u64 << 24) as f32);
+                let wavering = if learned { (doubt / BORN_OPEN).max(0.002) } else { 1.0 };
+                curios_w * doubt + chance * 0.06 * wavering
+            };
 
             for (oi, opt) in obs.options.iter().enumerate() {
                 let target_slot_usize = opt.target_slot.map(|s| s as usize);
@@ -1371,37 +1473,44 @@ impl UniversalMind for MacroHumanMind {
                             }
                         }
 
-                        let unc = if is_exact {
+                        let unc = if learned && m.uses == 0 {
+                            self.teachable(self.doubt_about_new(key), opt.verb)
+                        } else if learned && !is_exact {
+                            self.teachable(m.uncertainty, opt.verb)
+                        } else if is_exact {
                             m.uncertainty / (1.0 + (m.uses as f32) * 0.25)
                         } else {
                             (m.uncertainty + 0.15).min(0.85)
                         };
                         (imm, roll, unc)
-                    } else if use_ep {
-                        if let Some(ent) = target_ent {
-                            let (ep_val, ep_conf) = self.episodic_estimate(ent, opt.verb, body);
-                            if ep_conf > 0.0 {
-                                let mut unc = (0.85 * (1.0 - 0.65 * ep_conf)).max(0.15);
-                                if ep_val < -0.10 {
-                                    unc *= 0.35;
-                                }
-                                (ep_val * ep_conf, 0.0, unc)
-                            } else {
-                                (0.0, 0.0, 0.85)
-                            }
-                        } else {
-                            (0.0, 0.0, 0.85)
-                        }
                     } else {
-                        // Untried (self_proto, concept, verb): high epistemic uncertainty drives exploration.
-                        (0.0, 0.0, 0.85)
+                        // Never done at all: as interesting as new things have been, less if
+                        // something like it is remembered.
+                        let unknown = if learned {
+                            self.teachable(self.doubt_about_new(key), opt.verb)
+                        } else {
+                            BORN_OPEN
+                        };
+                        let (ep_val, ep_conf) = match target_ent {
+                            Some(ent) if use_ep => self.episodic_estimate(ent, opt.verb, body),
+                            _ => (0.0, 0.0),
+                        };
+                        if ep_conf > 0.0 {
+                            let least = if learned { 0.0 } else { 0.15 };
+                            let mut unc = (unknown * (1.0 - 0.65 * ep_conf)).max(least);
+                            if ep_val < -0.10 {
+                                unc *= 0.35;
+                            }
+                            (ep_val * ep_conf, 0.0, unc)
+                        } else {
+                            (0.0, 0.0, unknown)
+                        }
                     };
 
                 h = mix64(h.wrapping_add(oi as u64 + 19));
-                let noise = ((h >> 40) as f32) * (1.0 / (1u64 << 24) as f32) * 0.06;
                 let cued_val = self.value_of_cues(key.kind(), cues, target_ent, body);
                 let total_score =
-                    imm_val + cued_val + rollout_val + curios_w * uncertainty + noise;
+                    imm_val + cued_val + rollout_val + whim(h, uncertainty);
                 if total_score > best_score {
                     best_score = total_score;
                     best_oi = oi;
@@ -1411,12 +1520,10 @@ impl UniversalMind for MacroHumanMind {
             // A skill that paid off before competes with every single action.
             if self.config.enable_routines {
                 let mut skill: Option<usize> = None;
-                for (number, first, result, tried) in self.routines.ready() {
+                for (number, first, result, tried, doubt) in self.routines.ready() {
                     h = mix64(h.wrapping_add(number as u64 + 7));
-                    let noise = ((h >> 40) as f32) * (1.0 / (1u64 << 24) as f32) * 0.06;
-                    let doubt = 0.45 / (1.0 + tried as f32 * 0.25);
-                    let score =
-                        body.worth(&result) + curios_w * doubt + noise;
+                    let doubt = if learned { doubt } else { 0.45 } / (1.0 + tried as f32 * 0.25);
+                    let score = body.worth(&result) + whim(h, doubt);
                     if score > best_score {
                         if let Some(oi) = self.option_for_step(obs, first) {
                             let opt = obs.options[oi];
@@ -1692,5 +1799,39 @@ impl UniversalMind for MacroHumanMind {
                 out.push((f.identity, f.valence));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Meets 400 new things, does the same with each of them five times, and returns how
+    /// interesting the next new thing is. `brings(how the thing is, luck)` tells what comes of it.
+    fn interest_after(brings: impl Fn(bool, bool) -> f32) -> f32 {
+        let mut mind = MacroHumanMind::new();
+        let mut h = 7u64;
+        for thing in 1..=400u16 {
+            h = mix64(h);
+            let good = h >> 63 == 1;
+            let key = ModelKey { self_proto: 1, target_concept: thing, verb: 3, param_bucket: 0 };
+            for _ in 0..5 {
+                h = mix64(h);
+                let change = [brings(good, h >> 63 == 1), 0.0, 0.0, 0.0];
+                mind.update_model(key.anywhere(), change, 0.0, 1, 0.0, 0.5);
+            }
+        }
+        mind.teachable(mind.unknown[3].wrong, 3)
+    }
+
+    /// Luck surprises for ever but teaches nothing. Only what one can get to know is interesting.
+    #[test]
+    fn new_things_are_interesting_only_if_one_can_get_to_know_them() {
+        let good_or_bad = |good: bool| if good { 0.15 } else { -0.15 };
+        let nothing = interest_after(|_, _| 0.0);
+        let luck = interest_after(|_, luck| good_or_bad(luck));
+        let knowable = interest_after(|thing, _| good_or_bad(thing));
+        assert!(knowable > 0.15, "{knowable}");
+        assert!(nothing < 0.02 && luck < 0.1 * knowable, "{nothing} {luck} {knowable}");
     }
 }
