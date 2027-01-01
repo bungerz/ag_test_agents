@@ -6,6 +6,7 @@ mod layer2;
 mod layer3;
 mod layer4;
 mod layer5;
+mod replay_export;
 mod runner;
 mod v2_suite;
 
@@ -19,6 +20,7 @@ use layer4::{
     compute_mutual_info_bits, layer4_reports_to_json, run_layer4_suite, Layer4Condition,
 };
 use layer5::{layer5_reports_to_json, run_layer5_suite, Layer5Condition};
+use replay_export::export_v2_replay;
 use runner::{reports_to_json, run_layer1_suite, MindKind};
 use std::collections::HashMap;
 use std::env;
@@ -34,6 +36,7 @@ fn main() {
     let mut worlds: usize = 10;
     let mut seeds: usize = 1;
     let mut json_out: Option<String> = None;
+    let mut export_replay: Option<String> = None;
 
     let mut i = 1;
     while i < args.len() {
@@ -63,9 +66,19 @@ fn main() {
                     i += 1;
                 }
             }
+            "--export-replay" => {
+                if i + 1 < args.len() {
+                    export_replay = Some(args[i + 1].clone());
+                    i += 1;
+                }
+            }
             _ => {}
         }
         i += 1;
+    }
+
+    if let Some(ref path) = export_replay {
+        export_v2_replay(path);
     }
 
     if bench_speed {
@@ -157,9 +170,9 @@ fn main() {
         _ => {}
     }
 
-    if !bench_speed && suite.is_none() {
+    if !bench_speed && suite.is_none() && export_replay.is_none() {
         eprintln!(
-            "Usage: sim_runner [--bench-speed] [--suite layer1|layer2|layer3|layer4|layer5|v2|v2-multigen|mill|mill3 --worlds 10 --seeds 1] [--json-out path]"
+            "Usage: sim_runner [--bench-speed] [--suite layer1|layer2|layer3|layer4|layer5|v2|v2-multigen|mill|mill3 --worlds 10 --seeds 1] [--json-out path] [--export-replay path]"
         );
     }
 }

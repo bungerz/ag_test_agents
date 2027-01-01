@@ -163,3 +163,57 @@ fn macro_arena_multigen_reproduction_deterministic_and_bounded() {
     assert!(b1 > 0, "expected births during 450 ticks with reproduction enabled");
     assert!(g1 >= 1, "expected max_generation >= 1");
 }
+
+#[test]
+fn crisis_frontier_deterministic_replay_and_asymmetric_mechanics() {
+    use env_v2::{CrisisFrontierEnv, MAX_CRISIS_POP};
+    let run = || {
+        let mut env = CrisisFrontierEnv::new(8, 2027);
+        env.enable_reproduction = true;
+        let mut minds: Vec<MacroHumanMind> =
+            (0..MAX_CRISIS_POP).map(|_| MacroHumanMind::new()).collect();
+        let mut obs = UniversalObservation::default();
+        let mut born = [false; MAX_CRISIS_POP];
+        for t in 0..160u64 {
+            env.begin_tick();
+            for i in 0..env.agents.len() {
+                if !env.agents[i].alive {
+                    continue;
+                }
+                env.fill_observation(i, &mut obs);
+                let c = minds[i].decide(&obs, t * 71 + i as u64);
+                env.apply_action(i, &obs, c);
+            }
+            env.finish_tick();
+            born.fill(false);
+            for ev in &env.births_this_tick {
+                born[ev.slot_idx] = true;
+                minds[ev.slot_idx] = MacroHumanMind::new();
+            }
+            for i in 0..env.agents.len() {
+                if born[i] || !env.agents[i].alive {
+                    continue;
+                }
+                env.fill_observation(i, &mut obs);
+                minds[i].observe_outcome(&obs);
+            }
+        }
+        env.state_hash()
+    };
+    assert_eq!(run(), run(), "CrisisFrontierEnv must be bit-identical deterministic");
+
+    // Verify hazard damages exposed loc while Shelter Cave (loc 0) is immune & mark weathers.
+    let mut env = CrisisFrontierEnv::new(2, 42);
+    let hl = env.hazard_loc;
+    env.agents[0].loc = 0; // Shelter Cave
+    env.agents[1].loc = hl; // Hazard loc
+    let mut obs = UniversalObservation::default();
+    env.begin_tick();
+    env.fill_observation(0, &mut obs);
+    let mark_idx = obs.options.iter().position(|o| o.verb == 4).unwrap();
+    env.apply_action(0, &obs, mark_idx);
+    env.finish_tick();
+    assert_eq!(env.agents[0].integrity, 1.0, "Shelter Cave must be immune to roaming hazard");
+    assert!(env.agents[1].integrity < 0.85, "agent standing in hazard_loc must take integrity damage");
+    assert!(env.cave_mark_clarity < 1.0 && env.cave_mark_clarity > 0.9, "surface mark must weather naturally");
+}

@@ -1,7 +1,7 @@
 # plan.md — Living Master Roadmap & Honest Ledger
 
 > See [BIBLE.md](BIBLE.md) for the non-negotiable First Rule, Mill Principle, architecture boundaries, and scientific honesty contract.
-> **Repository:** `https://github.com/bungerz/ag_test_agents.git` (`origin/main`) — Phase 1 (Layers 0–5, `2e92c7d`) and Phase 2 (Macro-Human v2: 2.0 + 2.1 + 2.2) complete.
+> **Repository:** `https://github.com/bungerz/ag_test_agents.git` (`origin/main`) — Phase 1 (Layers 0–5, `2e92c7d`) and Phase 2 (Macro-Human v2: 2.0 + 2.1 + 2.2 + 2.3 + 2.4) complete.
 
 ---
 
@@ -128,30 +128,50 @@
     - `no_social_obs`: `persisted = 0/10`, `births = 86`, `max_gen = 2`, `priors = 0`, `habits = 17.6`, `habit_rate = 11.2%`, `speed = 14.34 µs/at`.
     - `random`: `persisted = 0/10`, `births = 47`, `max_gen = 3`, `priors = 0`, `speed = 5.61 µs/at`.
 
+### Phase 2.3 & 2.4 — Delta-Grounded Social Learning, Asymmetric Crisis World & Live Visual Replay Viewer (COMPLETE)
+- **Built (zero domain hacks, zero social rules, zero knob tinkering):**
+  - **Concentric Zero-Blindness Scan (`crates/env_v2/src/wilderness.rs`):** two-pass scan checking `(bx, by)` first (up to 4 objects), adjacent ring `d == 1` (up to 2/tile), and outer rings `d = 2..=VIEW_RADIUS`, fixing the row-major `n_mat >= 32` truncation bug.
+  - **Delayed-Bonus Rollout, Need-Aware System 1 & Delta-Grounded Social Learning (`crates/mind_core/src/v2/macro_mind.rs`, `protocol.rs`):** `delayed_bonus * 0.55` inside `populate_rollout_caches`; acute-deficit gating (`min_vital < 0.40` allows autopilot habits only when predicting `> 0.02` need-aligned relief); `peer_prev_state` ring buffer requiring visible peer improvement (`peer_delta >= 0.025`) before seeding a social prior; read-only `audit_faces` export helper.
+  - **World 4 — Asymmetric Crisis Frontier (`crates/env_v2/src/crisis_world.rs`):** 4-location partial-observability world with rotating hazard front (group defense at `>= 3` bodies), windfall blooms, cross-location acoustic signals, durable weathered Shelter Cave surface mark, transfer, optional reproduction (`MAX_CRISIS_POP = 32`), and bit-identical replay.
+  - **Deterministic Replay Exporter & Interactive Viewer (`crates/sim_runner/src/replay_export.rs`, `--export-replay`, `v2_replay_viewer.html`):** exports real `World`, `MacroArenaEnv`, and `AlienChemistryEnv` trajectories to JSON (zero simulation logic duplicated in JS) for a 3-tab viewer (Wilderness 48×48 map, Macro Arena 4-location graph & lineage tree, Migration A→B shock curves & 8-gate scorecard, click-an-agent cognitive inspector, and file picker).
+- **Final Verified Phase 2 Scorecard (`--suite v2 --seeds 10`, single zero-tinkering release run):**
+  - **Gate 1 — Architecture, Tests & First Rule Audit: PASS** — **`48/48 PASS`**, **0 compiler warnings**, both static audits clean.
+  - **Gate 2 — World 2 Alien Chemistry: PASS** — **`10.38×`** (`239.7t` vs `66.3t` `no_salience` vs `23.1t` Random); salience `f[4]=2.91, f[11]=1.34, f[9]=1.10, f[14]=2.84` vs `0.65` distractors.
+  - **Gate 3 — Test 4 Cross-World Migration (`A -> B`): NULL** *(4/5 sub-criteria PASS)* — late-A habit `25.7%` (bar `>= 30%`), peak surprise **`4.56×`** (`0.128 → 0.584`), early-B habit plunged **`25.7% → 4.1%`**, Adults `-6.20 → +6.19`, Newborns **`+16.89 → +36.78`**.
+  - **Gate 4 — World 1 Wilderness Zero-Domain Transfer: PASS** — **`567.9t`** (`4,851` eats, `24.6` concepts, `19.5` habits) vs `318.0t` Random (`1,320` eats) = **`1.79× >= 1.50×`**, speed **`13.40 µs/at < 15.0`** *(44% faster than Phase 2.0's `24.10 µs/at` and 95% of Phase 1's 5-layer hand-coded `600.1t`!)*.
+  - **Gate 5 — World 3 Macro Social Arena (Exploratory): PASS** — `full` `884.0t` (`13.8×` Random), `coop=4,241` (`121×` Random), `give=7,483`, `recip=862`, `strikes=5,969`, `MI=0.00003 bits` (vs `no_face_models` `887.7t`, `no_habits` `881.3t`, `random` `64.2t`).
+  - **Gate 6 — World 3 Multi-Gen Culture & Turnover (`2,400t`, `10` seeds): PASS** —
+    - `full`: `9/10` persisted, `5.5` pop, `140` births, `max_gen=4`, `coop=6,877 (gen1+=3,083)`, `gen1_surv=677.4t`, **`priors=3,665`** *(down 82% from `20,859`!)*.
+    - `no_social_obs`: `9/10` persisted, `5.6` pop, `152` births, `max_gen=5`, `coop=6,623 (gen1+=3,319)`, `gen1_surv=660.2t`, `priors=0`.
+    - `no_habits`: `7/10` persisted, `3.6` pop, `63` births, `max_gen=4`, `coop=5,169 (gen1+=777)`, `gen1_surv=598.3t`, `priors=2,708`.
+    - `random`: `0/10` persisted, `4` births, `coop=46 (gen1+=1)`.
+  - **Gate 7 — World 1 Multi-Gen Wilderness (`10` presets, `3,600t`): FAIL** — `full` `0/10` persisted, `83` births (`max_gen=3`), **`priors=1,914`** *(down 90% from `19,280`!)*, **`speed=13.48 µs/at < 15.0`**; `no_social_obs` `0/10`, `97` births, `14.05 µs/at`; `random` `0/10`, `39` births.
+  - **Gate 8 — World 4 Asymmetric Crisis Frontier (`1,200t`, `10` seeds): FAIL (`1.22× < 1.50×`)** —
+    - `full`: `56.2t` | `births=1` | `windfalls=615` | `marks=494` | `MI=0.00030 bits` | `habit_rate=5.3%`.
+    - **`no_signals`: `141.2t` (`3.06×` Random!) | `births=63` | `windfalls=3,999` | `marks=1,654` | `habit_rate=30.6%`!**
+    - `no_marks`: `54.9t` (`births=3`) | `no_habits`: `54.0t` (`births=0`) | `random`: `46.1t` (`births=0`).
+
 ---
 
-## 2. Honest Diagnosis: What Phase 2.1 + 2.2 Proved
+## 2. Honest Diagnosis: What Phase 2 (Complete) Proved
 
-1. **Same zero-domain mind solved 3 wildly different worlds in a single run:** Alien Chemistry jumped **`0.93× → 10.01×`** (`231.2t` vs `66.9t` `no_salience` vs `23.1t` Random), Wilderness zero-domain hit **`525.6t` (`1.79×`) at `14.70 µs/at`**, and Macro Arena reached **`898.2t` (`14.0×`) with `4,367` coop (`124.8×` Random)** — all from one blank-at-birth mind with zero domain predicates or macro-action names.
-2. **System 1 "Second Nature" habits produce a massive multi-generational survival advantage:** In World 3 multi-gen (`2,400t`), turning habits on vs `no_habits` nearly **tripled births (`52 → 143`)**, **more than doubled end population (`2.8 → 6.0`)**, raised persistence (`7/10 → 9/10`), raised gen1+ survival (`546.1t → 689.0t`), and boosted gen1+ cooperative quarry extractions by **`8.6×` (`409 → 3,520`)**.
-3. **Three honest open frontiers:**
-   - **Social observation (`no_social_obs` vs `full`):** Tightening social priors closed the Arena multi-gen persistence gap from `6/10 vs 10/10` to `9/10 vs 9/10` and lifted Wilderness births (`86 → 106`, +23%), yet `no_social_obs` still slightly led Arena births (`161` vs `143`) and gen1+ coop (`4,112` vs `3,520`). Pure action-mimicking without observing the *actor's actual homeostatic payoff* (or distinguishing teaching/demonstration from arbitrary idle/walking) still injects noise (`19k–21k` priors).
-   - **Wilderness multi-gen persistence (`0/10` at `3,600t`):** Zero-domain `MacroHumanMind` sustains itself for `525.6t` and produces `106` births (2.3× Random), but hasn't yet crossed the winter/multi-gen persistence threshold (`persisted >= 2/10`) that Phase 1's hand-engineered 5-layer predicates reached (`10/30`), and `full` runs at `16.16 µs/at` in multi-gen (vs `14.34 µs/at` `no_social_obs`).
-   - **Emergent signaling (`MI = 0.00013 bits`):** Still near zero — no asymmetric ecological payoff yet forces distinct vocal calls to carry meaning.
+1. **One blank-at-birth, zero-domain mind solved 4 radically different worlds (3/4 with major survival margins):** Alien Chemistry **`10.38×`**, Wilderness **`567.9t` (`1.79×`, `13.40 µs/at`)**, Macro Arena **`884.0t` (`13.8×`, `121×` coop)**, and Crisis Frontier `no_signals` **`141.2t` (`3.06×`)**.
+2. **Delta-grounded social observation eliminated noise priors (`-82%` Arena, `-90%` Wilderness):** `full` now matches `no_social_obs` in Arena multi-gen (`9/10` persisted, higher total `coop = 6,877` vs `6,623` and higher `gen1_surv = 677.4t` vs `660.2t`), and System 1 habits drive a huge multi-gen advantage (`140` vs `63` births, `3,083` vs `777` gen1+ coop).
+3. **Need-aware System 1 dramatically sharpened shock response:** Early-B migration habit rate dropped **`25.7% → 4.1%`** while Wilderness jumped from `525.6t → 567.9t` and sped up to **`13.40 µs/at`** (multi-gen **`13.48 µs/at`**).
+4. **Gate 8 revealed the exact bottleneck behind signaling (`no_signals = 141.2t` vs `full = 56.2t`):** Unrewarded acoustic signals cost stamina + ticks *and* pollute `self_features` (`heard_a`, `heard_b`), fragmenting `self_proto` states so agents learn 4× slower under lethal pressure. Next paradigm leap (Phase 3): **decouple auditory/communication channels from bodily `self_proto` state discovery** (separate attentional stream / gated cue salience) so meaningless babbling cannot sabotage basic survival learning, and give signals real asymmetric survival leverage.
 
 ---
 
-## 3. Forward Roadmap (Macro-Human v2 Path)
+## 3. Forward Roadmap (Phase 3 Horizon)
 
 > Every future step obeys [BIBLE.md](BIBLE.md): zero social rules, zero domain hacks in `mind_core/src/v2/`, pre-committed gates, matched-seed ablations, honest reporting.
 
-### Phase 2.3 — Outcome-Grounded Social Learning & Long-Horizon Persistence
-- Replace blind "thriving peer performed verb" prior seeding with **delta-grounded observation** (`apparent_state` rising during/after the peer's visible verb) so social priors focus on genuinely beneficial behaviors instead of idle/noise verbs.
-- Explore why Wilderness multi-gen fades across winters (e.g., thermal/shelter multi-step planning or richer continuous self-state prototypes) without adding any domain predicates.
+### Phase 3.1 — Decoupled Communication Channel & Multi-Step Winter Planning
+- Separate transient acoustic/mark channels from core bodily `self_proto` clustering so idle/random signals cannot fracture survival state learning (testing whether Gate 8 `full` closes the gap from `56.2t` to `~141t+` and whether `signal_MI` rises above noise).
+- Strengthen continuous thermal/shelter multi-step planning in `MacroHumanMind` to push Wilderness multi-gen persistence (`Gate 7`) from `0/10` to `>= 2/10`.
 
-### Phase 2.4 — Live Visual Viewer & Civilization Horizon
-- Lightweight replay viewer reading deterministic snapshots (world state, concept clusters, salience heatmaps, habit vs deliberative firing rate, face-expectation graphs, lineage trees).
-- Asymmetric ecological/institutional stress-test worlds (predators/storms, scarcity vs abundance, durable multi-token surface marks) running the exact same `MacroHumanMind`.
+### Phase 3.2 — Open-Ended Continents & Cultural Divergence
+- Multi-biome worlds, longer 100+ generation runs, and interactive replay loading via `--export-replay` + `v2_replay_viewer.html`.
 
 ---
 
@@ -159,7 +179,7 @@
 
 When picking this project back up in a new session:
 1. Read `BIBLE.md` and `plan.md` first.
-2. Run `cargo test --workspace` (expect **46/46 PASS**, zero warnings, First Rule audit & zero-domain-import audit clean).
-3. Run `cargo run --release -p sim_runner -- --suite v2 --seeds 10` (or `--suite v2-multigen --seeds 10` for Gates 6 & 7 only).
+2. Run `cargo test --workspace` (expect **48/48 PASS**, zero warnings, First Rule audit & zero-domain-import audit clean).
+3. Run `cargo run --release -p sim_runner -- --suite v2 --seeds 10` (or add `--export-replay path.json` to load fresh runs in `v2_replay_viewer.html`).
 4. Phase 1 baseline commands (`--bench-speed`, `--suite layer1`, `--suite layer5`) remain intact as untouched controls.
 5. Remember to stay honest: never add social rules or domain hacks to `mind_core/src/v2/`, and always report `PASS`/`NULL`/`FAIL` plainly.

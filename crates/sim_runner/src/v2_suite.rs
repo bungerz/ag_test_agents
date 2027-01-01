@@ -7,7 +7,10 @@
 //! 4. World 3 — Macro Social / Power / Interdependence Arena (4-node graph)
 
 use crate::layer4::compute_mutual_info_bits;
-use env_v2::{AlienChemistryEnv, AlienRegime, MacroArenaEnv, WildernessAdapter, MAX_ARENA_POP};
+use env_v2::{
+    AlienChemistryEnv, AlienRegime, CrisisFrontierEnv, MacroArenaEnv, WildernessAdapter,
+    MAX_ARENA_POP, MAX_CRISIS_POP,
+};
 use mind_core::v2::{
     MacroHumanMind, MacroMindConfig, UniversalMind, UniversalObservation, UniversalRandomMind,
     ENTITY_FEAT_DIM,
@@ -105,6 +108,18 @@ pub struct WildernessMultiGenSummary {
 }
 
 #[derive(Clone, Debug, Default)]
+pub struct CrisisCondSummary {
+    pub name: &'static str,
+    pub mean_surv: f64,
+    pub births: u64,
+    pub windfalls: u64,
+    pub hazard_hits: u64,
+    pub marks_placed: u64,
+    pub signal_mi_bits: f64,
+    pub habit_fire_frac: f64,
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct V2SuiteReport {
     pub seeds: usize,
     pub alien: AlienBenchSummary,
@@ -113,6 +128,7 @@ pub struct V2SuiteReport {
     pub arena: Vec<ArenaCondSummary>,
     pub arena_multigen: Vec<ArenaMultiGenSummary>,
     pub wilderness_multigen: Vec<WildernessMultiGenSummary>,
+    pub crisis: Vec<CrisisCondSummary>,
 }
 
 fn run_alien_condition(n_seeds: usize, kind: u8) -> (f64, f64, f64, f64, [f64; ENTITY_FEAT_DIM]) {
@@ -945,6 +961,160 @@ fn run_wilderness_multigen_suite() -> Vec<WildernessMultiGenSummary> {
     out
 }
 
+fn run_crisis_suite(n_seeds: usize) -> Vec<CrisisCondSummary> {
+    let conditions: [(&'static str, Option<MacroMindConfig>, bool, bool); 5] = [
+        ("full", Some(MacroMindConfig::default()), true, true),
+        ("no_signals", Some(MacroMindConfig::default()), false, true),
+        ("no_marks", Some(MacroMindConfig::default()), true, false),
+        (
+            "no_habits",
+            Some(MacroMindConfig {
+                enable_habits: false,
+                ..MacroMindConfig::default()
+            }),
+            true,
+            true,
+        ),
+        ("random", None, true, true),
+    ];
+
+    let n_founders = 16usize;
+    let ticks = 1200u64;
+    let mut out = Vec::new();
+
+    for (name, cfg_opt, enable_signals, enable_marks) in conditions {
+        let mut surv_sum = 0.0f64;
+        let mut total_agents = 0usize;
+        let mut births = 0u64;
+        let mut windfalls = 0u64;
+        let mut hazard_hits = 0u64;
+        let mut marks = 0u64;
+        let mut h_fires = 0u64;
+        let mut d_fires = 0u64;
+        let mut agg_ct = [[0u64; 2]; 4];
+
+        let make_mind = |cfg_opt: Option<MacroMindConfig>| -> Box<dyn UniversalMind> {
+            match cfg_opt {
+                Some(cfg) => Box::new(MacroHumanMind::new_with_config(cfg)) as Box<dyn UniversalMind>,
+                None => Box::new(UniversalRandomMind::new()) as Box<dyn UniversalMind>,
+            }
+        };
+
+        for s in 0..n_seeds {
+            let seed = 0x3a77_0000_0000_0000u64.wrapping_add((s as u64).wrapping_mul(17_389));
+            let mut env = CrisisFrontierEnv::new(n_founders, seed);
+            env.enable_signals = enable_signals;
+            env.enable_marks = enable_marks;
+            env.enable_reproduction = true;
+
+            let mut minds: Vec<Box<dyn UniversalMind>> =
+                (0..MAX_CRISIS_POP).map(|_| make_mind(cfg_opt)).collect();
+            let mut obs: Vec<UniversalObservation> = (0..MAX_CRISIS_POP)
+                .map(|_| UniversalObservation {
+                    entities: Vec::with_capacity(10),
+                    options: Vec::with_capacity(24),
+                    ..Default::default()
+                })
+                .collect();
+            let mut born = vec![false; MAX_CRISIS_POP];
+            let mut slot_alive_prev = vec![false; MAX_CRISIS_POP];
+            let mut slot_surv = vec![0u32; MAX_CRISIS_POP];
+            for i in 0..n_founders {
+                slot_alive_prev[i] = true;
+            }
+
+            for t in 0..ticks {
+                env.begin_tick();
+                let mut living = 0usize;
+                for i in 0..env.agents.len() {
+                    if !env.agents[i].alive {
+                        continue;
+                    }
+                    living += 1;
+                    slot_surv[i] = env.agents[i].survival_ticks;
+                    env.fill_observation(i, &mut obs[i]);
+                    let c = minds[i].decide(&obs[i], agent_seed(seed, t, i));
+                    env.apply_action(i, &obs[i], c);
+                }
+                if living == 0 {
+                    break;
+                }
+                env.finish_tick();
+
+                born.fill(false);
+                let bt = env.births_this_tick.clone();
+                for ev in &bt {
+                    let si = ev.slot_idx;
+                    born[si] = true;
+                    if slot_alive_prev[si] {
+                        let tel = minds[si].telemetry();
+                        h_fires += tel.habit_fires;
+                        d_fires += tel.deliberate_fires;
+                        surv_sum += slot_surv[si] as f64;
+                        total_agents += 1;
+                    }
+                    minds[si] = make_mind(cfg_opt);
+                    slot_alive_prev[si] = true;
+                    slot_surv[si] = 0;
+                }
+
+                for i in 0..env.agents.len() {
+                    if born[i] {
+                        continue;
+                    }
+                    if env.agents[i].alive {
+                        slot_surv[i] = env.agents[i].survival_ticks;
+                        env.fill_observation(i, &mut obs[i]);
+                        minds[i].observe_outcome(&obs[i]);
+                        slot_alive_prev[i] = true;
+                    } else if slot_alive_prev[i] {
+                        let tel = minds[i].telemetry();
+                        h_fires += tel.habit_fires;
+                        d_fires += tel.deliberate_fires;
+                        surv_sum += slot_surv[i] as f64;
+                        total_agents += 1;
+                        slot_alive_prev[i] = false;
+                    }
+                }
+            }
+
+            for i in 0..env.agents.len() {
+                if slot_alive_prev[i] {
+                    let tel = minds[i].telemetry();
+                    h_fires += tel.habit_fires;
+                    d_fires += tel.deliberate_fires;
+                    surv_sum += env.agents[i].survival_ticks as f64;
+                    total_agents += 1;
+                }
+            }
+            births += env.stats.births;
+            windfalls += env.stats.windfalls_harvested;
+            hazard_hits += env.stats.hazard_hits;
+            marks += env.stats.marks_placed;
+            for c in 0..4 {
+                agg_ct[c][0] += env.stats.ctx_token_counts[c][0];
+                agg_ct[c][1] += env.stats.ctx_token_counts[c][1];
+            }
+        }
+
+        out.push(CrisisCondSummary {
+            name,
+            mean_surv: surv_sum / total_agents.max(1) as f64,
+            births,
+            windfalls,
+            hazard_hits,
+            marks_placed: marks,
+            signal_mi_bits: compute_mutual_info_bits(&agg_ct),
+            habit_fire_frac: if h_fires + d_fires > 0 {
+                h_fires as f64 / (h_fires + d_fires) as f64
+            } else {
+                0.0
+            },
+        });
+    }
+    out
+}
+
 pub fn run_v2_suite(n_seeds: usize) -> V2SuiteReport {
     let seeds = n_seeds.max(1);
     let (sm, em, tm, dm, sal) = run_alien_condition(seeds, 0);
@@ -977,6 +1147,7 @@ pub fn run_v2_suite(n_seeds: usize) -> V2SuiteReport {
     let arena = run_arena_suite(seeds);
     let arena_multigen = run_arena_multigen_suite(seeds);
     let wilderness_multigen = run_wilderness_multigen_suite();
+    let crisis = run_crisis_suite(seeds);
 
     V2SuiteReport {
         seeds,
@@ -986,6 +1157,7 @@ pub fn run_v2_suite(n_seeds: usize) -> V2SuiteReport {
         arena,
         arena_multigen,
         wilderness_multigen,
+        crisis,
     }
 }
 
@@ -1208,4 +1380,37 @@ pub fn print_v2_summary(r: &V2SuiteReport) {
     );
 
     print_v2_multigen_summary(&r.arena_multigen, &r.wilderness_multigen, r.seeds);
+
+    println!(
+        "\n--- PHASE 2.4: WORLD 4 ASYMMETRIC CRISIS FRONTIER ({} seed(s), 1200t) ---",
+        r.seeds
+    );
+    for c in &r.crisis {
+        println!(
+            "  {:<15}: surv={:.1}t | births={} | windfalls={} hazard_hits={} marks={} | signal_MI={:.5} bits | habit_rate={:.1}%",
+            c.name,
+            c.mean_surv,
+            c.births,
+            c.windfalls,
+            c.hazard_hits,
+            c.marks_placed,
+            c.signal_mi_bits,
+            c.habit_fire_frac * 100.0
+        );
+    }
+    let cr_full = r.crisis.iter().find(|c| c.name == "full");
+    let cr_rand = r.crisis.iter().find(|c| c.name == "random");
+    let g8 = match (cr_full, cr_rand) {
+        (Some(f), Some(ra)) => f.mean_surv >= ra.mean_surv * 1.50,
+        _ => false,
+    };
+    let cr_ratio = match (cr_full, cr_rand) {
+        (Some(f), Some(ra)) => f.mean_surv / ra.mean_surv.max(1.0),
+        _ => 0.0,
+    };
+    println!(
+        "8. Asymmetric Crisis Frontier ({:.2}x >= 1.50x): {}",
+        cr_ratio,
+        if g8 { "PASS" } else { "FAIL" }
+    );
 }

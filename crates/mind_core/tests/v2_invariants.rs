@@ -503,11 +503,12 @@ fn v2_social_observation_seeds_priors_and_respects_disable_toggle() {
         enable_social_obs: false,
         ..MacroMindConfig::default()
     });
+    let mut flat_obs_mind = MacroHumanMind::new();
 
     let mut target_f = [0.2f32; ENTITY_FEAT_DIM];
     target_f[4] = 0.85;
-    let obs_with_teacher = UniversalObservation {
-        tick: 1,
+    let make_obs = |tick: u64, peer_id: u64, peer_state: f32, peer_verb: u8| UniversalObservation {
+        tick,
         age_ratio: 0.02,
         homeostasis: [0.70, 0.80, 0.90, 0.90],
         feelings: FeelingSignals {
@@ -518,13 +519,13 @@ fn v2_social_observation_seeds_priors_and_respects_disable_toggle() {
         entities: vec![
             PerceivedEntity {
                 handle: 1,
-                identity: 99,
+                identity: peer_id,
                 is_agent: true,
                 dist_norm: 0.25,
                 dir: [0.25, 0.0],
-                last_verb: 1,
+                last_verb: peer_verb,
                 last_param: 2,
-                apparent_state: 0.85,
+                apparent_state: peer_state,
                 ..Default::default()
             },
             PerceivedEntity {
@@ -545,14 +546,24 @@ fn v2_social_observation_seeds_priors_and_respects_disable_toggle() {
         ..Default::default()
     };
 
-    let _ = on.decide(&obs_with_teacher, 1);
-    on.observe_outcome(&obs_with_teacher);
-    let _ = off.decide(&obs_with_teacher, 1);
-    off.observe_outcome(&obs_with_teacher);
+    // 1. Flat/idle peer (0.75 -> 0.75) must seed ZERO priors.
+    let _ = flat_obs_mind.decide(&make_obs(1, 77, 0.75, 1), 1);
+    flat_obs_mind.observe_outcome(&make_obs(2, 77, 0.75, 1));
+    assert_eq!(
+        flat_obs_mind.telemetry().social_priors_seeded,
+        0,
+        "flat/idle peer with zero vitality gain must not seed social priors"
+    );
+
+    // 2. Peer 99 visibly improves (0.58 -> 0.78) after verb 1 -> seeds prior when enabled, 0 when disabled.
+    let _ = on.decide(&make_obs(1, 99, 0.58, 255), 1);
+    on.observe_outcome(&make_obs(2, 99, 0.78, 1));
+    let _ = off.decide(&make_obs(1, 99, 0.58, 255), 1);
+    off.observe_outcome(&make_obs(2, 99, 0.78, 1));
 
     assert!(
         on.telemetry().social_priors_seeded > 0,
-        "observing a thriving agent should seed a tentative social prior"
+        "visibly improving peer should seed a delta-grounded social prior"
     );
     assert_eq!(
         off.telemetry().social_priors_seeded,
@@ -560,7 +571,7 @@ fn v2_social_observation_seeds_priors_and_respects_disable_toggle() {
         "enable_social_obs=false must seed zero social priors"
     );
 
-    // Direct negative experience must never be overwritten by repeated social observation.
+    // 3. Direct negative experience must never be overwritten by repeated social observation.
     let mut direct_f = [0.2f32; ENTITY_FEAT_DIM];
     direct_f[9] = 0.90;
     let direct_obs = UniversalObservation {
@@ -571,21 +582,31 @@ fn v2_social_observation_seeds_priors_and_respects_disable_toggle() {
             comfort: 0.80,
             ..Default::default()
         },
-        entities: vec![PerceivedEntity {
-            handle: 3,
-            is_agent: false,
-            dist_norm: 0.0,
-            features: direct_f,
-            last_verb: 255,
-            ..Default::default()
-        }],
-        options: vec![
-            ActionOption {
-                verb: 1,
-                target_slot: Some(0),
-                param: 0,
+        entities: vec![
+            PerceivedEntity {
+                handle: 1,
+                identity: 99,
+                is_agent: true,
+                dist_norm: 0.0,
+                dir: [0.0, 0.0],
+                last_verb: 255,
+                apparent_state: 0.55,
+                ..Default::default()
+            },
+            PerceivedEntity {
+                handle: 3,
+                is_agent: false,
+                dist_norm: 0.0,
+                features: direct_f,
+                last_verb: 255,
+                ..Default::default()
             },
         ],
+        options: vec![ActionOption {
+            verb: 1,
+            target_slot: Some(1),
+            param: 0,
+        }],
         ..Default::default()
     };
     let _ = on.decide(&direct_obs, 7);
@@ -621,9 +642,6 @@ fn v2_social_observation_seeds_priors_and_respects_disable_toggle() {
         ],
         ..Default::default()
     });
-    let priors_after = on.telemetry().social_priors_seeded;
-    assert!(priors_after >= 1);
-    // Offer direct_f (verb 1) vs neutral rest (verb 6): direct negative experience must steer choice away from verb 1.
     let choose_obs = UniversalObservation {
         tick: 12,
         age_ratio: 0.02,
@@ -656,5 +674,94 @@ fn v2_social_observation_seeds_priors_and_respects_disable_toggle() {
         ..Default::default()
     };
     let choice = on.decide(&choose_obs, 42);
-    assert_eq!(choice, 1, "verified negative direct experience must not be overwritten by social observation");
+    assert_eq!(
+        choice, 1,
+        "verified negative direct experience must not be overwritten by social observation"
+    );
+}
+
+#[test]
+fn v2_need_aware_habit_yields_in_acute_deficit() {
+    let mut mind = MacroHumanMind::new();
+    let rest_opt = ActionOption {
+        verb: 6,
+        target_slot: None,
+        param: 0,
+    };
+    let eat_opt = ActionOption {
+        verb: 4,
+        target_slot: None,
+        param: 0,
+    };
+
+    // Teach verb 4 gives strong energy (+0.30) when hungry.
+    for t in 0..8u64 {
+        let obs = UniversalObservation {
+            tick: t * 2,
+            age_ratio: 0.1,
+            homeostasis: [0.40, 0.85, 0.90, 0.85],
+            feelings: FeelingSignals {
+                comfort: 0.65,
+                ..Default::default()
+            },
+            options: vec![eat_opt],
+            ..Default::default()
+        };
+        let _ = mind.decide(&obs, t + 1);
+        mind.observe_outcome(&UniversalObservation {
+            tick: t * 2 + 1,
+            age_ratio: 0.1,
+            homeostasis: [0.70, 0.85, 0.90, 0.85],
+            feelings: FeelingSignals {
+                comfort: 0.80,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+    }
+
+    // Crystallize a strong Rest habit (verb 6) while healthy (stamina gain only, zero energy).
+    for t in 0..45u64 {
+        let obs = UniversalObservation {
+            tick: 40 + t * 2,
+            age_ratio: 0.1,
+            homeostasis: [0.75, 0.85, 0.90, 0.60],
+            feelings: FeelingSignals {
+                comfort: 0.78,
+                ..Default::default()
+            },
+            options: vec![rest_opt],
+            ..Default::default()
+        };
+        let _ = mind.decide(&obs, 100 + t);
+        mind.observe_outcome(&UniversalObservation {
+            tick: 40 + t * 2 + 1,
+            age_ratio: 0.1,
+            homeostasis: [0.75, 0.85, 0.90, 0.95],
+            feelings: FeelingSignals {
+                comfort: 0.86,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+    }
+
+    // Now drop energy to 0.20 (acute deficit) while offering both Rest (slot 0) and Eat (slot 1).
+    let crisis_obs = UniversalObservation {
+        tick: 200,
+        age_ratio: 0.1,
+        homeostasis: [0.20, 0.85, 0.90, 0.95],
+        feelings: FeelingSignals {
+            comfort: 0.55,
+            fear: 0.35,
+            ..Default::default()
+        },
+        options: vec![rest_opt, eat_opt],
+        ..Default::default()
+    };
+    let c = mind.decide(&crisis_obs, 999);
+    assert_eq!(
+        c, 1,
+        "need-aware System 1 must yield in acute energy deficit and select energy-restoring verb 4"
+    );
 }

@@ -171,34 +171,83 @@ impl WildernessAdapter {
             });
         }
 
-        // 2. Collect closest nearby matter objects (up to 10: inner 3x3 first, then outer ring).
+        // 2. Two-pass concentric scan for nearby matter (guarantees own + adjacent tiles are always visible).
         let mut matter_candidates = [(0usize, 0usize, 0i8, 0i8); 32];
         let mut n_mat = 0usize;
-        let min_x = bx.saturating_sub(VIEW_RADIUS);
-        let max_x = (bx + VIEW_RADIUS).min(world.width - 1);
-        let min_y = by.saturating_sub(VIEW_RADIUS);
-        let max_y = (by + VIEW_RADIUS).min(world.height - 1);
-        'mat_scan: for ty in min_y..=max_y {
-            let row = ty * world.width;
-            for tx in min_x..=max_x {
-                let d = tx.abs_diff(bx).max(ty.abs_diff(by));
-                let cap_per_tile = if d <= 1 { 3 } else { 1 };
-                let mut pushed = 0usize;
+        let w = world.width;
+        let h = world.height;
+
+        // Pass 1a: exact tile (bx, by), up to 4 living objects.
+        let mut pushed = 0usize;
+        for &oidx in &world.tiles[by * w + bx].objects {
+            if world.objects[oidx].alive {
+                matter_candidates[n_mat] = (0, oidx, 0, 0);
+                n_mat += 1;
+                pushed += 1;
+                if pushed >= 4 || n_mat >= 32 {
+                    break;
+                }
+            }
+        }
+        // Pass 1b: adjacent ring d == 1, up to 2 objects per tile.
+        let i_min_x = bx.saturating_sub(1);
+        let i_max_x = (bx + 1).min(w - 1);
+        let i_min_y = by.saturating_sub(1);
+        let i_max_y = (by + 1).min(h - 1);
+        'inner: for ty in i_min_y..=i_max_y {
+            let row = ty * w;
+            for tx in i_min_x..=i_max_x {
+                if tx == bx && ty == by {
+                    continue;
+                }
+                let mut tp = 0usize;
                 for &oidx in &world.tiles[row + tx].objects {
-                    let obj = &world.objects[oidx];
-                    if obj.alive {
+                    if world.objects[oidx].alive {
                         matter_candidates[n_mat] = (
-                            d,
+                            1,
                             oidx,
                             (tx as i32 - bx as i32) as i8,
                             (ty as i32 - by as i32) as i8,
                         );
                         n_mat += 1;
-                        pushed += 1;
+                        tp += 1;
                         if n_mat >= 32 {
-                            break 'mat_scan;
+                            break 'inner;
                         }
-                        if pushed >= cap_per_tile {
+                        if tp >= 2 {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        // Pass 2: outer rings d = 2..=VIEW_RADIUS (1 object per tile until n_mat == 32 or 24 on outcome pass).
+        let outer_cap = if build_options { 32 } else { 24 };
+        if n_mat < outer_cap {
+            let o_min_x = bx.saturating_sub(VIEW_RADIUS);
+            let o_max_x = (bx + VIEW_RADIUS).min(w - 1);
+            let o_min_y = by.saturating_sub(VIEW_RADIUS);
+            let o_max_y = (by + VIEW_RADIUS).min(h - 1);
+            'outer: for ty in o_min_y..=o_max_y {
+                let row = ty * w;
+                let dy_abs = ty.abs_diff(by);
+                for tx in o_min_x..=o_max_x {
+                    let d = tx.abs_diff(bx).max(dy_abs);
+                    if d < 2 {
+                        continue;
+                    }
+                    for &oidx in &world.tiles[row + tx].objects {
+                        if world.objects[oidx].alive {
+                            matter_candidates[n_mat] = (
+                                d,
+                                oidx,
+                                (tx as i32 - bx as i32) as i8,
+                                (ty as i32 - by as i32) as i8,
+                            );
+                            n_mat += 1;
+                            if n_mat >= outer_cap {
+                                break 'outer;
+                            }
                             break;
                         }
                     }

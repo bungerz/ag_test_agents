@@ -2,9 +2,11 @@
 //! Zero social rules — audited by `first_rule_static_audit_zero_social_code`.
 
 pub mod alien_world;
+pub mod crisis_world;
 pub mod macro_arena;
 pub mod wilderness;
 
 pub use alien_world::{AlienChemistryEnv, AlienRegime};
+pub use crisis_world::{CrisisBirthEvent, CrisisFrontierEnv, CrisisStats, MAX_CRISIS_POP};
 pub use macro_arena::{ArenaBirthEvent, MacroArenaEnv, MacroArenaStats, MAX_ARENA_POP};
 pub use wilderness::WildernessAdapter;

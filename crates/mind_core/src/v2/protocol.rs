@@ -96,6 +96,10 @@ pub trait UniversalMind: Send {
     fn audit_face_valence(&self, _identity: u64) -> Option<f32> {
         None
     }
+    /// Read-only dump of all active `(identity, valence)` face memories for replay export.
+    fn audit_faces(&self, out: &mut Vec<(u64, f32)>) {
+        out.clear();
+    }
 }
 
 #[inline]

@@ -141,6 +141,9 @@ pub struct MacroHumanMind {
     val_cache_gen: u32,
     habits: Vec<HabitEntry>,
     faces: [FaceModel; MAX_FACES],
+    /// Recent visible peer apparent_state snapshots `(identity, state, tick)` for delta-grounded learning.
+    peer_prev_state: [(u64, f32, u64); 8],
+    peer_prev_pos: usize,
     episodes: [Episode; MAX_EPISODES],
     episode_pos: usize,
     has_episodes: bool,
@@ -197,6 +200,8 @@ impl MacroHumanMind {
             val_cache_gen: 0,
             habits: Vec::with_capacity(MAX_HABITS),
             faces: [FaceModel::default(); MAX_FACES],
+            peer_prev_state: [(0, 0.0, 0); 8],
+            peer_prev_pos: 0,
             episodes: [Episode::default(); MAX_EPISODES],
             episode_pos: 0,
             has_episodes: false,
@@ -447,7 +452,8 @@ impl MacroHumanMind {
         }
         let gen = self.val_cache_gen;
         for m in &self.models {
-            let v = Self::value_of_delta(m.pred_homeo_delta, m.pred_social_delta, needs);
+            let v = Self::value_of_delta(m.pred_homeo_delta, m.pred_social_delta, needs)
+                + m.delayed_bonus * 0.55;
             let tc = m.key.target_concept;
             if tc != 0 {
                 let mut slot = (tc as usize).wrapping_mul(31) & VAL_CACHE_MASK;
@@ -702,6 +708,35 @@ impl MacroHumanMind {
         }
     }
 
+    #[inline]
+    fn record_peer_snapshot(&mut self, id: u64, state: f32, tick: u64) {
+        if id == 0 {
+            return;
+        }
+        for slot in &mut self.peer_prev_state {
+            if slot.0 == id {
+                slot.1 = state;
+                slot.2 = tick;
+                return;
+            }
+        }
+        self.peer_prev_state[self.peer_prev_pos] = (id, state, tick);
+        self.peer_prev_pos = (self.peer_prev_pos + 1) & 7;
+    }
+
+    #[inline]
+    fn lookup_peer_prev_state(&self, id: u64, tick: u64) -> Option<f32> {
+        if id == 0 {
+            return None;
+        }
+        for slot in &self.peer_prev_state {
+            if slot.0 == id && tick.saturating_sub(slot.2) <= 2 {
+                return Some(slot.1);
+            }
+        }
+        None
+    }
+
     fn observe_other_agents(
         &mut self,
         obs: &UniversalObservation,
@@ -709,15 +744,22 @@ impl MacroHumanMind {
         plasticity: f32,
     ) {
         if !self.config.enable_social_obs
-            || plasticity < 0.38
+            || plasticity < 0.35
             || self.models.len() >= (MAX_MODELS * 3) / 4
         {
             return;
         }
-        // When another genuinely thriving peer executes an observable verb, seed a gentle
-        // curiosity-guiding prior in youth (never filling the table or evicting verified models).
+        // Delta-grounded observation: only seed a tentative prior when a visible peer
+        // demonstrably improved its apparent vitality right after executing an observable verb.
         for (i, ag) in obs.entities.iter().enumerate() {
-            if !ag.is_agent || ag.last_verb == 255 || ag.apparent_state < 0.68 {
+            if !ag.is_agent || ag.identity == 0 || ag.last_verb == 255 {
+                continue;
+            }
+            let Some(prev_s) = self.lookup_peer_prev_state(ag.identity, obs.tick) else {
+                continue;
+            };
+            let peer_delta = ag.apparent_state - prev_s;
+            if peer_delta < 0.025 {
                 continue;
             }
             let mut best_target: Option<(usize, f32)> = None;
@@ -749,7 +791,7 @@ impl MacroHumanMind {
                 verb: ag.last_verb,
                 param_bucket,
             };
-            let prior_boost = (0.03 * plasticity * ag.apparent_state).clamp(0.01, 0.04);
+            let prior_boost = (peer_delta * 0.45 * plasticity).clamp(0.02, 0.14);
             if self.find_model_exact_idx(key).is_none() {
                 let idx = self.models.len();
                 self.models.push(CausalEntry {
@@ -759,13 +801,13 @@ impl MacroHumanMind {
                     delayed_bonus: 0.0,
                     pred_next_self_proto: next_self_proto,
                     pred_closer: 0.0,
-                    uncertainty: 0.90,
+                    uncertainty: 0.82,
                     uses: 0,
-                    freshness: 0.40 + 0.25 * plasticity,
+                    freshness: 0.45 + 0.25 * plasticity,
                 });
                 self.index_insert_model(idx);
                 self.social_priors_seeded += 1;
-                break; // at most 1 gentle social prior seeded per tick
+                break; // at most 1 delta-grounded social prior seeded per tick
             }
         }
     }
@@ -941,7 +983,11 @@ impl UniversalMind for MacroHumanMind {
         // Classify all currently visible entities AND resolve contact twins in a single pass.
         self.entity_concepts_buf.clear();
         self.entity_twin_buf.clear();
+        let track_peers = self.config.enable_social_obs;
         for e in &obs.entities {
+            if track_peers && e.is_agent && e.identity != 0 {
+                self.record_peer_snapshot(e.identity, e.apparent_state, obs.tick);
+            }
             self.salience.observe_entity_bg(&e.features);
             let (cid, twin_id) =
                 self.concepts
@@ -952,9 +998,11 @@ impl UniversalMind for MacroHumanMind {
 
         let needs = Self::need_weights(obs);
         let comfort = obs.feelings.comfort;
+        let min_vital = obs.homeostasis[0].min(obs.homeostasis[1]).min(obs.homeostasis[2]);
 
         // --- SYSTEM 1: "Second Nature" Crystallized Habits ---
         // Fires automatically when a strong habit matches, surprise is low, and comfort isn't in acute crisis.
+        // When any vital drops below 0.40, only allow habits whose model predicts positive need-aligned relief.
         let mut chosen_idx: Option<usize> = None;
 
         if self.config.enable_habits
@@ -963,6 +1011,7 @@ impl UniversalMind for MacroHumanMind {
             && comfort > 0.25
         {
             let mut best_habit: Option<(usize, f32)> = None;
+            let need_check = min_vital < 0.40;
             for h in &self.habits {
                 if h.strength <= 0.52 {
                     continue;
@@ -983,6 +1032,25 @@ impl UniversalMind for MacroHumanMind {
                         .and_then(|s| self.entity_concepts_buf.get(s as usize).copied())
                         .unwrap_or(0);
                     if h.target_concept == t_cid {
+                        if need_check {
+                            let h_key = ModelKey {
+                                self_proto,
+                                target_concept: t_cid,
+                                verb: opt.verb,
+                                param_bucket: pb,
+                            };
+                            let relieves_need = self
+                                .lookup_model(h_key)
+                                .map(|(m, _)| {
+                                    Self::value_of_delta(m.pred_homeo_delta, m.pred_social_delta, needs)
+                                        + m.delayed_bonus * 0.55
+                                        > 0.02
+                                })
+                                .unwrap_or(false);
+                            if !relieves_need {
+                                continue;
+                            }
+                        }
                         let tie = ((mix64(rng_seed ^ (oi as u64).wrapping_mul(31)) >> 48) as f32)
                             * (1.0 / 65536.0)
                             * 0.02;
@@ -1346,5 +1414,14 @@ impl UniversalMind for MacroHumanMind {
 
     fn audit_face_valence(&self, identity: u64) -> Option<f32> {
         self.face_model(identity).map(|f| f.valence)
+    }
+
+    fn audit_faces(&self, out: &mut Vec<(u64, f32)>) {
+        out.clear();
+        for f in &self.faces {
+            if f.identity != 0 {
+                out.push((f.identity, f.valence));
+            }
+        }
     }
 }
