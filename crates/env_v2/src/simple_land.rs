@@ -684,9 +684,15 @@ impl SimpleLand {
             let Some(at) = self.things[place].iter().position(|t| t.handle == handle) else { continue };
             let old = self.things[place].remove(at);
             let first = self.people[who[0]].id;
+            // Who has free hands on it when it opens has some of what comes out in them. The rest
+            // falls on the ground.
+            let mut free = who.iter().filter(|&&i| self.people[i].holds.is_none()).copied().collect::<Vec<_>>().into_iter();
             for _ in 0..many {
                 let new = self.new_thing(inside, old.left, first);
-                self.lay_down(place, new);
+                match free.next() {
+                    Some(i) => self.people[i].holds = Some(new),
+                    None => self.lay_down(place, new),
+                }
             }
             for &i in who {
                 self.note(i, WORK_ON, first, Some(kind), Some(inside), who.len() as f32, old.made_by);

@@ -64,6 +64,7 @@ Only how strongly they are felt, and that is inherited (`InheritedNature`): `cur
 - Six places in a ring, and six things that are there by nature: one or two feed a little as they are, one has to be opened first, one holds much and opens only when several people work on it in the same moment, two are only good for something else. Which is which, and how they look, differs in every world. So do 17 other numbers.
 - Two things put together always give the same third, or do not hold. Some of what is made stays in its place and helps with whatever is put to it. Some takes several people to finish. There is no last step.
 - What is made stays until it wears out. Anybody can use it.
+- Who has free hands on a thing when it opens has some of what comes out in them. The rest falls on the ground, for anybody.
 - Look-alikes tend to be good for the same. How much, differs.
 
 ### What a body can do
@@ -94,5 +95,5 @@ Inherited as strengths: `curiosity`, `whim`, `patience` (how much later moments 
 - One sees what others do, to what, and how well they look.
 - One notices how many others are busy with the same thing, and who is just beginning with something.
 - One puts oneself in another's place: what they hold is felt like what one holds oneself.
-- A head holds 40 memories of each deed, and a deed is judged by how the next four moments go and how life looks from there.
+- A head holds 40 memories of each deed. The five most like this moment come to mind. And a deed is judged by how the next four moments go and how life looks from there.
 - The first 40 people come as grown-ups who know nothing, at peace and well fed.

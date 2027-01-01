@@ -63,7 +63,11 @@ fn a_big_thing_opens_only_when_enough_people_are_at_it_in_the_same_moment() {
         assert!(does(&mut l, i, WORK_ON, kind(2)));
     }
     l.finish_tick();
-    assert!(l.things[0].iter().all(|t| t.kind == inside) && l.things[0].len() >= 2);
+    // Those who opened it have some of it in their hands, and nobody else does.
+    for (i, p) in l.people.iter().enumerate() {
+        assert_eq!(p.holds.as_ref().map(|t| t.kind), (i < hands && i < l.kinds[2].inside.unwrap().1 as usize).then_some(inside));
+    }
+    assert!(l.things[0].iter().all(|t| t.kind == inside));
 }
 
 #[test]

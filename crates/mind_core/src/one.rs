@@ -39,6 +39,8 @@ const ROOM: usize = 40;
 const NEXT: usize = 3;
 /// So many moments go by before one judges what was done.
 const AWHILE: usize = 4;
+/// So many memories come to mind at once: the ones most like this moment.
+const FEW: usize = 5;
 /// How much "nothing known" weighs against what is remembered.
 const UNKNOWN: f32 = 0.15;
 
@@ -152,11 +154,6 @@ pub struct OneMind {
     no_weights: [f32; ENTITY_FEAT_DIM],
 }
 
-/// How finely moments are told apart: the more one remembers of a deed, the finer.
-fn fine(memories: usize) -> f32 {
-    1.0 + 0.1 * memories as f32
-}
-
 fn unlike(a: &[f32; PARTS], b: &[f32; PARTS], matters: &[f32; PARTS]) -> f32 {
     let mut sum = [0.0f32; 8];
     for ((a, b), m) in a.chunks_exact(8).zip(b.chunks_exact(8)).zip(matters.chunks_exact(8)) {
@@ -245,22 +242,37 @@ impl OneMind {
         if self.lacks.knowing_who { 0 } else { e.identity }
     }
 
-    fn guess(&self, m: &Moment) -> Guess {
+    /// The few memories of this deed that are most like this moment, and how unlike they are.
+    fn recall(&self, m: &Moment) -> ([(usize, f32); FEW], usize) {
         let d = &self.deeds[m.deed];
-        let mut g = Guess { off: f32::MAX, ..Guess::default() };
-        let (mut sum, mut all) = (UNKNOWN * self.usual, UNKNOWN);
-        let fine = fine(d.memories.len());
+        let (mut few, mut n) = ([(0, f32::MAX); FEW], 0);
         for (k, old) in d.memories.iter().enumerate() {
             let off = unlike(&m.parts, &old.was.parts, &d.matters) + if old.was.who != m.who { d.matters[WHO] } else { 0.0 };
-            if off < g.off {
-                (g.off, g.nearest) = (off, k);
+            if n == FEW && off >= few[FEW - 1].1 {
+                continue;
             }
-            if fine * off < 12.0 {
-                let like = (-fine * off).exp() * old.times.min(9.0).sqrt();
-                sum += like * old.worth;
-                g.seen += like * old.was.parts[SEEN];
-                all += like;
+            let mut at = n.min(FEW - 1);
+            while at > 0 && few[at - 1].1 > off {
+                few[at] = few[at - 1];
+                at -= 1;
             }
+            few[at] = (k, off);
+            n = (n + 1).min(FEW);
+        }
+        (few, n)
+    }
+
+    fn guess(&self, m: &Moment) -> Guess {
+        let d = &self.deeds[m.deed];
+        let (few, n) = self.recall(m);
+        let mut g = Guess { off: few[0].1, nearest: few[0].0, ..Guess::default() };
+        let (mut sum, mut all) = (UNKNOWN * self.usual, UNKNOWN);
+        for &(k, off) in &few[..n] {
+            let old = &d.memories[k];
+            let like = (-off).exp() * old.times.min(9.0).sqrt();
+            sum += like * old.worth;
+            g.seen += like * old.was.parts[SEEN];
+            all += like;
         }
         g.worth = sum / all;
         g.known = 1.0 - UNKNOWN / all;
@@ -273,24 +285,22 @@ impl OneMind {
         let fast = self.nature.learning;
         self.off += 0.02 * (err * err - self.off);
         let (now, usual_off) = (self.now, self.off.max(1e-6));
+        let (few, n) = self.recall(&was);
         let d = &mut self.deeds[was.deed];
-        if d.memories.len() > 2 {
+        if n > 2 {
             let mut pull = [0.0f32; PARTS];
             let mut all = UNKNOWN;
-            let fine = fine(d.memories.len());
-            for old in &d.memories {
+            for &(k, off) in &few[..n] {
+                let old = &d.memories[k];
                 let other = old.was.who != was.who;
-                let off = unlike(&was.parts, &old.was.parts, &d.matters) + if other { d.matters[WHO] } else { 0.0 };
-                if fine * off < 12.0 {
-                    let like = (-fine * off).exp() * old.times.min(9.0).sqrt();
-                    all += like;
-                    let wrong = like * (old.worth - guess.worth);
-                    for k in 0..PARTS {
-                        let d = was.parts[k] - old.was.parts[k];
-                        pull[k] -= wrong * d * d;
-                    }
-                    pull[WHO] -= wrong * f32::from(other);
+                let like = (-off).exp() * old.times.min(9.0).sqrt();
+                all += like;
+                let wrong = like * (old.worth - guess.worth);
+                for k in 0..PARTS {
+                    let d = was.parts[k] - old.was.parts[k];
+                    pull[k] -= wrong * d * d;
                 }
+                pull[WHO] -= wrong * f32::from(other);
             }
             for k in 0..PARTS {
                 // The same step for a deed that moves much and one that moves little.

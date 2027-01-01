@@ -662,3 +662,21 @@ cargo run --release -p sim_runner -- --suite people --worlds 60 --first 6000 --o
 
 **Seen on the way, not claimed:** in most of these worlds the pull to go along gets stronger over the generations.
 
+## Question B, round 2 of 2
+
+**Two changes, each for a reason found in round 1:**
+
+| Found | So |
+|---|---|
+| Who helps gets no more than who stands by | Nature: who has free hands on a thing when it opens has some of it in them. Helping now brings a hungry person +0.083 against +0.028 for standing by. Nobody is told |
+| They sensed that, but about 20 times too faintly: one memory of opening something together drowned among dozens of useless tries | Mind: only the five memories most like this moment come to mind, and no longer all of them |
+
+**On worlds 0-23:** they join less where nothing comes of it (14% instead of 23%), and have learned when it is worth it in 4 of 24 worlds instead of none. Without any inborn pull, enough people are at a big thing together beyond chance in 15 of 24 worlds (7 before): that is learned.
+
+**Claims: the same three with the same measures,** on fresh worlds 6100-6159. We expect all three to fail again: the first because it is learned in too few worlds, the second because whoever lives nearby is who one works with, the third because customs are rare. After this run we stop with this question, whatever it shows.
+
+```bash
+cargo run --release -p sim_runner -- --suite people --worlds 60 --first 6100 --only Full,Random,Alone,NoKnowingWho,NoFollowing --out people_b2.csv
+cargo run --release -p sim_runner -- --suite people --worlds 60 --first 6100 --only Full --customs
+```
+
