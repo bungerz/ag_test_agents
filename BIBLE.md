@@ -31,7 +31,7 @@ Give them only four things:
 > If **no**, leave it out. If unsure, pause and ask.
 
 **Automated Enforcement:**
-`crates/sim_runner/src/main.rs::first_rule_static_audit_zero_social_code` scans all `.rs` files in `crates/world_core/src` and `crates/mind_core/src` (including comments) for forbidden social/civilization identifiers:
+`crates/sim_runner/src/main.rs::first_rule_static_audit_zero_social_code` scans all `.rs` files in `crates/world_core/src`, `crates/mind_core/src`, `crates/env_v2/src` and `crates/macro_sketch/src` (including comments) for forbidden social/civilization identifiers:
 `group_id`, `tribe`, `leader`, `owner`, `property`, `trade`, `currency`, `reputation`, `law`, `vote`, `recipe`, `tech_tree`, `building_type`, `profession`.
 
 *(Note: copying an action you watch someone do, or remembering which face was nearby when you got hurt, are general learning abilities — never rules about who to obey, who is a friend, or how to share.)*
@@ -88,6 +88,7 @@ Zero external dependencies (`no_std`-style pure Rust, fast single-core execution
 | **`crates/mind_core`** | World-agnostic `AutonomousMind` trait, blank-at-birth `GrowingIdeaMind` (causal memory, 1–4 hop backward chaining, delayed credit, rest chunking, forgetting, face memory, social copying), plus `SimpleReflexMind` and `RandomMind` baselines. | **Zero dependency on `world_core`.** Only sees `Perception` and emits `Action`. |
 | **`crates/mind_core/src/v2`** | The mind now being developed: `MacroHumanMind`, one blank mind for any world. It gets unnamed features, a list of possible actions and its own feelings; it forms its own kinds of thing and situations, learns what each deed brings (`results.rs`), watches others (`watching.rs`) and weighs all it knows side by side (`scales.rs`). Skills (`routines.rs`) are built but switched off. | Zero dependency on `world_core` and on the Phase 1 ideas. Nothing tells it what a feature or an action means. |
 | **`crates/env_v2`** | Worlds for the v2 mind: an adapter to the wilderness of `world_core`, and small test rooms (alien world, arena, crisis, World 5, migration). | What the test rooms contain was placed there by us, so it never counts as something people made. |
+| **`crates/macro_sketch`** | The whole idea in a rough model, in seasons and generations (see `SKETCH.md`). | No dependencies. What it gives its people ready-made is not shown to be learnable. |
 | **`crates/sim_runner`** | Zero-allocation sensory-motor bridge (`VIEW_RADIUS = 4`, `HEAR_RADIUS = 6`), deterministic multi-world/multi-seed experiment suites, speed benchmark, and First Rule static audit. | Only place allowed to inspect hidden audit provenance for reporting. |
 
 ### Performance Budget
@@ -98,7 +99,7 @@ Zero external dependencies (`no_std`-style pure Rust, fast single-core execution
 Run from repo root (`/home/antigravity/bungerz/ag_test_agents`):
 
 ```bash
-# All unit, physics, mind & First Rule static audit tests (currently 113/113)
+# All unit, physics, mind & First Rule static audit tests (currently 117/117)
 cargo test --workspace
 
 # Speed gate + Layer 1 (10 worlds x 3 minds)

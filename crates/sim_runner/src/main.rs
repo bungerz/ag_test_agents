@@ -1675,6 +1675,7 @@ mod tests {
         scan_dir(&manifest_dir.join("../world_core/src"), &mut hits);
         scan_dir(&manifest_dir.join("../mind_core/src"), &mut hits);
         scan_dir(&manifest_dir.join("../env_v2/src"), &mut hits);
+        scan_dir(&manifest_dir.join("../macro_sketch/src"), &mut hits);
         assert!(
             hits.is_empty(),
             "First Rule violation(s) found:\n{}",

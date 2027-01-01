@@ -5,6 +5,7 @@ members = [
     "crates/mind_core",
     "crates/env_v2",
     "crates/sim_runner",
+    "crates/macro_sketch",
 ]
 
 [profile.release]

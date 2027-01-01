@@ -11,6 +11,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "macro_sketch"
+version = "0.1.0"
+
+[[package]]
 name = "mind_core"
 version = "0.1.0"
 
