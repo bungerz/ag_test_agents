@@ -92,6 +92,7 @@ pub struct ArenaMultiGenSummary {
     pub coop_gen1_plus: u64,
     pub mean_gen1_surv: f64,
     pub social_priors_seeded: u64,
+    pub social_routines_seeded: u64,
     pub habit_fire_frac: f64,
 }
 
@@ -102,6 +103,7 @@ pub struct WildernessMultiGenSummary {
     pub total_births: u64,
     pub max_generation: u32,
     pub social_priors_seeded: u64,
+    pub social_routines_seeded: u64,
     pub mean_habits: f64,
     pub habit_fire_frac: f64,
     pub routine_fires: u64,
@@ -645,6 +647,7 @@ fn run_arena_multigen_suite(n_seeds: usize) -> Vec<ArenaMultiGenSummary> {
         let mut gen1_surv_sum = 0u64;
         let mut gen1_count = 0u64;
         let mut social_priors = 0u64;
+        let mut social_routines = 0u64;
         let mut h_fires = 0u64;
         let mut d_fires = 0u64;
 
@@ -705,6 +708,7 @@ fn run_arena_multigen_suite(n_seeds: usize) -> Vec<ArenaMultiGenSummary> {
                     if slot_alive_prev[si] {
                         let tel = minds[si].telemetry();
                         social_priors += tel.social_priors_seeded;
+                        social_routines += tel.social_routines_seeded;
                         h_fires += tel.habit_fires;
                         d_fires += tel.deliberate_fires;
                         if slot_gen[si] >= 1 {
@@ -732,6 +736,7 @@ fn run_arena_multigen_suite(n_seeds: usize) -> Vec<ArenaMultiGenSummary> {
                     } else if slot_alive_prev[i] {
                         let tel = minds[i].telemetry();
                         social_priors += tel.social_priors_seeded;
+                        social_routines += tel.social_routines_seeded;
                         h_fires += tel.habit_fires;
                         d_fires += tel.deliberate_fires;
                         if slot_gen[i] >= 1 {
@@ -758,6 +763,7 @@ fn run_arena_multigen_suite(n_seeds: usize) -> Vec<ArenaMultiGenSummary> {
                 if slot_alive_prev[i] {
                     let tel = minds[i].telemetry();
                     social_priors += tel.social_priors_seeded;
+                    social_routines += tel.social_routines_seeded;
                     h_fires += tel.habit_fires;
                     d_fires += tel.deliberate_fires;
                     if slot_gen[i] >= 1 {
@@ -782,6 +788,7 @@ fn run_arena_multigen_suite(n_seeds: usize) -> Vec<ArenaMultiGenSummary> {
                 0.0
             },
             social_priors_seeded: social_priors,
+            social_routines_seeded: social_routines,
             habit_fire_frac: if h_fires + d_fires > 0 {
                 h_fires as f64 / (h_fires + d_fires) as f64
             } else {
@@ -821,6 +828,7 @@ fn run_wilderness_multigen_suite() -> Vec<WildernessMultiGenSummary> {
         let mut total_births = 0u64;
         let mut max_generation = 0u32;
         let mut social_priors = 0u64;
+        let mut social_routines = 0u64;
         let mut habits_sum = 0.0f64;
         let mut minds_harvested = 0u64;
         let mut h_fires = 0u64;
@@ -899,6 +907,7 @@ fn run_wilderness_multigen_suite() -> Vec<WildernessMultiGenSummary> {
                     if slot_alive_prev[si] {
                         let tel = minds[si].telemetry();
                         social_priors += tel.social_priors_seeded;
+                        social_routines += tel.social_routines_seeded;
                         habits_sum += tel.habits_active as f64;
                         h_fires += tel.habit_fires;
                         r_fires += tel.routine_fires;
@@ -921,6 +930,7 @@ fn run_wilderness_multigen_suite() -> Vec<WildernessMultiGenSummary> {
                     } else if slot_alive_prev[i] {
                         let tel = minds[i].telemetry();
                         social_priors += tel.social_priors_seeded;
+                        social_routines += tel.social_routines_seeded;
                         habits_sum += tel.habits_active as f64;
                         h_fires += tel.habit_fires;
                         r_fires += tel.routine_fires;
@@ -944,6 +954,7 @@ fn run_wilderness_multigen_suite() -> Vec<WildernessMultiGenSummary> {
                 if slot_alive_prev[i] {
                     let tel = minds[i].telemetry();
                     social_priors += tel.social_priors_seeded;
+                    social_routines += tel.social_routines_seeded;
                     habits_sum += tel.habits_active as f64;
                     h_fires += tel.habit_fires;
                     r_fires += tel.routine_fires;
@@ -959,6 +970,7 @@ fn run_wilderness_multigen_suite() -> Vec<WildernessMultiGenSummary> {
             total_births,
             max_generation,
             social_priors_seeded: social_priors,
+            social_routines_seeded: social_routines,
             mean_habits: habits_sum / minds_harvested.max(1) as f64,
             habit_fire_frac: if h_fires + d_fires > 0 {
                 h_fires as f64 / (h_fires + d_fires) as f64
@@ -1216,7 +1228,7 @@ pub fn print_v2_multigen_summary(
     );
     for c in arena_mg {
         println!(
-            "  {:<15}: persisted={}/{} end_pop={:.1} | births={} max_gen={} | coop={} (gen1+={}) | gen1_surv={:.1}t | priors={} | habit_rate={:.1}%",
+            "  {:<15}: persisted={}/{} end_pop={:.1} | births={} max_gen={} | coop={} (gen1+={}) | gen1_surv={:.1}t | priors={} s_rout={} | habit_rate={:.1}%",
             c.name,
             c.persisted_seeds,
             seeds,
@@ -1227,6 +1239,7 @@ pub fn print_v2_multigen_summary(
             c.coop_gen1_plus,
             c.mean_gen1_surv,
             c.social_priors_seeded,
+            c.social_routines_seeded,
             c.habit_fire_frac * 100.0
         );
     }
@@ -1234,12 +1247,13 @@ pub fn print_v2_multigen_summary(
     println!("\n--- PHASE 2.2: WORLD 1 MULTI-GEN WILDERNESS (10 presets, 3600t) ---");
     for c in wild_mg {
         println!(
-            "  {:<15}: persisted={}/10 | births={} max_gen={} | priors={} | habits={:.1} habit_rate={:.1}% rout={} | speed={:.2} us/at",
+            "  {:<15}: persisted={}/10 | births={} max_gen={} | priors={} s_rout={} | habits={:.1} habit_rate={:.1}% rout={} | speed={:.2} us/at",
             c.name,
             c.persisted_worlds,
             c.total_births,
             c.max_generation,
             c.social_priors_seeded,
+            c.social_routines_seeded,
             c.mean_habits,
             c.habit_fire_frac * 100.0,
             c.routine_fires,

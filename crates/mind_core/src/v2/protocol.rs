@@ -84,6 +84,7 @@ pub struct UniversalMindTelemetry {
     pub routine_fires: u64,
     pub deliberate_fires: u64,
     pub social_priors_seeded: u64,
+    pub social_routines_seeded: u64,
     pub surprise_ema: f32,
     pub top_salient_dims: [usize; 3],
     pub forgotten_total: u64,
@@ -101,6 +102,14 @@ pub trait UniversalMind: Send {
     fn salience_weights(&self) -> &[f32; ENTITY_FEAT_DIM];
     /// Read-only stored valence for a distinguishable entity identity (never used as hidden leak).
     fn audit_face_valence(&self, _identity: u64) -> Option<f32> {
+        None
+    }
+    /// Read-only stored observed competence for a distinguishable entity identity.
+    fn audit_face_competence(&self, _identity: u64) -> Option<f32> {
+        None
+    }
+    /// Read-only stored signal reliability for a distinguishable entity identity.
+    fn audit_face_signal_reliability(&self, _identity: u64) -> Option<f32> {
         None
     }
     /// Read-only dump of all active `(identity, valence)` face memories for replay export.

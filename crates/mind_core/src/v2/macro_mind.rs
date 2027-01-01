@@ -134,8 +134,23 @@ struct FaceModel {
     valence: f32,
     expected_harm_prob: f32,
     expected_help_prob: f32,
+    /// EMA of visible vitality gains when watching this individual act.
+    observed_competence: f32,
+    /// EMA of whether this individual's vocalizations preceded positive vs painful outcomes.
+    signal_reliability: f32,
+    signal_obs: u16,
     encounters: u16,
     last_seen_tick: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct PeerObsSlot {
+    id: u64,
+    state: f32,
+    tick: u64,
+    prev_step: RoutineStep,
+    prev_step_valid: bool,
+    prev_self_proto: u16,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -181,6 +196,7 @@ pub struct MacroHumanMind {
     self_val_cache: [(u32, u16, f32); SELF_VAL_CACHE_CAP],
     val_cache_gen: u32,
     habits: Vec<HabitEntry>,
+    strong_habit_verb_mask: u32,
     routines: Vec<RoutineChunk>,
     has_ready_routine: bool,
     active_routine_idx: Option<usize>,
@@ -198,11 +214,15 @@ pub struct MacroHumanMind {
     /// Direct-indexed O(1) self-loop counts `[verb & 15][param_bucket & 15]` for targetless actions.
     self_loop_counts: [[u8; 16]; 16],
     faces: [FaceModel; MAX_FACES],
-    /// Recent visible peer apparent_state snapshots `(identity, state, tick)` for delta-grounded learning.
-    peer_prev_state: [(u64, f32, u64); 8],
-    peer_prev_pos: usize,
+    /// Recent visible vocalizing individuals `(identity, tick)` for per-speaker signal reliability.
+    recent_speakers: [(u64, u64); 4],
+    recent_speaker_pos: usize,
+    /// Recent visible peer snapshots (state + last visible step) for delta-grounded 1-2 step observation.
+    peer_obs: [PeerObsSlot; 8],
+    peer_obs_pos: usize,
     episodes: [Episode; MAX_EPISODES],
     episode_pos: usize,
+    episode_verb_mask: u32,
     has_episodes: bool,
     trace: [TraceStep; TRACE_LEN],
     trace_pos: usize,
@@ -226,6 +246,7 @@ pub struct MacroHumanMind {
     routine_fires: u64,
     deliberate_fires: u64,
     social_priors_seeded: u64,
+    social_routines_seeded: u64,
     forgotten_models_habits: u64,
     ticks_since_decay: u32,
     /// Scratch buffers reused across ticks (zero steady-state allocs).
@@ -257,6 +278,7 @@ impl MacroHumanMind {
             self_val_cache: [(0, 0, 0.0); SELF_VAL_CACHE_CAP],
             val_cache_gen: 0,
             habits: Vec::with_capacity(MAX_HABITS),
+            strong_habit_verb_mask: 0,
             routines: Vec::with_capacity(MAX_ROUTINES),
             has_ready_routine: false,
             active_routine_idx: None,
@@ -273,10 +295,13 @@ impl MacroHumanMind {
             cue_gate: [0.0; CUE_DIM],
             self_loop_counts: [[0; 16]; 16],
             faces: [FaceModel::default(); MAX_FACES],
-            peer_prev_state: [(0, 0.0, 0); 8],
-            peer_prev_pos: 0,
+            recent_speakers: [(0, 0); 4],
+            recent_speaker_pos: 0,
+            peer_obs: [PeerObsSlot::default(); 8],
+            peer_obs_pos: 0,
             episodes: [Episode::default(); MAX_EPISODES],
             episode_pos: 0,
+            episode_verb_mask: 0,
             has_episodes: false,
             trace: [TraceStep::default(); TRACE_LEN],
             trace_pos: 0,
@@ -298,6 +323,7 @@ impl MacroHumanMind {
             routine_fires: 0,
             deliberate_fires: 0,
             social_priors_seeded: 0,
+            social_routines_seeded: 0,
             forgotten_models_habits: 0,
             ticks_since_decay: 0,
             entity_concepts_buf: Vec::with_capacity(32),
@@ -312,10 +338,14 @@ impl MacroHumanMind {
         let w = obs.homeostasis[1];
         let i = obs.homeostasis[2];
         let s = obs.homeostasis[3];
-        let we = (1.0 - e).powf(1.3) * 2.4 + 0.25;
-        let ww = (1.0 - w).powf(1.3) * 2.1 + 0.15;
-        let wi = (1.0 - i).powf(1.4) * 2.6 + 0.25;
-        let ws = (1.0 - s).powf(1.5) * 0.7;
+        let de = (1.0 - e).max(0.0);
+        let dw = (1.0 - w).max(0.0);
+        let di = (1.0 - i).max(0.0);
+        let ds = (1.0 - s).max(0.0);
+        let we = de.powf(1.3) * 2.4 + 0.25;
+        let ww = dw.powf(1.3) * 2.1 + 0.15;
+        let wi = di.powf(1.4) * 2.6 + 0.25;
+        let ws = (ds * ds.sqrt()) * 0.7;
         let bodily_ok = ((e - 0.50) * 2.2).clamp(0.0, 1.0)
             * ((w - 0.45) * 2.2).clamp(0.0, 1.0)
             * ((i - 0.65) * 3.0).clamp(0.0, 1.0);
@@ -343,6 +373,30 @@ impl MacroHumanMind {
             return None;
         }
         self.faces.iter().find(|f| f.identity == identity)
+    }
+
+    fn face_slot_mut(&mut self, identity: u64, tick: u64) -> &mut FaceModel {
+        if let Some(pos) = self.faces.iter().position(|f| f.identity == identity) {
+            return &mut self.faces[pos];
+        }
+        let mut slot = 0usize;
+        let mut oldest = u64::MAX;
+        for (i, f) in self.faces.iter().enumerate() {
+            if f.identity == 0 {
+                slot = i;
+                break;
+            }
+            if f.last_seen_tick < oldest {
+                oldest = f.last_seen_tick;
+                slot = i;
+            }
+        }
+        self.faces[slot] = FaceModel {
+            identity,
+            last_seen_tick: tick,
+            ..FaceModel::default()
+        };
+        &mut self.faces[slot]
     }
 
     fn record_face_contact(&mut self, identity: u64, tick: u64, delta_v: f32, is_harm: bool, is_help: bool) -> f32 {
@@ -373,27 +427,54 @@ impl MacroHumanMind {
             return expectation_violation;
         }
 
-        let mut slot = 0usize;
-        let mut oldest = u64::MAX;
-        for (i, f) in self.faces.iter().enumerate() {
-            if f.identity == 0 {
-                slot = i;
-                break;
-            }
-            if f.last_seen_tick < oldest {
-                oldest = f.last_seen_tick;
-                slot = i;
+        let f = self.face_slot_mut(identity, tick);
+        f.valence = (delta_v * 0.5).clamp(-1.0, 1.0);
+        f.expected_harm_prob = if is_harm { 0.45 } else { 0.0 };
+        f.expected_help_prob = if is_help { 0.45 } else { 0.0 };
+        f.encounters = 1;
+        f.last_seen_tick = tick;
+        0.0
+    }
+
+    fn record_face_competence(&mut self, identity: u64, tick: u64, peer_delta: f32) {
+        if !self.config.enable_face_models || identity == 0 || peer_delta.abs() < 0.02 {
+            return;
+        }
+        let target = (peer_delta * 2.5).clamp(-1.0, 1.0);
+        let f = self.face_slot_mut(identity, tick);
+        let alpha = if f.encounters == 0 { 0.40 } else { 0.28 };
+        f.observed_competence =
+            (f.observed_competence * (1.0 - alpha) + target * alpha).clamp(-1.0, 1.0);
+        f.encounters = f.encounters.saturating_add(1);
+        f.last_seen_tick = tick;
+    }
+
+    fn record_face_signal_outcome(&mut self, identity: u64, tick: u64, outcome_val: f32) {
+        if !self.config.enable_face_models || identity == 0 || outcome_val.abs() < 0.06 {
+            return;
+        }
+        let target = outcome_val.clamp(-1.0, 1.0);
+        let f = self.face_slot_mut(identity, tick);
+        f.signal_obs = f.signal_obs.saturating_add(1);
+        let alpha = (1.0 / (f.signal_obs as f32 + 1.0)).clamp(0.18, 0.42);
+        f.signal_reliability =
+            (f.signal_reliability * (1.0 - alpha) + target * alpha).clamp(-1.0, 1.0);
+        f.last_seen_tick = tick;
+    }
+
+    #[inline]
+    fn record_recent_speaker(&mut self, identity: u64, tick: u64) {
+        if !self.config.enable_face_models || identity == 0 {
+            return;
+        }
+        for slot in &mut self.recent_speakers {
+            if slot.0 == identity {
+                slot.1 = tick;
+                return;
             }
         }
-        self.faces[slot] = FaceModel {
-            identity,
-            valence: (delta_v * 0.5).clamp(-1.0, 1.0),
-            expected_harm_prob: if is_harm { 0.45 } else { 0.0 },
-            expected_help_prob: if is_help { 0.45 } else { 0.0 },
-            encounters: 1,
-            last_seen_tick: tick,
-        };
-        0.0
+        self.recent_speakers[self.recent_speaker_pos] = (identity, tick);
+        self.recent_speaker_pos = (self.recent_speaker_pos + 1) & 3;
     }
 
     #[inline]
@@ -611,6 +692,9 @@ impl MacroHumanMind {
         verb: u8,
         needs: [f32; 5],
     ) -> (f32, f32) {
+        if (self.episode_verb_mask & (1u32 << (verb & 31))) == 0 {
+            return (0.0, 0.0);
+        }
         let band = dist_band(ent.dist_norm);
         let mut w_val = 0.0f32;
         let mut w_sum = 0.0f32;
@@ -630,6 +714,28 @@ impl MacroHumanMind {
         } else {
             (0.0, 0.0)
         }
+    }
+
+    #[inline]
+    fn refresh_episode_verb_mask(&mut self) {
+        let mut mask = 0u32;
+        for ep in &self.episodes {
+            if ep.valid {
+                mask |= 1u32 << (ep.verb & 31);
+            }
+        }
+        self.episode_verb_mask = mask;
+    }
+
+    #[inline]
+    fn refresh_strong_habit_mask(&mut self) {
+        let mut mask = 0u32;
+        for h in &self.habits {
+            if h.strength > 0.52 {
+                mask |= 1u32 << (h.verb & 31);
+            }
+        }
+        self.strong_habit_verb_mask = mask;
     }
 
     fn update_model(
@@ -735,26 +841,41 @@ impl MacroHumanMind {
                 && (key.target_concept != 0 || h.self_proto == key.self_proto)
         });
         if let Some(idx) = pos {
-            let h = &mut self.habits[idx];
-            if realized_val > 0.025 {
-                let gain = (realized_val * 0.45).clamp(0.04, 0.30);
-                h.strength = (h.strength + plasticity * gain).min(1.0);
-                h.rigidity = (h.rigidity + 0.07).min(3.0);
-                h.freshness = (h.freshness + 0.20).min(1.0);
-            } else if realized_val < -0.02 {
-                // Rigid adult habits resist unlearning until repeated surprises erode them.
-                let erode = (plasticity * 0.50 + (-realized_val).min(0.8) * 0.25) / (1.0 + h.rigidity);
-                h.strength = (h.strength - erode).max(0.0);
-                h.rigidity = (h.rigidity - plasticity * 0.35).max(0.0);
-                if h.strength <= 0.02 {
-                    self.habits.swap_remove(idx);
-                    self.forgotten_models_habits += 1;
+            let mut need_refresh = false;
+            {
+                let h = &mut self.habits[idx];
+                if realized_val > 0.025 {
+                    let gain = (realized_val * 0.45).clamp(0.04, 0.30);
+                    h.strength = (h.strength + plasticity * gain).min(1.0);
+                    h.rigidity = (h.rigidity + 0.07).min(3.0);
+                    h.freshness = (h.freshness + 0.20).min(1.0);
+                    if h.strength > 0.52 {
+                        self.strong_habit_verb_mask |= 1u32 << (h.verb & 31);
+                    }
+                } else if realized_val < -0.02 {
+                    // Rigid adult habits resist unlearning until repeated surprises erode them.
+                    let was_strong = h.strength > 0.52;
+                    let erode =
+                        (plasticity * 0.50 + (-realized_val).min(0.8) * 0.25) / (1.0 + h.rigidity);
+                    h.strength = (h.strength - erode).max(0.0);
+                    h.rigidity = (h.rigidity - plasticity * 0.35).max(0.0);
+                    if h.strength <= 0.02 {
+                        self.habits.swap_remove(idx);
+                        self.forgotten_models_habits += 1;
+                        need_refresh = was_strong;
+                    } else if was_strong && h.strength <= 0.52 {
+                        need_refresh = true;
+                    }
                 }
+            }
+            if need_refresh {
+                self.refresh_strong_habit_mask();
             }
             return;
         }
 
         if realized_val > 0.03 {
+            let mut evicted_strong = false;
             if self.habits.len() >= MAX_HABITS {
                 if let Some((worst, _)) = self
                     .habits
@@ -766,6 +887,7 @@ impl MacroHumanMind {
                             .unwrap_or(std::cmp::Ordering::Equal)
                     })
                 {
+                    evicted_strong = self.habits[worst].strength > 0.52;
                     self.habits.swap_remove(worst);
                     self.forgotten_models_habits += 1;
                 }
@@ -780,6 +902,9 @@ impl MacroHumanMind {
                 rigidity: 0.05,
                 freshness: 0.90,
             });
+            if evicted_strong {
+                self.refresh_strong_habit_mask();
+            }
         }
     }
 
@@ -1165,33 +1290,126 @@ impl MacroHumanMind {
         false
     }
 
-    #[inline]
-    fn record_peer_snapshot(&mut self, id: u64, state: f32, tick: u64) {
-        if id == 0 {
-            return;
+    fn infer_peer_step(&self, obs: &UniversalObservation, ag_idx: usize) -> Option<RoutineStep> {
+        let ag = obs.entities.get(ag_idx)?;
+        if !ag.is_agent || ag.last_verb == 255 {
+            return None;
         }
-        for slot in &mut self.peer_prev_state {
-            if slot.0 == id {
-                slot.1 = state;
-                slot.2 = tick;
-                return;
+        let mut best_target: Option<(usize, f32)> = None;
+        for (j, ent) in obs.entities.iter().enumerate() {
+            if j == ag_idx || ent.is_agent {
+                continue;
+            }
+            let dx = ent.dir[0] - ag.dir[0];
+            let dy = ent.dir[1] - ag.dir[1];
+            let d2 = dx * dx + dy * dy + (ent.dist_norm - ag.dist_norm).powi(2);
+            if d2 < 0.18 && best_target.map(|(_, bd)| d2 < bd).unwrap_or(true) {
+                best_target = Some((j, d2));
             }
         }
-        self.peer_prev_state[self.peer_prev_pos] = (id, state, tick);
-        self.peer_prev_pos = (self.peer_prev_pos + 1) & 7;
+        let (target_concept, param_bucket) = if ag.last_param != 0 && best_target.is_none() {
+            (0u16, ag.last_param & 0x0F)
+        } else if let Some((tj, _)) = best_target {
+            let cid = self
+                .concepts
+                .lookup_entity(&obs.entities[tj], &self.salience)
+                .unwrap_or(0);
+            (cid, ag.last_param & 0x0F)
+        } else {
+            (0u16, ag.last_param & 0x0F)
+        };
+        Some(RoutineStep {
+            target_concept,
+            verb: ag.last_verb,
+            param_bucket,
+        })
     }
 
     #[inline]
-    fn lookup_peer_prev_state(&self, id: u64, tick: u64) -> Option<f32> {
+    fn record_peer_snapshot(
+        &mut self,
+        id: u64,
+        state: f32,
+        tick: u64,
+        step_opt: Option<RoutineStep>,
+        self_proto: u16,
+    ) {
+        if id == 0 {
+            return;
+        }
+        for slot in &mut self.peer_obs {
+            if slot.id == id {
+                slot.state = state;
+                slot.tick = tick;
+                if let Some(st) = step_opt {
+                    slot.prev_step = st;
+                    slot.prev_step_valid = true;
+                    slot.prev_self_proto = self_proto;
+                }
+                return;
+            }
+        }
+        self.peer_obs[self.peer_obs_pos] = PeerObsSlot {
+            id,
+            state,
+            tick,
+            prev_step: step_opt.unwrap_or_default(),
+            prev_step_valid: step_opt.is_some(),
+            prev_self_proto: self_proto,
+        };
+        self.peer_obs_pos = (self.peer_obs_pos + 1) & 7;
+    }
+
+    #[inline]
+    fn lookup_peer_obs(&self, id: u64, tick: u64) -> Option<PeerObsSlot> {
         if id == 0 {
             return None;
         }
-        for slot in &self.peer_prev_state {
-            if slot.0 == id && tick.saturating_sub(slot.2) <= 2 {
-                return Some(slot.1);
+        for slot in &self.peer_obs {
+            if slot.id == id && tick.saturating_sub(slot.tick) <= 2 {
+                return Some(*slot);
             }
         }
         None
+    }
+
+    /// Seeds a tentative, unverified 2-step routine scaffold from watching a competent elder.
+    /// Capped strictly below the System 1 autopilot threshold (`<= 0.44`, `uses = 1`) so the
+    /// youth must personally test and verify the routine in reality before it becomes second nature.
+    fn seed_social_routine_scaffold(
+        &mut self,
+        trigger_sp: u16,
+        step0: RoutineStep,
+        step1: RoutineStep,
+        peer_delta: f32,
+        plasticity: f32,
+        comp_mult: f32,
+    ) -> bool {
+        if !self.config.enable_habits || !self.config.enable_routines || step0 == step1 {
+            return false;
+        }
+        let mut arr = [RoutineStep::default(); MAX_ROUTINE_STEPS];
+        arr[0] = step0;
+        arr[1] = step1;
+        if self.find_routine_idx(trigger_sp, &arr, 2).is_some() {
+            return false;
+        }
+        if self.routines.len() >= (MAX_ROUTINES * 3) / 4 {
+            return false;
+        }
+        let init_s = ((0.18 + peer_delta * 0.45) * plasticity * comp_mult).clamp(0.12, 0.44);
+        self.routines.push(RoutineChunk {
+            trigger_self_proto: trigger_sp,
+            steps: arr,
+            len: 2,
+            mean_payoff: peer_delta.clamp(0.05, 0.40),
+            strength: init_s,
+            rigidity: 0.04,
+            uses: 1,
+            freshness: (0.55 + 0.25 * plasticity).min(0.85),
+        });
+        self.social_routines_seeded += 1;
+        true
     }
 
     fn observe_other_agents(
@@ -1200,72 +1418,121 @@ impl MacroHumanMind {
         next_self_proto: u16,
         plasticity: f32,
     ) {
-        if !self.config.enable_social_obs
-            || plasticity < 0.35
-            || self.models.len() >= (MAX_MODELS * 3) / 4
-        {
+        let do_faces = self.config.enable_face_models;
+        let can_seed_social = self.config.enable_social_obs
+            && plasticity >= 0.35
+            && self.models.len() < (MAX_MODELS * 3) / 4;
+        if !do_faces && !can_seed_social {
             return;
         }
-        // Delta-grounded observation: only seed a tentative prior when a visible peer
-        // demonstrably improved its apparent vitality right after executing an observable verb.
+
+        let mut seeded_any = false;
+        // Delta-grounded observation: track visible peer competence and, for plastic youth,
+        // seed tentative 1-step & 2-step routine scaffolds from demonstrably improving peers.
         for (i, ag) in obs.entities.iter().enumerate() {
-            if !ag.is_agent || ag.identity == 0 || ag.last_verb == 255 {
+            if !ag.is_agent || ag.identity == 0 {
                 continue;
             }
-            let Some(prev_s) = self.lookup_peer_prev_state(ag.identity, obs.tick) else {
-                continue;
-            };
-            let peer_delta = ag.apparent_state - prev_s;
-            if peer_delta < 0.025 {
-                continue;
+            if do_faces && ag.last_signal[0] > 0.05 {
+                self.record_recent_speaker(ag.identity, obs.tick);
             }
-            let mut best_target: Option<(usize, f32)> = None;
-            for (j, ent) in obs.entities.iter().enumerate() {
-                if j == i || ent.is_agent {
-                    continue;
+            let curr_step = self.infer_peer_step(obs, i);
+            let prev_slot = self.lookup_peer_obs(ag.identity, obs.tick);
+            if let Some(ps) = prev_slot {
+                let peer_delta = ag.apparent_state - ps.state;
+                if do_faces && peer_delta.abs() >= 0.02 {
+                    self.record_face_competence(ag.identity, obs.tick, peer_delta);
                 }
-                let dx = ent.dir[0] - ag.dir[0];
-                let dy = ent.dir[1] - ag.dir[1];
-                let d2 = dx * dx + dy * dy + (ent.dist_norm - ag.dist_norm).powi(2);
-                if d2 < 0.18 && best_target.map(|(_, bd)| d2 < bd).unwrap_or(true) {
-                    best_target = Some((j, d2));
+                if can_seed_social && !seeded_any && peer_delta >= 0.025 {
+                    if let Some(step1) = curr_step {
+                        let comp = self
+                            .face_model(ag.identity)
+                            .map(|f| f.observed_competence)
+                            .unwrap_or(0.0);
+                        // Discount visibly declining/incompetent peers.
+                        if comp >= -0.10 {
+                            let comp_mult = (1.0 + comp.max(0.0) * 0.6).clamp(0.70, 1.50);
+                            let key1 = ModelKey {
+                                self_proto: next_self_proto,
+                                target_concept: step1.target_concept,
+                                verb: step1.verb,
+                                param_bucket: step1.param_bucket,
+                            };
+                            let prior_boost =
+                                (peer_delta * 0.45 * plasticity * comp_mult).clamp(0.02, 0.16);
+                            if self.find_model_exact_idx(key1).is_none() {
+                                let idx = self.models.len();
+                                self.models.push(CausalEntry {
+                                    key: key1,
+                                    pred_homeo_delta: [prior_boost, 0.0, 0.0, 0.0],
+                                    pred_social_delta: 0.0,
+                                    delayed_bonus: 0.0,
+                                    pred_next_self_proto: next_self_proto,
+                                    pred_closer: 0.0,
+                                    uncertainty: 0.82,
+                                    uses: 0,
+                                    freshness: 0.45 + 0.25 * plasticity,
+                                });
+                                self.index_insert_model(idx);
+                                self.social_priors_seeded += 1;
+                                seeded_any = true;
+                            }
+
+                            // Routine-level youth imitation: if we also witnessed the peer's preceding step,
+                            // seed a tentative 2-step routine scaffold + gentle step-0 curiosity prior.
+                            if ps.prev_step_valid && ps.prev_step != step1 {
+                                let trig = if ps.prev_step.target_concept == 0 {
+                                    ps.prev_self_proto
+                                } else {
+                                    0
+                                };
+                                let seeded_r = self.seed_social_routine_scaffold(
+                                    trig,
+                                    ps.prev_step,
+                                    step1,
+                                    peer_delta,
+                                    plasticity,
+                                    comp_mult,
+                                );
+                                if seeded_r {
+                                    seeded_any = true;
+                                    if self.models.len() < (MAX_MODELS * 3) / 4 {
+                                        let key0 = ModelKey {
+                                            self_proto: ps.prev_self_proto,
+                                            target_concept: ps.prev_step.target_concept,
+                                            verb: ps.prev_step.verb,
+                                            param_bucket: ps.prev_step.param_bucket,
+                                        };
+                                        if self.find_model_exact_idx(key0).is_none() {
+                                            let idx0 = self.models.len();
+                                            self.models.push(CausalEntry {
+                                                key: key0,
+                                                pred_homeo_delta: [0.0; 4],
+                                                pred_social_delta: 0.0,
+                                                delayed_bonus: (prior_boost * 0.8).clamp(0.02, 0.12),
+                                                pred_next_self_proto: next_self_proto,
+                                                pred_closer: 0.0,
+                                                uncertainty: 0.82,
+                                                uses: 0,
+                                                freshness: 0.45 + 0.20 * plasticity,
+                                            });
+                                            self.index_insert_model(idx0);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
-            let (target_concept, param_bucket) = if ag.last_param != 0 && best_target.is_none() {
-                (0u16, ag.last_param & 0x0F)
-            } else if let Some((tj, _)) = best_target {
-                let cid = self
-                    .concepts
-                    .lookup_entity(&obs.entities[tj], &self.salience)
-                    .unwrap_or(0);
-                (cid, ag.last_param & 0x0F)
-            } else {
-                (0u16, ag.last_param & 0x0F)
-            };
-            let key = ModelKey {
-                self_proto: next_self_proto,
-                target_concept,
-                verb: ag.last_verb,
-                param_bucket,
-            };
-            let prior_boost = (peer_delta * 0.45 * plasticity).clamp(0.02, 0.14);
-            if self.find_model_exact_idx(key).is_none() {
-                let idx = self.models.len();
-                self.models.push(CausalEntry {
-                    key,
-                    pred_homeo_delta: [prior_boost, 0.0, 0.0, 0.0],
-                    pred_social_delta: 0.0,
-                    delayed_bonus: 0.0,
-                    pred_next_self_proto: next_self_proto,
-                    pred_closer: 0.0,
-                    uncertainty: 0.82,
-                    uses: 0,
-                    freshness: 0.45 + 0.25 * plasticity,
-                });
-                self.index_insert_model(idx);
-                self.social_priors_seeded += 1;
-                break; // at most 1 delta-grounded social prior seeded per tick
-            }
+            // Record current visible step & state for the next tick's 2-step sequence observation.
+            self.record_peer_snapshot(
+                ag.identity,
+                ag.apparent_state,
+                obs.tick,
+                curr_step,
+                next_self_proto,
+            );
         }
     }
 
@@ -1320,6 +1587,11 @@ impl MacroHumanMind {
             for st in &mut self.cue_stats {
                 if st.target_concept == old_id {
                     st.target_concept = keep_id;
+                }
+            }
+            for po in &mut self.peer_obs {
+                if po.prev_step_valid && po.prev_step.target_concept == old_id {
+                    po.prev_step.target_concept = keep_id;
                 }
             }
             if self.prev_key.target_concept == old_id {
@@ -1386,6 +1658,7 @@ impl MacroHumanMind {
             }
             i += 1;
         }
+        self.refresh_strong_habit_mask();
 
         // Deduplicate routines sharing identical step sequence after remap.
         let mut i = 0usize;
@@ -1408,6 +1681,7 @@ impl MacroHumanMind {
             }
             i += 1;
         }
+        self.refresh_ready_routine_flag();
 
         // Deduplicate cue stats after remap.
         let mut i = 0usize;
@@ -1464,7 +1738,10 @@ impl MacroHumanMind {
         }
         let bh = self.habits.len();
         self.habits.retain(|h| h.freshness > 0.02 && h.strength > 0.02);
-        self.forgotten_models_habits += (bh - self.habits.len()) as u64;
+        if self.habits.len() != bh {
+            self.forgotten_models_habits += (bh - self.habits.len()) as u64;
+            self.refresh_strong_habit_mask();
+        }
 
         for r in &mut self.routines {
             let rate = 0.013 / (1.0 + r.rigidity * 0.8);
@@ -1495,6 +1772,8 @@ impl MacroHumanMind {
                     *f = FaceModel::default();
                 } else {
                     f.valence *= 0.97;
+                    f.observed_competence *= 0.985;
+                    f.signal_reliability *= 0.985;
                 }
             }
         }
@@ -1546,17 +1825,30 @@ impl UniversalMind for MacroHumanMind {
         // Classify all currently visible entities AND resolve contact twins in a single pass.
         self.entity_concepts_buf.clear();
         self.entity_twin_buf.clear();
-        let track_peers = self.config.enable_social_obs;
         for e in &obs.entities {
-            if track_peers && e.is_agent && e.identity != 0 {
-                self.record_peer_snapshot(e.identity, e.apparent_state, obs.tick);
-            }
             self.salience.observe_entity_bg(&e.features);
             let (cid, twin_id) =
                 self.concepts
                     .classify_entity_and_twin(e, &self.salience, plasticity);
             self.entity_concepts_buf.push(cid);
             self.entity_twin_buf.push(twin_id);
+        }
+        let track_peers = self.config.enable_social_obs || self.config.enable_face_models;
+        if track_peers {
+            for (ei, e) in obs.entities.iter().enumerate() {
+                if !e.is_agent || e.identity == 0 {
+                    continue;
+                }
+                if self.config.enable_face_models && e.last_signal[0] > 0.05 {
+                    self.record_recent_speaker(e.identity, obs.tick);
+                }
+                let step_opt = if e.last_verb != 255 {
+                    self.infer_peer_step(obs, ei)
+                } else {
+                    None
+                };
+                self.record_peer_snapshot(e.identity, e.apparent_state, obs.tick, step_opt, self_proto);
+            }
         }
 
         let needs = Self::need_weights(obs);
@@ -1620,61 +1912,67 @@ impl UniversalMind for MacroHumanMind {
         // 1B. Trigger either a multi-step routine chunk or a 1-step crystallized habit when calm.
         if chosen_idx.is_none()
             && self.config.enable_habits
-            && (!self.habits.is_empty()
+            && (self.strong_habit_verb_mask != 0
                 || (self.config.enable_routines && self.has_ready_routine))
             && self.surprise_ema < 0.18
             && comfort > 0.25
         {
             let need_check = min_vital < 0.40;
             let mut best_habit: Option<(usize, f32)> = None;
-            for h in &self.habits {
-                if h.strength <= 0.52 {
-                    continue;
-                }
-                if h.target_concept == 0 && h.self_proto != self_proto {
-                    continue;
-                }
-                for (oi, opt) in obs.options.iter().enumerate() {
-                    if h.verb != opt.verb {
+            if self.strong_habit_verb_mask != 0 {
+                for h in &self.habits {
+                    if h.strength <= 0.52 {
                         continue;
                     }
-                    let pb = Self::param_bucket(*opt);
-                    if h.param_bucket != pb {
+                    if h.target_concept == 0 && h.self_proto != self_proto {
                         continue;
                     }
-                    let t_cid = opt
-                        .target_slot
-                        .and_then(|s| self.entity_concepts_buf.get(s as usize).copied())
-                        .unwrap_or(0);
-                    if h.target_concept == t_cid {
-                        if any_open_cue && self.cue_modifier(opt.verb, pb, t_cid) < -0.12 {
+                    for (oi, opt) in obs.options.iter().enumerate() {
+                        if h.verb != opt.verb {
                             continue;
                         }
-                        if need_check {
-                            let h_key = ModelKey {
-                                self_proto,
-                                target_concept: t_cid,
-                                verb: opt.verb,
-                                param_bucket: pb,
-                            };
-                            let relieves_need = self
-                                .lookup_model(h_key)
-                                .map(|(m, _)| {
-                                    Self::value_of_delta(m.pred_homeo_delta, m.pred_social_delta, needs)
-                                        + m.delayed_bonus * 0.55
-                                        > 0.02
-                                })
-                                .unwrap_or(false);
-                            if !relieves_need {
+                        let pb = Self::param_bucket(*opt);
+                        if h.param_bucket != pb {
+                            continue;
+                        }
+                        let t_cid = opt
+                            .target_slot
+                            .and_then(|s| self.entity_concepts_buf.get(s as usize).copied())
+                            .unwrap_or(0);
+                        if h.target_concept == t_cid {
+                            if any_open_cue && self.cue_modifier(opt.verb, pb, t_cid) < -0.12 {
                                 continue;
                             }
-                        }
-                        let tie = ((mix64(rng_seed ^ (oi as u64).wrapping_mul(31)) >> 48) as f32)
-                            * (1.0 / 65536.0)
-                            * 0.02;
-                        let score = h.strength + h.rigidity * 0.05 + tie;
-                        if best_habit.map(|(_, bs)| score > bs).unwrap_or(true) {
-                            best_habit = Some((oi, score));
+                            if need_check {
+                                let h_key = ModelKey {
+                                    self_proto,
+                                    target_concept: t_cid,
+                                    verb: opt.verb,
+                                    param_bucket: pb,
+                                };
+                                let relieves_need = self
+                                    .lookup_model(h_key)
+                                    .map(|(m, _)| {
+                                        Self::value_of_delta(
+                                            m.pred_homeo_delta,
+                                            m.pred_social_delta,
+                                            needs,
+                                        ) + m.delayed_bonus * 0.55
+                                            > 0.02
+                                    })
+                                    .unwrap_or(false);
+                                if !relieves_need {
+                                    continue;
+                                }
+                            }
+                            let tie = ((mix64(rng_seed ^ (oi as u64).wrapping_mul(31)) >> 48)
+                                as f32)
+                                * (1.0 / 65536.0)
+                                * 0.02;
+                            let score = h.strength + h.rigidity * 0.05 + tie;
+                            if best_habit.map(|(_, bs)| score > bs).unwrap_or(true) {
+                                best_habit = Some((oi, score));
+                            }
                         }
                     }
                 }
@@ -1703,7 +2001,7 @@ impl UniversalMind for MacroHumanMind {
                         let tie = ((mix64(rng_seed ^ (ri as u64).wrapping_mul(53)) >> 48) as f32)
                             * (1.0 / 65536.0)
                             * 0.02;
-                        let score = r.strength + r.rigidity * 0.05 + 0.06 + tie;
+                        let score = r.strength + r.rigidity * 0.05 + tie;
                         if best_routine.map(|(_, _, bs)| score > bs).unwrap_or(true) {
                             best_routine = Some((ri, oi, score));
                         }
@@ -1713,7 +2011,7 @@ impl UniversalMind for MacroHumanMind {
 
             match (best_routine, best_habit) {
                 (Some((ri, roi, rscore)), Some((hoi, hscore))) => {
-                    if rscore >= hscore {
+                    if rscore > hscore + 0.02 {
                         chosen_idx = Some(roi);
                         self.active_routine_idx = Some(ri);
                         self.active_routine_step = 1;
@@ -1852,22 +2150,40 @@ impl UniversalMind for MacroHumanMind {
                     }
                 }
 
-                // Individual face expectation adjustment for distinguishable acting entities.
+                // Individual face expectation adjustment (valence, harm/help, competence, signal reliability).
                 let mut face_adj = 0.0f32;
                 if let Some(ent) = target_ent {
                     if ent.is_agent && ent.identity != 0 {
                         if let Some(fm) = self.face_model(ent.identity) {
+                            let comp_pull = plasticity * fm.observed_competence.max(0.0) * 0.14;
+                            let sig_adj = if ent.last_signal[0] > 0.05 && fm.signal_obs >= 3 {
+                                if fm.signal_reliability > 0.15 {
+                                    fm.signal_reliability * 0.18
+                                } else if fm.signal_reliability < -0.15 {
+                                    fm.signal_reliability * 0.22
+                                } else {
+                                    0.0
+                                }
+                            } else {
+                                0.0
+                            };
                             if let Some(pc) = pred_closer_opt {
                                 if pc > 0.04 {
                                     face_adj = fm.valence * 0.35 - fm.expected_harm_prob * 0.45
-                                        + fm.expected_help_prob * 0.30;
+                                        + fm.expected_help_prob * 0.30
+                                        + comp_pull
+                                        + sig_adj;
                                 } else if pc < -0.04 {
-                                    face_adj = -fm.valence * 0.35 + fm.expected_harm_prob * 0.55;
+                                    face_adj = -fm.valence * 0.35 + fm.expected_harm_prob * 0.55
+                                        - sig_adj * 0.5;
                                 } else {
-                                    face_adj = fm.valence * 0.15 - fm.expected_harm_prob * 0.25;
+                                    face_adj = fm.valence * 0.15 - fm.expected_harm_prob * 0.25
+                                        + sig_adj * 0.5;
                                 }
                             } else {
-                                face_adj = fm.valence * 0.12 - fm.expected_harm_prob * 0.20;
+                                face_adj = fm.valence * 0.12 - fm.expected_harm_prob * 0.20
+                                    + comp_pull * 0.5
+                                    + sig_adj * 0.5;
                             }
                         }
                     }
@@ -1951,6 +2267,7 @@ impl UniversalMind for MacroHumanMind {
                 };
                 self.episode_pos = (self.episode_pos + 1) % MAX_EPISODES;
                 self.has_episodes = true;
+                self.refresh_episode_verb_mask();
             }
         }
         self.salience.update_self_from_delta(
@@ -2041,6 +2358,16 @@ impl UniversalMind for MacroHumanMind {
             self.surprise_ema = (self.surprise_ema * 0.55 + step_surprise * 0.45).min(1.0);
         } else {
             self.surprise_ema = (self.surprise_ema * 0.85 + step_surprise * 0.15).max(0.0);
+        }
+
+        // Update per-speaker signal reliability for any recent visible vocalizers.
+        if self.config.enable_face_models && realized_val.abs() >= 0.06 {
+            let speakers = self.recent_speakers;
+            for (sid, stick) in speakers {
+                if sid != 0 && next.tick.saturating_sub(stick) <= 3 {
+                    self.record_face_signal_outcome(sid, next.tick, realized_val);
+                }
+            }
         }
 
         // Update targetless self-loop tracker.
@@ -2163,7 +2490,7 @@ impl UniversalMind for MacroHumanMind {
         };
         self.trace_pos = (self.trace_pos + 1) % TRACE_LEN;
 
-        // 7. Observational learning from visible thriving agents.
+        // 7. Observational learning & competence tracking from visible peers.
         self.observe_other_agents(next, next_self_proto, plasticity);
 
         // 8. Periodic Mill-Principle freshness decay, concept re-clustering & forgetting.
@@ -2188,6 +2515,7 @@ impl UniversalMind for MacroHumanMind {
             routine_fires: self.routine_fires,
             deliberate_fires: self.deliberate_fires,
             social_priors_seeded: self.social_priors_seeded,
+            social_routines_seeded: self.social_routines_seeded,
             surprise_ema: self.surprise_ema,
             top_salient_dims: self.salience.top_entity_dims(),
             forgotten_total: self.concepts.forgotten_concepts + self.forgotten_models_habits,
@@ -2200,6 +2528,14 @@ impl UniversalMind for MacroHumanMind {
 
     fn audit_face_valence(&self, identity: u64) -> Option<f32> {
         self.face_model(identity).map(|f| f.valence)
+    }
+
+    fn audit_face_competence(&self, identity: u64) -> Option<f32> {
+        self.face_model(identity).map(|f| f.observed_competence)
+    }
+
+    fn audit_face_signal_reliability(&self, identity: u64) -> Option<f32> {
+        self.face_model(identity).map(|f| f.signal_reliability)
     }
 
     fn audit_faces(&self, out: &mut Vec<(u64, f32)>) {

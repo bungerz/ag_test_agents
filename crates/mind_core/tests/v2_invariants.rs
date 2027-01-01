@@ -1193,3 +1193,657 @@ fn v2_cue_stream_and_routines_respect_bounds_and_disable_toggles() {
         "enable_cue_stream=false must keep active_gated_cues == 0"
     );
 }
+
+#[test]
+fn v2_face_model_tracks_observed_competence_and_signal_reliability() {
+    let mut mind = MacroHumanMind::new();
+    let self_opt = vec![ActionOption {
+        verb: 2,
+        target_slot: None,
+        param: 0,
+    }];
+
+    // Part A: Peer A (id=101) repeatedly gains vitality; Peer B (id=202) repeatedly declines.
+    for t in 0..10u64 {
+        let obs = UniversalObservation {
+            tick: t * 2,
+            age_ratio: 0.15,
+            homeostasis: [0.70, 0.80, 0.90, 0.90],
+            feelings: FeelingSignals {
+                comfort: 0.78,
+                ..Default::default()
+            },
+            entities: vec![
+                PerceivedEntity {
+                    handle: 1,
+                    identity: 101,
+                    is_agent: true,
+                    dist_norm: 0.2,
+                    apparent_state: 0.45,
+                    last_verb: 255,
+                    ..Default::default()
+                },
+                PerceivedEntity {
+                    handle: 2,
+                    identity: 202,
+                    is_agent: true,
+                    dist_norm: 0.3,
+                    apparent_state: 0.70,
+                    last_verb: 255,
+                    ..Default::default()
+                },
+            ],
+            options: self_opt.clone(),
+            ..Default::default()
+        };
+        let _ = mind.decide(&obs, t * 19 + 1);
+        mind.observe_outcome(&UniversalObservation {
+            tick: t * 2 + 1,
+            age_ratio: 0.15,
+            homeostasis: [0.70, 0.80, 0.90, 0.90],
+            feelings: FeelingSignals {
+                comfort: 0.78,
+                ..Default::default()
+            },
+            entities: vec![
+                PerceivedEntity {
+                    handle: 1,
+                    identity: 101,
+                    is_agent: true,
+                    dist_norm: 0.2,
+                    apparent_state: 0.75,
+                    last_verb: 1,
+                    ..Default::default()
+                },
+                PerceivedEntity {
+                    handle: 2,
+                    identity: 202,
+                    is_agent: true,
+                    dist_norm: 0.3,
+                    apparent_state: 0.45,
+                    last_verb: 1,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        });
+    }
+
+    let comp_a = mind.audit_face_competence(101).unwrap_or(0.0);
+    let comp_b = mind.audit_face_competence(202).unwrap_or(0.0);
+    assert!(
+        comp_a > 0.25,
+        "consistently thriving peer A must accumulate positive observed_competence > 0.25, got {:.3}",
+        comp_a
+    );
+    assert!(
+        comp_b < -0.20,
+        "consistently declining peer B must accumulate negative observed_competence < -0.20, got {:.3}",
+        comp_b
+    );
+
+    // Part B: Speaker A (id=303) speaks before positive gains; Speaker B (id=404) speaks before harm.
+    let mut tick = 40u64;
+    for _ in 0..8 {
+        // Reliable speaker A precedes a +0.25 energy gain.
+        let obs_a = UniversalObservation {
+            tick,
+            age_ratio: 0.15,
+            homeostasis: [0.55, 0.80, 0.90, 0.90],
+            feelings: FeelingSignals {
+                comfort: 0.75,
+                ..Default::default()
+            },
+            entities: vec![PerceivedEntity {
+                handle: 3,
+                identity: 303,
+                is_agent: true,
+                dist_norm: 0.2,
+                apparent_state: 0.70,
+                last_signal: [0.9, 0.0, 0.0, 0.0],
+                ..Default::default()
+            }],
+            options: self_opt.clone(),
+            ..Default::default()
+        };
+        let _ = mind.decide(&obs_a, tick * 17 + 3);
+        mind.observe_outcome(&UniversalObservation {
+            tick: tick + 1,
+            age_ratio: 0.15,
+            homeostasis: [0.80, 0.80, 0.90, 0.90],
+            feelings: FeelingSignals {
+                comfort: 0.84,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        // Gap > 3 ticks so recent_speakers does not cross-attribute between A and B.
+        tick += 6;
+
+        // Unreliable speaker B precedes a -0.25 integrity hit.
+        let obs_b = UniversalObservation {
+            tick,
+            age_ratio: 0.15,
+            homeostasis: [0.70, 0.80, 0.90, 0.90],
+            feelings: FeelingSignals {
+                comfort: 0.75,
+                ..Default::default()
+            },
+            entities: vec![PerceivedEntity {
+                handle: 4,
+                identity: 404,
+                is_agent: true,
+                dist_norm: 0.2,
+                apparent_state: 0.70,
+                last_signal: [0.9, 1.0, 0.0, 0.0],
+                ..Default::default()
+            }],
+            options: self_opt.clone(),
+            ..Default::default()
+        };
+        let _ = mind.decide(&obs_b, tick * 17 + 5);
+        mind.observe_outcome(&UniversalObservation {
+            tick: tick + 1,
+            age_ratio: 0.15,
+            homeostasis: [0.70, 0.80, 0.62, 0.85],
+            feelings: FeelingSignals {
+                comfort: 0.50,
+                fear: 0.40,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        tick += 6;
+    }
+
+    let rel_a = mind.audit_face_signal_reliability(303).unwrap_or(0.0);
+    let rel_b = mind.audit_face_signal_reliability(404).unwrap_or(0.0);
+    assert!(
+        rel_a > 0.15,
+        "speaker A preceding gains must gain positive signal_reliability > 0.15, got {:.3}",
+        rel_a
+    );
+    assert!(
+        rel_b < -0.15,
+        "speaker B preceding harm must gain negative signal_reliability < -0.15, got {:.3}",
+        rel_b
+    );
+}
+
+#[test]
+fn v2_youth_imitates_competent_elder_multistep_routine_and_requires_self_verification() {
+    let mut youth = MacroHumanMind::new();
+    let mut no_soc = MacroHumanMind::new_with_config(MacroMindConfig {
+        enable_social_obs: false,
+        ..MacroMindConfig::default()
+    });
+    let mut no_rout = MacroHumanMind::new_with_config(MacroMindConfig {
+        enable_routines: false,
+        ..MacroMindConfig::default()
+    });
+
+    let mut feat_raw = [0.1f32; ENTITY_FEAT_DIM];
+    feat_raw[4] = 0.90;
+    feat_raw[11] = 0.90;
+    let mut feat_ready = [0.1f32; ENTITY_FEAT_DIM];
+    feat_ready[4] = 0.90;
+    feat_ready[11] = 0.10;
+
+    let idle_opt = vec![ActionOption {
+        verb: 7,
+        target_slot: None,
+        param: 0,
+    }];
+
+    // Tick 0: Youth watches elder (id=505) execute step 0 (verb 1 near raw entity).
+    let obs_t0 = UniversalObservation {
+        tick: 0,
+        age_ratio: 0.02,
+        homeostasis: [0.65, 0.85, 0.92, 0.90],
+        feelings: FeelingSignals {
+            comfort: 0.78,
+            curiosity: 0.45,
+            ..Default::default()
+        },
+        entities: vec![
+            PerceivedEntity {
+                handle: 10,
+                dist_norm: 0.15,
+                dir: [1.0, 0.0],
+                features: feat_raw,
+                ..Default::default()
+            },
+            PerceivedEntity {
+                handle: 20,
+                identity: 505,
+                is_agent: true,
+                dist_norm: 0.15,
+                dir: [1.0, 0.0],
+                apparent_state: 0.50,
+                last_verb: 255,
+                ..Default::default()
+            },
+        ],
+        options: idle_opt.clone(),
+        ..Default::default()
+    };
+    let next_t0 = UniversalObservation {
+        tick: 1,
+        age_ratio: 0.02,
+        homeostasis: [0.65, 0.85, 0.92, 0.90],
+        feelings: FeelingSignals {
+            comfort: 0.78,
+            curiosity: 0.45,
+            ..Default::default()
+        },
+        entities: vec![
+            PerceivedEntity {
+                handle: 10,
+                dist_norm: 0.15,
+                dir: [1.0, 0.0],
+                features: feat_raw,
+                ..Default::default()
+            },
+            PerceivedEntity {
+                handle: 20,
+                identity: 505,
+                is_agent: true,
+                dist_norm: 0.15,
+                dir: [1.0, 0.0],
+                apparent_state: 0.50,
+                last_verb: 1,
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+
+    // Tick 1: Youth watches elder execute step 1 (verb 0 near ready entity) and visibly gain vitality.
+    let obs_t1 = UniversalObservation {
+        tick: 2,
+        age_ratio: 0.02,
+        homeostasis: [0.65, 0.85, 0.92, 0.90],
+        feelings: FeelingSignals {
+            comfort: 0.78,
+            curiosity: 0.45,
+            ..Default::default()
+        },
+        entities: vec![
+            PerceivedEntity {
+                handle: 11,
+                dist_norm: 0.15,
+                dir: [1.0, 0.0],
+                features: feat_ready,
+                ..Default::default()
+            },
+            PerceivedEntity {
+                handle: 20,
+                identity: 505,
+                is_agent: true,
+                dist_norm: 0.15,
+                dir: [1.0, 0.0],
+                apparent_state: 0.50,
+                last_verb: 255,
+                ..Default::default()
+            },
+        ],
+        options: idle_opt.clone(),
+        ..Default::default()
+    };
+    let next_t1 = UniversalObservation {
+        tick: 3,
+        age_ratio: 0.02,
+        homeostasis: [0.65, 0.85, 0.92, 0.90],
+        feelings: FeelingSignals {
+            comfort: 0.78,
+            curiosity: 0.45,
+            ..Default::default()
+        },
+        entities: vec![
+            PerceivedEntity {
+                handle: 11,
+                dist_norm: 0.15,
+                dir: [1.0, 0.0],
+                features: feat_ready,
+                ..Default::default()
+            },
+            PerceivedEntity {
+                handle: 20,
+                identity: 505,
+                is_agent: true,
+                dist_norm: 0.15,
+                dir: [1.0, 0.0],
+                apparent_state: 0.82,
+                last_verb: 0,
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+
+    for m in [&mut youth, &mut no_soc, &mut no_rout] {
+        let _ = m.decide(&obs_t0, 101);
+        m.observe_outcome(&next_t0);
+        let _ = m.decide(&obs_t1, 102);
+        m.observe_outcome(&next_t1);
+    }
+
+    assert!(
+        youth.telemetry().social_routines_seeded >= 1,
+        "youth observing elder's 2-step sequence must seed a tentative social routine scaffold, got {}",
+        youth.telemetry().social_routines_seeded
+    );
+    assert_eq!(
+        no_soc.telemetry().social_routines_seeded,
+        0,
+        "enable_social_obs=false must not seed social routines"
+    );
+    assert_eq!(
+        no_rout.telemetry().social_routines_seeded,
+        0,
+        "enable_routines=false must not seed social routines"
+    );
+
+    // Before self-verification, the seeded routine must NOT fire on System 1 autopilot.
+    let test_obs = UniversalObservation {
+        tick: 4,
+        age_ratio: 0.02,
+        homeostasis: [0.55, 0.85, 0.92, 0.90],
+        feelings: FeelingSignals {
+            comfort: 0.75,
+            curiosity: 0.45,
+            ..Default::default()
+        },
+        entities: vec![PerceivedEntity {
+            handle: 10,
+            dist_norm: 0.15,
+            dir: [1.0, 0.0],
+            features: feat_raw,
+            ..Default::default()
+        }],
+        options: vec![
+            ActionOption {
+                verb: 1,
+                target_slot: Some(0),
+                param: 0,
+            },
+            ActionOption {
+                verb: 7,
+                target_slot: None,
+                param: 0,
+            },
+        ],
+        ..Default::default()
+    };
+    let _ = youth.decide(&test_obs, 103);
+    assert_eq!(
+        youth.telemetry().routine_fires,
+        0,
+        "socially seeded routine must NOT fire on System 1 autopilot before self-verification"
+    );
+
+    // Now let the youth personally execute and verify [verb 1 on raw -> verb 0 on ready (+energy)].
+    let mut tick = 10u64;
+    for _ in 0..8 {
+        let step0_obs = UniversalObservation {
+            tick,
+            age_ratio: 0.03,
+            homeostasis: [0.55, 0.85, 0.92, 0.90],
+            feelings: FeelingSignals {
+                comfort: 0.75,
+                curiosity: 0.40,
+                ..Default::default()
+            },
+            entities: vec![PerceivedEntity {
+                handle: 10,
+                dist_norm: 0.15,
+                dir: [1.0, 0.0],
+                features: feat_raw,
+                ..Default::default()
+            }],
+            options: vec![ActionOption {
+                verb: 1,
+                target_slot: Some(0),
+                param: 0,
+            }],
+            ..Default::default()
+        };
+        let _ = youth.decide(&step0_obs, tick * 23 + 1);
+        tick += 1;
+        let step1_obs = UniversalObservation {
+            tick,
+            age_ratio: 0.03,
+            homeostasis: [0.53, 0.85, 0.92, 0.88],
+            feelings: FeelingSignals {
+                comfort: 0.74,
+                curiosity: 0.40,
+                ..Default::default()
+            },
+            entities: vec![PerceivedEntity {
+                handle: 11,
+                dist_norm: 0.15,
+                dir: [1.0, 0.0],
+                features: feat_ready,
+                ..Default::default()
+            }],
+            options: vec![ActionOption {
+                verb: 0,
+                target_slot: Some(0),
+                param: 0,
+            }],
+            ..Default::default()
+        };
+        youth.observe_outcome(&step1_obs);
+        let _ = youth.decide(&step1_obs, tick * 23 + 2);
+        tick += 1;
+        youth.observe_outcome(&UniversalObservation {
+            tick,
+            age_ratio: 0.03,
+            homeostasis: [0.85, 0.85, 0.92, 0.90],
+            feelings: FeelingSignals {
+                comfort: 0.85,
+                curiosity: 0.40,
+                ..Default::default()
+            },
+            entities: vec![PerceivedEntity {
+                handle: 10,
+                dist_norm: 0.15,
+                dir: [1.0, 0.0],
+                features: feat_raw,
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+    }
+
+    assert!(
+        youth.telemetry().routine_fires > 0,
+        "after personal verification, the socially scaffolded routine must promote to System 1 autopilot (fires={})",
+        youth.telemetry().routine_fires
+    );
+}
+
+#[test]
+fn v2_incompetent_peer_is_discounted_in_social_observation() {
+    let mut mind_bad = MacroHumanMind::new();
+    let mut mind_good = MacroHumanMind::new();
+    let idle_opt = vec![ActionOption {
+        verb: 7,
+        target_slot: None,
+        param: 0,
+    }];
+    let mut target_feat = [0.1f32; ENTITY_FEAT_DIM];
+    target_feat[4] = 0.85;
+
+    // 1. In `mind_bad`, peer 707 declines repeatedly so observed_competence < -0.15.
+    //    In `mind_good`, peer 707 thrives repeatedly so observed_competence > 0.15.
+    for t in 0..8u64 {
+        let obs_b = UniversalObservation {
+            tick: t * 2,
+            age_ratio: 0.02,
+            homeostasis: [0.65, 0.85, 0.90, 0.90],
+            feelings: FeelingSignals {
+                comfort: 0.78,
+                ..Default::default()
+            },
+            entities: vec![PerceivedEntity {
+                handle: 2,
+                identity: 707,
+                is_agent: true,
+                dist_norm: 0.15,
+                apparent_state: 0.75,
+                last_verb: 255,
+                ..Default::default()
+            }],
+            options: idle_opt.clone(),
+            ..Default::default()
+        };
+        let _ = mind_bad.decide(&obs_b, t * 11 + 1);
+        mind_bad.observe_outcome(&UniversalObservation {
+            tick: t * 2 + 1,
+            age_ratio: 0.02,
+            homeostasis: [0.65, 0.85, 0.90, 0.90],
+            feelings: FeelingSignals {
+                comfort: 0.78,
+                ..Default::default()
+            },
+            entities: vec![PerceivedEntity {
+                handle: 2,
+                identity: 707,
+                is_agent: true,
+                dist_norm: 0.15,
+                apparent_state: 0.45,
+                last_verb: 255,
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+
+        let obs_g = UniversalObservation {
+            tick: t * 2,
+            age_ratio: 0.02,
+            homeostasis: [0.65, 0.85, 0.90, 0.90],
+            feelings: FeelingSignals {
+                comfort: 0.78,
+                ..Default::default()
+            },
+            entities: vec![PerceivedEntity {
+                handle: 2,
+                identity: 707,
+                is_agent: true,
+                dist_norm: 0.15,
+                apparent_state: 0.45,
+                last_verb: 255,
+                ..Default::default()
+            }],
+            options: idle_opt.clone(),
+            ..Default::default()
+        };
+        let _ = mind_good.decide(&obs_g, t * 11 + 1);
+        mind_good.observe_outcome(&UniversalObservation {
+            tick: t * 2 + 1,
+            age_ratio: 0.02,
+            homeostasis: [0.65, 0.85, 0.90, 0.90],
+            feelings: FeelingSignals {
+                comfort: 0.78,
+                ..Default::default()
+            },
+            entities: vec![PerceivedEntity {
+                handle: 2,
+                identity: 707,
+                is_agent: true,
+                dist_norm: 0.15,
+                apparent_state: 0.75,
+                last_verb: 255,
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+    }
+
+    assert!(
+        mind_bad.audit_face_competence(707).unwrap_or(0.0) < -0.15,
+        "declining peer must have competence < -0.15 before test tick"
+    );
+    assert!(
+        mind_good.audit_face_competence(707).unwrap_or(0.0) > 0.15,
+        "thriving peer must have competence > 0.15 before test tick"
+    );
+
+    // 2. Now both minds observe peer 707 perform verb 3 near an object with a single small positive gain (+0.10).
+    let obs_probe = UniversalObservation {
+        tick: 16,
+        age_ratio: 0.02,
+        homeostasis: [0.65, 0.85, 0.90, 0.90],
+        feelings: FeelingSignals {
+            comfort: 0.78,
+            ..Default::default()
+        },
+        entities: vec![
+            PerceivedEntity {
+                handle: 1,
+                dist_norm: 0.15,
+                dir: [1.0, 0.0],
+                features: target_feat,
+                ..Default::default()
+            },
+            PerceivedEntity {
+                handle: 2,
+                identity: 707,
+                is_agent: true,
+                dist_norm: 0.15,
+                dir: [1.0, 0.0],
+                apparent_state: 0.50,
+                last_verb: 255,
+                ..Default::default()
+            },
+        ],
+        options: idle_opt,
+        ..Default::default()
+    };
+    let next_probe = UniversalObservation {
+        tick: 17,
+        age_ratio: 0.02,
+        homeostasis: [0.65, 0.85, 0.90, 0.90],
+        feelings: FeelingSignals {
+            comfort: 0.78,
+            ..Default::default()
+        },
+        entities: vec![
+            PerceivedEntity {
+                handle: 1,
+                dist_norm: 0.15,
+                dir: [1.0, 0.0],
+                features: target_feat,
+                ..Default::default()
+            },
+            PerceivedEntity {
+                handle: 2,
+                identity: 707,
+                is_agent: true,
+                dist_norm: 0.15,
+                dir: [1.0, 0.0],
+                apparent_state: 0.60,
+                last_verb: 3,
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+
+    let _ = mind_bad.decide(&obs_probe, 501);
+    mind_bad.observe_outcome(&next_probe);
+    let _ = mind_good.decide(&obs_probe, 501);
+    mind_good.observe_outcome(&next_probe);
+
+    assert_eq!(
+        mind_bad.telemetry().social_priors_seeded,
+        0,
+        "visibly incompetent/declining peer must be discounted from seeding social priors"
+    );
+    assert!(
+        mind_good.telemetry().social_priors_seeded >= 1,
+        "visibly competent peer must seed a social prior on positive action"
+    );
+}
+

@@ -29,8 +29,8 @@ pub struct FeatureSalience {
     cov_self: [[f32; SELF_FEAT_DIM]; 3],
     pub w_entity: [f32; ENTITY_FEAT_DIM],
     pub w_self: [f32; SELF_FEAT_DIM],
-    inv_w_entity_sum: f32,
-    inv_w_self_sum: f32,
+    w_entity_norm: [f32; ENTITY_FEAT_DIM],
+    w_self_norm: [f32; SELF_FEAT_DIM],
     entity_samples: u32,
     self_samples: u32,
     entity_outcome_updates: u32,
@@ -52,8 +52,8 @@ impl FeatureSalience {
             cov_self: [[0.0; SELF_FEAT_DIM]; 3],
             w_entity: [1.0; ENTITY_FEAT_DIM],
             w_self: [1.0; SELF_FEAT_DIM],
-            inv_w_entity_sum: 1.0 / (ENTITY_FEAT_DIM as f32),
-            inv_w_self_sum: 1.0 / (SELF_FEAT_DIM as f32),
+            w_entity_norm: [1.0 / (ENTITY_FEAT_DIM as f32); ENTITY_FEAT_DIM],
+            w_self_norm: [1.0 / (SELF_FEAT_DIM as f32); SELF_FEAT_DIM],
             entity_samples: 0,
             self_samples: 0,
             entity_outcome_updates: 0,
@@ -155,7 +155,7 @@ impl FeatureSalience {
         let mut sum_t = 0.0f32;
         for k in 0..ENTITY_FEAT_DIM {
             let s = (raw[k] / mean_raw).min(4.0);
-            target[k] = (0.15 + s.powf(1.5)).clamp(0.15, 4.5);
+            target[k] = (0.15 + s * s.sqrt()).clamp(0.15, 4.5);
             sum_t += target[k];
         }
         let norm = (ENTITY_FEAT_DIM as f32) / sum_t.max(1e-5);
@@ -174,7 +174,10 @@ impl FeatureSalience {
             self.w_entity[k] = w;
             sum_w += w;
         }
-        self.inv_w_entity_sum = 1.0 / sum_w.max(1e-5);
+        let inv = 1.0 / sum_w.max(1e-5);
+        for k in 0..ENTITY_FEAT_DIM {
+            self.w_entity_norm[k] = self.w_entity[k] * inv;
+        }
     }
 
     fn recompute_self_weights(&mut self) {
@@ -194,7 +197,7 @@ impl FeatureSalience {
         let mut sum_t = 0.0f32;
         for k in 0..SELF_FEAT_DIM {
             let s = (raw[k] / mean_raw).min(4.0);
-            target[k] = (0.15 + s.powf(1.5)).clamp(0.15, 4.5);
+            target[k] = (0.15 + s * s.sqrt()).clamp(0.15, 4.5);
             sum_t += target[k];
         }
         let norm = (SELF_FEAT_DIM as f32) / sum_t.max(1e-5);
@@ -213,7 +216,10 @@ impl FeatureSalience {
             self.w_self[k] = w;
             sum_w += w;
         }
-        self.inv_w_self_sum = 1.0 / sum_w.max(1e-5);
+        let inv = 1.0 / sum_w.max(1e-5);
+        for k in 0..SELF_FEAT_DIM {
+            self.w_self_norm[k] = self.w_self[k] * inv;
+        }
     }
 
     /// Returns the top 3 entity feature dimension indices by learned salience weight.
@@ -232,9 +238,9 @@ impl FeatureSalience {
         let mut acc = 0.0f32;
         for k in 0..ENTITY_FEAT_DIM {
             let d = a[k] - b[k];
-            acc += self.w_entity[k] * d * d;
+            acc += self.w_entity_norm[k] * d * d;
         }
-        acc * self.inv_w_entity_sum
+        acc
     }
 
     #[inline]
@@ -247,9 +253,9 @@ impl FeatureSalience {
         let mut acc = 0.0f32;
         for k in 0..SELF_FEAT_DIM {
             let d = a[k] - b[k];
-            acc += self.w_self[k] * d * d;
+            acc += self.w_self_norm[k] * d * d;
         }
-        acc * self.inv_w_self_sum
+        acc
     }
 
     #[inline]
