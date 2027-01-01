@@ -55,3 +55,43 @@ Only how strongly they are felt, and that is inherited (`InheritedNature`): `cur
 - What counts as a situation, and that one tells these eight apart.
 - That what others feel about a deed can be seen.
 - Parents feed their children without choosing to.
+
+## What we gave, in the simple worlds
+
+`crates/env_v2/src/simple_land.rs` and `crates/mind_core/src/one.rs`. A test checks this list too.
+
+### Nature
+- Six places in a ring, and six things that are there by nature: one or two feed a little as they are, one has to be opened first, one holds much and opens only when several people work on it in the same moment, two are only good for something else. Which is which, and how they look, differs in every world. So do 17 other numbers.
+- Two things put together always give the same third, or do not hold. Some of what is made stays in its place and helps with whatever is put to it. Some takes several people to finish. There is no last step.
+- What is made stays until it wears out. Anybody can use it.
+- Look-alikes tend to be good for the same. How much, differs.
+
+### What a body can do
+`REST`, `PICK_UP`, `PUT_DOWN`, `USE_ON_SELF`, `PUT_TOGETHER`, `WORK_ON`, `GO`, `SHOW`
+
+Giving and taking from someone are **not** given: one can pick up what another holds, and the stronger gets it, and one can put something into another's free hands. Everybody holds one thing at most.
+
+### Body
+Hunger, tiredness, hurt, age, death. Going on without strength wears the body out. Babies are carried and fed by their mother's body. A child is born to whoever is well fed and not alone.
+
+### Feelings
+Getting better or worse oneself. `company`, `care` for how one's children are doing, `resentment` when somebody took something. Only how strongly they are felt, and that is inherited.
+
+### Mind
+One memory: how things were, what was done to what, how it felt, what one could do next. Born empty.
+
+| Ability | |
+|---|---|
+| `copying` | What is seen in others is remembered as if one had been in their place |
+| `telling` | Who shows something shows one of their own memories, one that stands out to them. Showing is a deed like any other |
+| `imagining` | Goes over old memories again with what one knows by now |
+| `knowing_who` | Who it was, and which place, is part of a memory. So is whether someone did one harm or good of late |
+
+Inherited as strengths: `curiosity`, `whim`, `patience` (how much later moments count), `learning`, `likeness` (how alike things must be to count as the same), `watching` (how many people one keeps an eye on).
+
+### Also given, and easily forgotten
+- One sees what others do, to what, and how well they look.
+- One notices how many others are busy with the same thing.
+- One puts oneself in another's place: what they hold is felt like what one holds oneself.
+- A head holds 40 memories of each deed, and a deed is judged by how the next four moments go and how life looks from there.
+- The first 40 people come as grown-ups who know nothing, at peace and well fed.

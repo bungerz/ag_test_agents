@@ -5,6 +5,7 @@ pub mod alien_world;
 pub mod coop_frontier;
 pub mod crisis_world;
 pub mod macro_arena;
+pub mod simple_land;
 pub mod wilderness;
 
 pub use alien_world::{AlienChemistryEnv, AlienRegime};

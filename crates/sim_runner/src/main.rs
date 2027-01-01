@@ -8,6 +8,7 @@ mod layer3;
 mod layer4;
 mod layer5;
 mod parallel;
+mod people;
 mod replay_export;
 mod runner;
 mod stats;
@@ -186,6 +187,7 @@ fn main() {
             }
             print_v2_summary(&report);
         }
+        Some("people") => people::start(&args),
         Some("v2-culture") => {
             print_v2_culture_summary(&run_v2_culture_suite(v2_opts.seed_offset, seeds.max(5)));
         }
@@ -208,7 +210,7 @@ fn main() {
 
     if !bench_speed && suite.is_none() && export_replay.is_none() {
         eprintln!(
-            "Usage: sim_runner [--bench-speed] [--suite layer1|layer2|layer3|layer4|layer5|v2|v2-multigen|mill|mill3 --worlds 10 --seeds 1] [--json-out path] [--export-replay path]\n       v2 only: [--seed-offset 0] [--bench crisis,arena] [--only full] [--compare before.json after.json]"
+            "Usage: sim_runner [--bench-speed] [--suite layer1|layer2|layer3|layer4|layer5|v2|v2-multigen|people|mill|mill3 --worlds 10 --seeds 1] [--json-out path] [--export-replay path]\n       v2 only: [--seed-offset 0] [--bench crisis,arena] [--only full] [--compare before.json after.json]"
         );
     }
 }

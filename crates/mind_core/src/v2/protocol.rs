@@ -108,6 +108,16 @@ pub trait UniversalMind: Send {
     fn decide(&mut self, obs: &UniversalObservation, rng_seed: u64) -> usize;
     /// Updates internal world model, salience, faces, and habits from the next tick's reality.
     fn observe_outcome(&mut self, next: &UniversalObservation);
+    /// Something out of this mind to show to another, in numbers only minds of its own sort can read.
+    fn show(&self, _rng_seed: u64) -> Option<Vec<f32>> {
+        None
+    }
+    /// Is shown something by someone.
+    fn is_shown(&mut self, _by: u64, _what: &[f32]) {}
+    /// How good each option of the last choice seemed, and how well known. Only to look at from outside.
+    fn weighed(&self) -> &[(f32, f32)] {
+        &[]
+    }
     /// Read-only diagnostic telemetry.
     fn telemetry(&self) -> UniversalMindTelemetry;
     /// Read-only learned entity feature salience weights (for scientific inspection).

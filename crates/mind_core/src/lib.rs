@@ -5,6 +5,7 @@ pub mod baselines;
 pub mod idea;
 pub mod interface;
 pub mod learner;
+pub mod one;
 pub mod v2;
 
 pub use baselines::{RandomMind, SimpleReflexMind};

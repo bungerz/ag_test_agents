@@ -133,6 +133,8 @@ cargo run --release -p sim_runner -- --suite layer4 --worlds 10 --seeds 3
 
 # v2 mind: all worlds, 20 matched seeds (wilderness: 200 worlds), about 3 min on 4 cores
 cargo run --release -p sim_runner -- --suite v2 --seeds 20 --json-out after.json
+# The one mind in simple worlds, and the same with abilities left out (about a minute)
+cargo run --release -p sim_runner -- --suite people --worlds 24 --moments 3000 --only Full,Random,Alone
 # Only some worlds or versions, other seeds, and before/after in the same worlds
 cargo run --release -p sim_runner -- --suite v2 --seeds 20 --bench crisis,wilderness --only full
 cargo run --release -p sim_runner -- --suite v2 --seeds 20 --seed-offset 300

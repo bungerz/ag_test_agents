@@ -570,3 +570,37 @@ When picking this project back up in a new session:
 4. Pick up at **Top Down** above and in `SKETCH.md`.
 5. Phase 1 baseline commands (`--bench-speed`, `--suite layer1`, `--suite layer5`) remain intact as untouched controls.
 6. Remember to stay honest: never add social rules or domain hacks to `mind_core/src/v2/`, and always report `PASS`/`NULL`/`FAIL` plainly.
+
+---
+
+# People first: one real mind in simple worlds (from 2027-01-01)
+
+One new mind with one memory (`crates/mind_core/src/one.rs`), born empty, in simple worlds that are all different (`crates/env_v2/src/simple_land.rs`). What was given is listed in `GIVEN.md`.
+
+## Question A: do the simple steps work in any world? (round 1 of 2)
+
+**What building it showed (worlds 0-23):**
+
+| Found | So |
+|---|---|
+| At first everybody starved, though somebody who is told what nature holds lives in all 24 lands | It was the mind, not the land |
+| Nearly everything was new to them all the time, so they ran after new things until they starved | At first things count as more alike, and people are people until one knows better |
+| Everything held together with everything, and the land filled up with junk | How often two things hold together is now drawn per world |
+| Being exhausted cost nothing, so nobody rested | Who goes on without strength wears out the body |
+| They kept showing each other things, only because there were so many people it could be done to | A whim is for a deed first, then for what it is done to |
+| They judged a deed by the very next moment, and opening something pays later | A deed is judged by the next four moments and how life looks from there |
+
+How strong curiosity is, how alike things must be and how far one looks ahead was tried on these worlds too. People last in 16 to 22 of 24 worlds with nearly all of it, but not when they look 16 moments ahead (2 to 4 worlds).
+
+**Claims, written down before the run.** Fresh worlds 5000-5059, 3000 moments (about ten generations), run once.
+
+| # | Claim | Holds when | We expect |
+|---|---|---|---|
+| 1 | They get by anywhere | They live clearly longer (beyond 1.96 standard errors) than random minds in at least 48 of 60 worlds | Holds |
+| 2 | They find the food that takes two steps | In at least 30 of 60 worlds it is at least a tenth of what they eat in the last third, and more per person than random minds ever get | Holds |
+| 3 | It outlives those who found it | The same in the last third, when all who came first are long dead, in at least 30 worlds with people still alive, and clearly more of it is eaten than where nobody sees or tells (the 95% range excludes zero) | Holds |
+
+```bash
+cargo run --release -p sim_runner -- --suite people --worlds 60 --first 5000 --moments 3000 --out people_a.csv
+```
+
