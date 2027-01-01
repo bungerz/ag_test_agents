@@ -1,7 +1,7 @@
 # plan.md — Living Master Roadmap & Honest Ledger
 
 > See [BIBLE.md](BIBLE.md) for the non-negotiable First Rule, Mill Principle, architecture boundaries, and scientific honesty contract.
-> **Repository:** `https://github.com/bungerz/ag_test_agents.git` (`origin/main`) — Phase 1 (Layers 0–5, `2e92c7d`) and Phase 2 (Macro-Human v2: 2.0 + 2.1 + 2.2 + 2.3 + 2.4) complete. Phase 3.1 finished: 4 gates PASS, 1 NULL, 2 FAIL. Phase 3.2 finished: 5 gates PASS, 1 FAIL (worlds still do not last).
+> **Repository:** `https://github.com/bungerz/ag_test_agents.git` (`origin/main`) — Phase 1 (Layers 0–5, `2e92c7d`) and Phase 2 (Macro-Human v2: 2.0 + 2.1 + 2.2 + 2.3 + 2.4) complete. Phase 3.1 finished: 4 gates PASS, 1 NULL, 2 FAIL. Phase 3.2 finished: 5 gates PASS, 1 FAIL (worlds still do not last). Phase 3.3 finished: 5 gates PASS, 1 FAIL (28 of 200 worlds last, the bar is 40).
 
 ---
 
@@ -365,7 +365,7 @@ People also became gentler in the arena over generations (strikes `69,154 → 44
 - **A mistake in how we planned:** the older branch had already measured that seeing how full a plant is brought `+342` births per world and took lasting worlds from 76 to 110 of 200, by far its largest gain. It was approved there as part of the body. Phases 3.1 and 3.2 were planned without looking at that branch.
 - **v2 stays.** The Phase 1 mind rests on senses and actions written by hand (what is food, what is a tool). Its lessons are taken over, not its code, and it serves as a measuring stick.
 
-### Phase 3.3 — The Ground First (APPROVED 2027-01-01, IN PROGRESS)
+### Phase 3.3 — The Ground First (DONE 2027-01-01: 5 gates PASS, 1 FAIL)
 > Everything down to "Said in advance" was written and committed **before** any code.
 
 **Steps, one commit each, every change with a failing test first (development seeds `0-19`):**
@@ -393,7 +393,53 @@ Gates 1 and 2 are required, the rest are reported as PASS, NULL or FAIL. "Clearl
 
 **Said in advance:** eyes may help v2 less than Phase 1, because v2 must first learn what a full plant means. The harshest lands may stay empty. If skills go, the alien world and the arena get worse.
 
-**Ledger of 3.3 so far (development seeds)**
+#### Result (fresh seeds `300-319`, run once on `5bd1858`)
+
+| # | Gate | Verdict | Measured |
+|---|---|---|---|
+| 1 | Correct | **PASS** | `109/109` tests, no warnings, replay identical, Phase 1 `layer1` and `layer5` unchanged |
+| 2 | Limits | **PASS** | `7.09` and `8.38 µs` per person per tick in the final run, before `7.41` and `8.35`. In turn on the same machine: 2-3% faster with founders only, 3% slower over generations |
+| 3 | People last | **FAIL** | **28 of 200** wilderness worlds last, the bar is 40. Before 3.3 it was 0 on these same worlds (`p < 0.001`) |
+| 4 | Eyes matter | **PASS** | Strikes on empty plants 35% instead of 54% (`-19.0` points [-19.8, -18.3]), births `+17.9` [+11.8, +24.5] against `no_eyes` |
+| 5 | Nothing we built does harm | **PASS** | Copying: births `+12.8` [+7.6, +19.0], 28 against 20 worlds last (`p = 0.13`); no clear change in the crisis world. Skills: switched off, so this half passes by taking them away, not by making them good |
+| 6 | Nothing lost | **PASS** | Alien `21.27×`, wilderness `2.09×`, arena `16.26×`, arena over generations and all four migration parts hold, crisis `7.00×` Random |
+
+**Before and after, same fresh worlds (mean difference, 95% range):**
+
+| World | Life | Births per world | Worlds that last | |
+|---|---|---|---|---|
+| Wilderness over generations | `+127.5t` [+122, +133] | `+44.6` [+37.0, +52.8] (`4,376 → 13,292` in all) | 0 → 28 of 200 | better; longest line 7 → 18 generations |
+| Wilderness | `+128.3t` [+115, +141] | none possible | 0 → 18 of 200 | better |
+| Crisis | `+94.0t` [+60, +132] | `+28.4` [+20.8, +35.7] | 8 → 20 of 20 | better |
+| Arena | `+100.3t` [+59, +142] | none possible | 20 → 20 of 20 | better |
+| Alien | `+31.4t` [-3, +69] | none possible | 20 → 20 of 20 | no clear change |
+| Arena over generations | `+1.9t` [-24, +26] | `+0.1` [-2.4, +2.8] | 20 → 20 of 20 | no clear change |
+
+**Said plainly:**
+- **Not all of the gain is learning.** Random people live `+31t` longer in the wilderness too, since the bias in what people see was repaired in step 1. They get `+0.7` births per world from it, against `+44.6` for the full mind.
+- **Lasting worlds are easy worlds.** The river land keeps its people in 14 of 20 cases, the dense woods in 8, the temperate valley in 4, the windy coast and the mixed frontier in 1 each. The other five lands are empty every time.
+- **Lasting here means 7.5 years (3,600 ticks). In the 25-year run nobody is left at the end** (see below).
+- **Copying lengthens the line, not the life:** people live `-14.7t` [-21, -8] shorter with it, and have more children.
+- **Sounds, marks and habits still cost life in the crisis world:** `-225t` [-265, -182], `-98t` [-140, -53] and `-41t` [-79, -0.3]. Births and lasting worlds are not worse. Gate 5 did not ask about them. Still no sound or mark has gained any meaning.
+
+**25 years, both minds in the same 30 lands (not a pass mark):**
+
+| | v2 before 3.3 | v2 now | Phase 1 mind |
+|---|---|---|---|
+| Lands where people last | 0 | **0** | **7** (`p = 0.016` against v2 now) |
+| Years with people, of 25 | 2.6 | 5.4 | 9.9 |
+| Births per land | 27 | 69 | 184 |
+| Longest line in generations | 5 | 14 | 47 |
+| Average life | `395t` | `544t` | `491t` |
+| Births per 1,000 ticks lived | | 1.37 | 1.80 |
+
+People with the v2 mind now live longer than those with the Phase 1 mind, but have a quarter fewer children for the time they live. That is a clue, not an explanation.
+
+**What people make** (per 1,000 ticks lived, not a pass mark): 7.1 things bound, 1.4 shaped, 2.3 fires, 16 shelters, 15 gifts (1.9 of them food). Random people do as much or more of everything but shelters and gifts. So there is no sign yet that anyone builds *for* something. People near each other are still near a season later in 18% of cases (any two people 4%), which Random people reach as well (26%).
+
+**Where this leads:** the bar was missed, so the right-hand column of "After That" holds. No more small repairs. Next, both minds go into the same lands, to find the general ability v2 lacks.
+
+#### Ledger of the steps (development seeds)
 
 - **Step 0, looking.** No world changed by a single bit; `89/89` tests. New file `crates/sim_runner/src/doings.rs` only watches. New experiment `--bench long_run` (25 years, 24 founders of mixed ages, both minds in the same lands; left out of the default run).
   - **Half of all strikes on plants hit an empty one:** 52% over generations (55% with founders only), 24% for Random. **Without skills it is 28%**, a first clue to why skills harm.
@@ -438,8 +484,8 @@ Gates 1 and 2 are required, the rest are reported as PASS, NULL or FAIL. "Clearl
 
 When picking this project back up in a new session:
 1. Read `BIBLE.md` and `plan.md` first.
-2. Run `cargo test --workspace` (expect **86/86 PASS**, zero warnings, First Rule audit & zero-domain-import audit clean).
-3. Run `cargo run --release -p sim_runner -- --suite v2 --seeds 20 --json-out before.json`, and after a change compare with `-- --compare before.json after.json`. Use seeds `0-19` for development and keep `--seed-offset` for the final run (`100-119` and `200-219` are used up). `--export-replay path.json` writes a replay; the viewer `v2_replay_viewer.html` is **not in the repository** yet.
-4. Pick up at **Phase 3.3** above. Before planning a new phase, compare with `BIBLE.md` and read the ledgers of **both** branches.
+2. Run `cargo test --workspace` (expect **109/109 PASS**, zero warnings, First Rule audit & zero-domain-import audit clean).
+3. Run `cargo run --release -p sim_runner -- --suite v2 --seeds 20 --json-out before.json`, and after a change compare with `-- --compare before.json after.json`. Use seeds `0-19` for development and keep `--seed-offset` for the final run (`100-119`, `200-219` and `300-319` are used up). `--export-replay path.json` writes a replay; the viewer `v2_replay_viewer.html` is **not in the repository** yet.
+4. Phase 3.3 is done. Pick up at **"After That"** above, right-hand column: find the general ability v2 lacks. It needs a plan with pass marks and an approval first. Before planning a new phase, compare with `BIBLE.md` and read the ledgers of **both** branches.
 5. Phase 1 baseline commands (`--bench-speed`, `--suite layer1`, `--suite layer5`) remain intact as untouched controls.
 6. Remember to stay honest: never add social rules or domain hacks to `mind_core/src/v2/`, and always report `PASS`/`NULL`/`FAIL` plainly.

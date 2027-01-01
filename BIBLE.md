@@ -86,6 +86,8 @@ Zero external dependencies (`no_std`-style pure Rust, fast single-core execution
 | :--- | :--- | :--- |
 | **`crates/world_core`** | Pure physics, 10-attribute continuous matter, seasons, biology, DNA + plasticity, spatial `4×4` body grid, signals, weathering marks, cooperative forces. | Zero AI, zero social rules, zero knowledge of `mind_core`. |
 | **`crates/mind_core`** | World-agnostic `AutonomousMind` trait, blank-at-birth `GrowingIdeaMind` (causal memory, 1–4 hop backward chaining, delayed credit, rest chunking, forgetting, face memory, social copying), plus `SimpleReflexMind` and `RandomMind` baselines. | **Zero dependency on `world_core`.** Only sees `Perception` and emits `Action`. |
+| **`crates/mind_core/src/v2`** | The mind now being developed: `MacroHumanMind`, one blank mind for any world. It gets unnamed features, a list of possible actions and its own feelings; it forms its own kinds of thing and situations, learns what each deed brings (`results.rs`), watches others (`watching.rs`) and weighs all it knows side by side (`scales.rs`). Skills (`routines.rs`) are built but switched off. | Zero dependency on `world_core` and on the Phase 1 ideas. Nothing tells it what a feature or an action means. |
+| **`crates/env_v2`** | Worlds for the v2 mind: an adapter to the wilderness of `world_core`, and small test rooms (alien world, arena, crisis, migration). | What the test rooms contain was placed there by us, so it never counts as something people made. |
 | **`crates/sim_runner`** | Zero-allocation sensory-motor bridge (`VIEW_RADIUS = 4`, `HEAR_RADIUS = 6`), deterministic multi-world/multi-seed experiment suites, speed benchmark, and First Rule static audit. | Only place allowed to inspect hidden audit provenance for reporting. |
 
 ### Performance Budget
@@ -96,7 +98,7 @@ Zero external dependencies (`no_std`-style pure Rust, fast single-core execution
 Run from repo root (`/home/antigravity/bungerz/ag_test_agents`):
 
 ```bash
-# All unit, physics, mind & First Rule static audit tests (currently 86/86)
+# All unit, physics, mind & First Rule static audit tests (currently 109/109)
 cargo test --workspace
 
 # Speed gate + Layer 1 (10 worlds x 3 minds)
@@ -113,10 +115,12 @@ cargo run --release -p sim_runner -- --suite mill3 --seeds 2
 # Layer 4 (120-run 3-seed faces/voices/marks ablation)
 cargo run --release -p sim_runner -- --suite layer4 --worlds 10 --seeds 3
 
-# v2 mind: all worlds, 20 matched seeds (wilderness: 200 worlds), about 40 s on 4 cores
+# v2 mind: all worlds, 20 matched seeds (wilderness: 200 worlds), about 3 min on 4 cores
 cargo run --release -p sim_runner -- --suite v2 --seeds 20 --json-out after.json
 # Only some worlds or versions, other seeds, and before/after in the same worlds
 cargo run --release -p sim_runner -- --suite v2 --seeds 20 --bench crisis,wilderness --only full
 cargo run --release -p sim_runner -- --suite v2 --seeds 20 --seed-offset 300
+# 25 years in the wilderness, v2 mind and Phase 1 mind in the same lands (not part of the default run)
+cargo run --release -p sim_runner -- --suite v2 --seeds 3 --bench long_run
 cargo run --release -p sim_runner -- --compare before.json after.json
 ```
