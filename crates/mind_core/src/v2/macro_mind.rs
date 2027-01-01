@@ -73,8 +73,21 @@ struct CausalEntry {
     /// Positive when this action moved closer to the target entity, negative when farther.
     pred_closer: f32,
     uncertainty: f32,
+    /// Times this mind did it itself. 0 = only seen in someone else.
     uses: u32,
+    /// How good it looked for the person who was watched. Counts only until the first own try.
+    seen_gain: f32,
     freshness: f32,
+}
+
+impl CausalEntry {
+    /// What this action is worth to a body with these needs.
+    #[inline]
+    fn value(&self, needs: [f32; 5]) -> f32 {
+        MacroHumanMind::value_of_delta(self.pred_homeo_delta, self.pred_social_delta, needs)
+            + self.delayed_bonus * 0.55
+            + if self.uses == 0 { self.seen_gain } else { 0.0 }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -446,8 +459,7 @@ impl MacroHumanMind {
         }
         let gen = self.val_cache_gen;
         for m in &self.models {
-            let v = Self::value_of_delta(m.pred_homeo_delta, m.pred_social_delta, needs)
-                + m.delayed_bonus * 0.55;
+            let v = m.value(needs);
             let tc = m.key.target_concept;
             if tc != 0 {
                 let mut slot = (tc as usize).wrapping_mul(31) & VAL_CACHE_MASK;
@@ -562,7 +574,21 @@ impl MacroHumanMind {
         plasticity: f32,
     ) -> (f32, u32) {
         let lr_base = 0.14 + 0.34 * plasticity;
+        // Novel experience has moderate baseline surprise.
+        let novel = (Self::neutral_net_delta(delta, social_d).abs().clamp(0.05, 0.50), 0);
         if let Some(ci) = self.find_model_exact_idx(key) {
+            if self.models[ci].uses == 0 {
+                let m = &mut self.models[ci];
+                m.pred_homeo_delta = delta;
+                m.pred_social_delta = social_d;
+                m.pred_next_self_proto = next_self_proto;
+                m.pred_closer = closer_delta;
+                m.uncertainty = 0.45;
+                m.uses = 1;
+                m.freshness = 0.85;
+                self.refresh_fallback_entry(ci);
+                return novel;
+            }
             let (err, prev_uses) = {
                 let m = &mut self.models[ci];
                 let prev_uses = m.uses;
@@ -620,6 +646,7 @@ impl MacroHumanMind {
             pred_closer: closer_delta,
             uncertainty: 0.45,
             uses: 1,
+            seen_gain: 0.0,
             freshness: 0.85,
         });
         if evicted {
@@ -627,8 +654,7 @@ impl MacroHumanMind {
         } else {
             self.index_insert_model(new_idx);
         }
-        // Novel experience has moderate baseline surprise.
-        (Self::neutral_net_delta(delta, social_d).abs().clamp(0.05, 0.50), 0)
+        novel
     }
 
     fn apply_delayed_credit(&mut self, key: ModelKey, credit: f32, plasticity: f32) {
@@ -743,8 +769,8 @@ impl MacroHumanMind {
         {
             return;
         }
-        // Delta-grounded observation: only seed a tentative prior when a visible peer
-        // demonstrably improved its apparent vitality right after executing an observable verb.
+        // Delta-grounded observation: an action becomes worth a try when a visible peer looked
+        // better right after it. What it did for that peer cannot be seen, so nothing is promised.
         for (i, ag) in obs.entities.iter().enumerate() {
             if !ag.is_agent || ag.identity == 0 || ag.last_verb == 255 {
                 continue;
@@ -785,18 +811,18 @@ impl MacroHumanMind {
                 verb: ag.last_verb,
                 param_bucket,
             };
-            let prior_boost = (peer_delta * 0.45 * plasticity).clamp(0.02, 0.14);
             if self.find_model_exact_idx(key).is_none() {
                 let idx = self.models.len();
                 self.models.push(CausalEntry {
                     key,
-                    pred_homeo_delta: [prior_boost, 0.0, 0.0, 0.0],
+                    pred_homeo_delta: [0.0; 4],
                     pred_social_delta: 0.0,
                     delayed_bonus: 0.0,
                     pred_next_self_proto: next_self_proto,
                     pred_closer: 0.0,
                     uncertainty: 0.82,
                     uses: 0,
+                    seen_gain: (peer_delta * 0.45 * plasticity).clamp(0.02, 0.14),
                     freshness: 0.45 + 0.25 * plasticity,
                 });
                 self.index_insert_model(idx);
@@ -953,6 +979,18 @@ impl MacroHumanMind {
         }
     }
 
+    /// Read-only: what this mind expects of an action without a target, averaged over every
+    /// situation it knows the action in, for a body that needs everything equally.
+    pub fn audit_learned_value(&self, verb: u8, param: u8) -> Option<f32> {
+        let known: Vec<f32> = self
+            .models
+            .iter()
+            .filter(|m| m.key.target_concept == 0 && (m.key.verb, m.key.param_bucket) == (verb, param))
+            .map(|m| m.value([1.0; 5]))
+            .collect();
+        (!known.is_empty()).then(|| known.iter().sum::<f32>() / known.len() as f32)
+    }
+
     #[inline]
     fn param_bucket(opt: ActionOption) -> u8 {
         if opt.target_slot.is_some() {
@@ -1035,11 +1073,7 @@ impl UniversalMind for MacroHumanMind {
                             };
                             let relieves_need = self
                                 .lookup_model(h_key)
-                                .map(|(m, _)| {
-                                    Self::value_of_delta(m.pred_homeo_delta, m.pred_social_delta, needs)
-                                        + m.delayed_bonus * 0.55
-                                        > 0.02
-                                })
+                                .map(|(m, _)| m.value(needs) > 0.02)
                                 .unwrap_or(false);
                             if !relieves_need {
                                 continue;
@@ -1098,9 +1132,7 @@ impl UniversalMind for MacroHumanMind {
 
                 let (imm_val, rollout_val, uncertainty) =
                     if let Some((m, is_exact)) = self.lookup_model(key) {
-                        let mut imm =
-                            Self::value_of_delta(m.pred_homeo_delta, m.pred_social_delta, needs)
-                                + m.delayed_bonus * 0.55;
+                        let mut imm = m.value(needs);
                         let mut roll = 0.0f32;
 
                         // 2-step rollout A: self-state transition (O(1) cached).

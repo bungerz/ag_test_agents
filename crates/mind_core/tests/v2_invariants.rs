@@ -814,3 +814,77 @@ fn v2_liking_or_disliking_someone_never_picks_the_action() {
         assert_eq!(choice_after(true), choice_after(false), "seed {seed}");
     }
 }
+
+/// Watching someone get better says "that looked good for them", never what it is good for:
+/// a hungry and a freezing watcher must be drawn to it equally.
+#[test]
+fn v2_a_copied_action_never_promises_what_was_not_seen() {
+    let option = |verb, param| ActionOption { verb, target_slot: None, param };
+    let scene = |tick, homeostasis, peer_state, peer_verb, options: Vec<ActionOption>| {
+        UniversalObservation {
+            tick,
+            age_ratio: 0.02,
+            homeostasis,
+            feelings: FeelingSignals { comfort: 0.6, curiosity: 0.5, ..Default::default() },
+            entities: vec![PerceivedEntity {
+                handle: 1,
+                identity: 9,
+                is_agent: true,
+                dist_norm: 0.25,
+                last_verb: peer_verb,
+                last_param: 2,
+                apparent_state: peer_state,
+                ..Default::default()
+            }],
+            options,
+            ..Default::default()
+        }
+    };
+    let (hungry, freezing) = ([0.25, 0.85, 0.9, 0.9], [0.85, 0.25, 0.9, 0.9]);
+    let mut copied = 0;
+    for seed in 0..200u64 {
+        let choice = |body: [f32; 4]| {
+            let mut mind = MacroHumanMind::new();
+            let _ = mind.decide(&scene(1, body, 0.4, 255, vec![option(6, 0)]), seed);
+            mind.observe_outcome(&scene(2, body, 0.7, 1, vec![]));
+            assert_eq!(mind.telemetry().social_priors_seeded, 1);
+            mind.decide(&scene(3, body, 0.7, 255, vec![option(5, 1), option(1, 2)]), seed)
+        };
+        assert_eq!(choice(hungry), choice(freezing), "seed {seed}");
+        copied += choice(hungry);
+    }
+    assert!(copied > 150, "copying itself must keep working: {copied} of 200");
+}
+
+/// One own try counts for more than anything seen: a copied action that then does nothing
+/// must be worth nothing.
+#[test]
+fn v2_the_first_own_try_replaces_what_was_seen() {
+    let rest = ActionOption { verb: 6, target_slot: None, param: 0 };
+    let copied = ActionOption { verb: 1, target_slot: None, param: 2 };
+    let scene = |tick, peer_state, peer_verb, options: Vec<ActionOption>| UniversalObservation {
+        tick,
+        age_ratio: 0.02,
+        homeostasis: [0.3, 0.85, 0.9, 0.9],
+        feelings: FeelingSignals { comfort: 0.6, curiosity: 0.5, ..Default::default() },
+        entities: vec![PerceivedEntity {
+            handle: 1,
+            identity: 9,
+            is_agent: true,
+            dist_norm: 0.25,
+            last_verb: peer_verb,
+            last_param: 2,
+            apparent_state: peer_state,
+            ..Default::default()
+        }],
+        options,
+        ..Default::default()
+    };
+    let mut mind = MacroHumanMind::new();
+    let _ = mind.decide(&scene(1, 0.4, 255, vec![rest]), 1);
+    mind.observe_outcome(&scene(2, 0.7, 1, vec![]));
+    assert!(mind.audit_learned_value(1, 2).unwrap() > 0.05);
+    let _ = mind.decide(&scene(3, 0.7, 255, vec![copied]), 1);
+    mind.observe_outcome(&scene(4, 0.7, 255, vec![]));
+    assert!(mind.audit_learned_value(1, 2).unwrap().abs() < 1e-6);
+}
