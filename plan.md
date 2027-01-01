@@ -520,6 +520,13 @@ Replaced by Phase 5 below. **On hold until people last:** new sounds, marks, mor
 | Resting when nothing is lacking | 27 of 30 | `+467` |
 | Remembering where food was | 3 of 30 (4 without) | no clear change |
 
+**What the first tests of step 2 showed** (before building; 20 wilderness worlds and clean test rooms, for measuring only). In a simple room today's mind already picks the better of two things. Two things go wrong in the wilderness:
+1. **Habits don't look.** A habit takes any thing of its kind. In the simplest room people pick right 97% of the time without habits and 51% with them. In the wilderness at least half of the useless bites of hungry people come from habit, and such a habit never fades, because a useless bite does not hurt.
+2. **People learn how food differs from everything around, not how it differs from other things they bit.** A bite that does nothing is skipped when the mind learns which traits matter, and a good bite is compared with all that is in view. So real food is filed under kinds where only 35% of the bites were food, and the trait that tells food ranks 5th or 6th of 17. Compared with other bites instead, useless ones included, it ranks 2nd, and rich food is valued three times as high (`+0.08` instead of `+0.03`).
+   - My first guess, that the *other deeds* drown the right trait, was **wrong**: letting only eating teach changes nothing (rank and value stay the same).
+   - The first version of the test room did not show the fault. With surroundings that look different, and food that shows as little of its trait as in the wild, today's mind picks by pure chance (48-53% in 8 settings), with and without habits.
+   - Comparing bites alone is no cure: 40 births per world against 57, 1 world lasting against 2. This fits the table above, where A alone did no good either.
+
 **Goal:** people learn for themselves, from how things look, what a deed will do to them, and count on that when they think ahead. Nobody tells them what food is.
 
 **DNA or tinkering?** A general way of learning: it works for any deed and any trait and knows neither. The mind already learns this way what comes *within reach* after a deed (`results.rs`); it is missing for what a deed does to *one's own body*.
