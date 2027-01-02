@@ -9,7 +9,7 @@
 use std::collections::VecDeque;
 
 use crate::v2::{
-    mix64, ActionOption, PerceivedEntity, UniversalMind, UniversalMindTelemetry, UniversalObservation,
+    mix64, ActionOption, PerceivedEntity, Remembered, UniversalMind, UniversalMindTelemetry, UniversalObservation,
     CUE_DIM, ENTITY_FEAT_DIM, SELF_FEAT_DIM,
 };
 
@@ -637,6 +637,14 @@ impl UniversalMind for OneMind {
 
     fn weighed(&self) -> &[(f32, f32)] {
         &self.weighed
+    }
+
+    fn remembered(&self) -> Vec<Remembered> {
+        self.deeds.iter().map(|d| {
+            let all = || d.lived.iter().chain(&d.other);
+            let from = [Source::Lived, Source::Seen, Source::Told].map(|s| all().filter(|m| m.source == s).count());
+            Remembered { verb: d.verb, from, worth: all().map(|m| m.worth).sum::<f32>() / all().count().max(1) as f32 }
+        }).collect()
     }
 
     fn telemetry(&self) -> UniversalMindTelemetry {

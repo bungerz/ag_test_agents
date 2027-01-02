@@ -8,3 +8,4 @@ world_core = { path = "../world_core" }
 mind_core = { path = "../mind_core" }
 env_v2 = { path = "../env_v2" }
 macro_sketch = { path = "../macro_sketch" }
+living = { path = "../living" }

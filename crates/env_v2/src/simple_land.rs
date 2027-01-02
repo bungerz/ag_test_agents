@@ -25,7 +25,7 @@ const SEES_PEOPLE: usize = 10;
 /// The most food one can eat in a moment.
 const MOUTHFUL: f32 = 0.25;
 /// Places are seen as things too. Their handles start here.
-const PLACE_HANDLE: usize = 1 << 40;
+const PLACE_HANDLE: usize = 1 << 30;
 
 /// What a body can do. Each world has its own numbers for these.
 pub const REST: usize = 0;
@@ -214,6 +214,17 @@ impl Person {
     pub fn comfort(&self) -> f32 {
         let fed = 1.0 - (1.0 - self.energy.clamp(0.0, 1.0)).powi(2);
         0.6 * fed + 0.25 * self.integrity + 0.15 * self.stamina
+    }
+
+    /// Who carries this child around, as an index. Only to look at from outside, like the next one.
+    pub fn is_carried_by(&self) -> Option<usize> {
+        self.carried_by
+    }
+
+    /// How the last moment felt: getting better or worse, company, how one's children are doing, and
+    /// being treated badly.
+    pub fn felt(&self) -> [f32; 4] {
+        self.feels
     }
 }
 

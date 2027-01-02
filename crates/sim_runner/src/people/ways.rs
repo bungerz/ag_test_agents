@@ -51,9 +51,15 @@ fn live_until(l: &mut Living, moment: u64) {
 
 fn stretch(l: &mut Living, until: u64) -> Vec<Act> {
     live_until(l, until - STRETCH);
-    l.acts = Some(Vec::new());
-    live_until(l, until);
-    l.acts.take().unwrap_or_default()
+    let mut acts = Vec::new();
+    while l.land.tick < until {
+        l.moment_seen_by(&mut |c| {
+            if c.land.is_grown(c.who) {
+                acts.push(act(c.land, c.who));
+            }
+        });
+    }
+    acts
 }
 
 /// Looks for customs in one world. `None` if nobody is left, or if it cannot be told whether people

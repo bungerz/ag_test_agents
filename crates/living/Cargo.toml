@@ -1,0 +1,8 @@
+[package]
+name = "living"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+mind_core = { path = "../mind_core" }
+env_v2 = { path = "../env_v2" }

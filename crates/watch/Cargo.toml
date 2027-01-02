@@ -1,0 +1,12 @@
+[package]
+name = "watch"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+living = { path = "../living" }
+env_v2 = { path = "../env_v2" }
+mind_core = { path = "../mind_core" }

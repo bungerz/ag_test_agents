@@ -17,6 +17,6 @@ pub use macro_mind::{
 };
 pub use routines::MAX_ROUTINES;
 pub use protocol::{
-    mix64, ActionOption, PerceivedEntity, UniversalMind, UniversalMindTelemetry,
+    mix64, ActionOption, PerceivedEntity, Remembered, UniversalMind, UniversalMindTelemetry,
     UniversalObservation, UniversalRandomMind, CUE_DIM, ENTITY_FEAT_DIM, SELF_FEAT_DIM, SIGNAL_DIM,
 };

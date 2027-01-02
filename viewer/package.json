@@ -1,0 +1,8 @@
+{
+  "name": "viewer",
+  "private": true,
+  "type": "module",
+  "description": "Looks on while people live in the simple worlds.",
+  "scripts": { "build": "node build.mjs" },
+  "devDependencies": { "esbuild": "0.28.2", "three": "0.188.0" }
+}

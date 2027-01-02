@@ -6,6 +6,8 @@ members = [
     "crates/env_v2",
     "crates/sim_runner",
     "crates/macro_sketch",
+    "crates/living",
+    "crates/watch",
 ]
 
 [profile.release]

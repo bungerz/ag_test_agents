@@ -11,6 +11,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "living"
+version = "0.1.0"
+dependencies = [
+ "env_v2",
+ "mind_core",
+]
+
+[[package]]
 name = "macro_sketch"
 version = "0.1.0"
 
@@ -23,9 +31,19 @@ name = "sim_runner"
 version = "0.1.0"
 dependencies = [
  "env_v2",
+ "living",
  "macro_sketch",
  "mind_core",
  "world_core",
+]
+
+[[package]]
+name = "watch"
+version = "0.1.0"
+dependencies = [
+ "env_v2",
+ "living",
+ "mind_core",
 ]
 
 [[package]]

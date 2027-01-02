@@ -1,2 +1,4 @@
 /target/
 *.log
+/viewer/node_modules/
+/viewer/world.wasm

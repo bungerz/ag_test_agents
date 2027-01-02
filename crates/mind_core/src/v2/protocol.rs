@@ -104,6 +104,16 @@ pub struct UniversalMindTelemetry {
     pub forgotten_total: u64,
 }
 
+/// What is remembered of one deed. Only to look at from outside.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Remembered {
+    pub verb: u8,
+    /// How many memories of it were lived, seen in others, and told.
+    pub from: [usize; 3],
+    /// How good it has looked on average.
+    pub worth: f32,
+}
+
 /// World-agnostic v2 autonomous mind contract.
 pub trait UniversalMind: Send {
     /// Provisional choice before everyone sees what others have begun, without mutating memory.
@@ -123,6 +133,11 @@ pub trait UniversalMind: Send {
     /// How good each option of the last choice seemed, and how well known. Only to look at from outside.
     fn weighed(&self) -> &[(f32, f32)] {
         &[]
+    }
+
+    /// What is remembered of each deed. Only to look at from outside.
+    fn remembered(&self) -> Vec<Remembered> {
+        Vec::new()
     }
 
     /// The same mind once more, to see how a life would have gone on with other luck.

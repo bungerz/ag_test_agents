@@ -9,14 +9,7 @@ use mind_core::v2::{
 };
 use world_core::DeathCause;
 
-#[inline]
-pub fn agent_seed(world_seed: u64, tick: u64, idx: usize) -> u64 {
-    let mut z = world_seed
-        ^ tick.wrapping_mul(0x9e3779b97f4a7c15)
-        ^ (idx as u64).wrapping_mul(0xbf58476d1ce4e5b9);
-    z = (z ^ (z >> 30)).wrapping_mul(0x94d049bb133111eb);
-    z ^ (z >> 31)
-}
+pub use living::agent_seed;
 
 /// `None` is the random baseline.
 pub fn make_mind(cfg: Option<MacroMindConfig>) -> Box<dyn UniversalMind> {

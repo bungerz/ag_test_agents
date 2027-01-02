@@ -42,7 +42,7 @@ Give them only four things:
 > If **no**, leave it out. If unsure, pause and ask.
 
 **Automated Enforcement:**
-`crates/sim_runner/src/main.rs::first_rule_static_audit_zero_social_code` scans all `.rs` files in `crates/world_core/src`, `crates/mind_core/src`, `crates/env_v2/src` and `crates/macro_sketch/src` (including comments) for forbidden social/civilization identifiers:
+`crates/sim_runner/src/main.rs::first_rule_static_audit_zero_social_code` scans all `.rs` files in `crates/world_core/src`, `crates/mind_core/src`, `crates/env_v2/src`, `crates/macro_sketch/src`, `crates/living/src` and `crates/watch/src` (including comments) for forbidden social/civilization identifiers:
 `group_id`, `tribe`, `leader`, `owner`, `property`, `trade`, `currency`, `reputation`, `law`, `vote`, `recipe`, `tech_tree`, `building_type`, `profession`.
 
 *(Note: copying an action you watch someone do, or remembering which face was nearby when you got hurt, are general learning abilities — never rules about who to obey, who is a friend, or how to share.)*
@@ -104,6 +104,8 @@ Zero external dependencies (`no_std`-style pure Rust, fast single-core execution
 | **`crates/env_v2/src/simple_land.rs`** | Simple worlds that are all different: a few places, things, hands. What is made stays and can be used by those who could not make it. | No knowledge of any mind. What comes of a deed is told to nobody. |
 | **`crates/env_v2`** | Worlds for the v2 mind: an adapter to the wilderness of `world_core`, and small test rooms (alien world, arena, crisis, World 5, migration). | What the test rooms contain was placed there by us, so it never counts as something people made. |
 | **`crates/macro_sketch`** | The whole idea in a rough model, in seasons and generations (see `SKETCH.md`). | No dependencies. What it gives its people ready-made is not shown to be learnable. |
+| **`crates/living`** | The one loop that brings a simple land and the minds in it together, moment by moment. The experiments and the viewer both run it. | No rules of its own. |
+| **`crates/watch`** and **`viewer/`** | Looking on: writes out after each moment all there is to see, and a page that shows it (`viewer/README.md`). | Only reads. A test checks that a watched world goes on exactly like an unwatched one. |
 | **`crates/sim_runner`** | Zero-allocation sensory-motor bridge (`VIEW_RADIUS = 4`, `HEAR_RADIUS = 6`), deterministic multi-world/multi-seed experiment suites, speed benchmark, and First Rule static audit. | Only place allowed to inspect hidden audit provenance for reporting. |
 
 ### Performance Budget
@@ -135,6 +137,8 @@ cargo run --release -p sim_runner -- --suite layer4 --worlds 10 --seeds 3
 cargo run --release -p sim_runner -- --suite v2 --seeds 20 --json-out after.json
 # The one mind in simple worlds, and the same with abilities left out (about a minute)
 cargo run --release -p sim_runner -- --suite people --worlds 24 --moments 3000 --only Full,Random,Alone
+# Watch a world: open viewer/nobody-told-them.html. To see a run exactly as the experiments have it:
+cargo run --release -p watch --example record -- 7010 1500 world-7010.rec
 # Only some worlds or versions, other seeds, and before/after in the same worlds
 cargo run --release -p sim_runner -- --suite v2 --seeds 20 --bench crisis,wilderness --only full
 cargo run --release -p sim_runner -- --suite v2 --seeds 20 --seed-offset 300
