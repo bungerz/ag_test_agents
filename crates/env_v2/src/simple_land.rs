@@ -283,6 +283,7 @@ impl SimpleLand {
             assumed.firm = ir.next_range_f32(0.25, 0.45);
             assumed.telling = ir.next_range_f32(0.75, 0.95);
             assumed.travel = ir.next_range_f32(0.10, 0.22);
+            assumed.things_last = ir.next_range_f32(1500.0, 3000.0);
         }
         let shows_as = std::array::from_fn(|_| std::array::from_fn(|_| r.next_normal()));
         let mut n = SeededRng::from_seed(mix64(numbers ^ 0x9a3e));
@@ -314,7 +315,11 @@ impl SimpleLand {
         // and two are only good for something else.
         let food = [r.next_range_f32(0.1, 0.5), -1.0, -1.0, r.next_range_f32(-2.0, 0.2), -0.6, -0.9];
         for (k, food) in food.into_iter().enumerate() {
-            let help = 0.15 * r.next_normal();
+            let help = if self.ideal && k >= 4 {
+                r.next_range_f32(0.25, 0.65)
+            } else {
+                0.15 * r.next_normal()
+            };
             let look = self.look(food, help, false, k == 2, r);
             self.kinds.push(Kind { look, food, help, firm: false, hands: 0.0, inside: None, steps: 0, from: None });
         }
@@ -330,7 +335,7 @@ impl SimpleLand {
         }
         // How many people each of them could feed in the whole land, if all of it were eaten.
         let feeds_people = if self.ideal {
-            [6.0, 10.0, 44.0, 4.0, 0.0, 0.0]
+            [5.0, 8.0, 32.0, 3.0, 0.0, 0.0]
         } else {
             [18.0, 30.0, 40.0, 4.0, 0.0, 0.0]
         };
@@ -347,7 +352,11 @@ impl SimpleLand {
                 Some((inside, many)) => self.kinds[inside as usize].feeds() * f32::from(many),
                 None => self.kinds[k].feeds().max(0.05),
             };
-            let a_moment = if k >= 4 { 0.25 } else { a.plenty * feeds_people[k] * a.hunger / worth };
+            let a_moment = if k >= 4 {
+                if self.ideal { 1.2 } else { 0.25 }
+            } else {
+                a.plenty * feeds_people[k] * a.hunger / worth
+            };
             for p in 0..PLACES {
                 self.grows[p][k] = a_moment * rich[p] / all;
             }
@@ -381,7 +390,7 @@ impl SimpleLand {
         // Something firm helps with what is put to it. What is put to it is what it becomes.
         let food = if firm_with {
             if self.ideal && y.help > 0.0 {
-                x.food.max(0.0) + 0.85 * y.help
+                x.food.max(0.1) + 0.9 * y.help
             } else {
                 x.food + if self.ideal { 0.65 } else { 0.5 } * y.help.max(0.0)
             }
@@ -390,7 +399,7 @@ impl SimpleLand {
         };
         let help = {
             let base = part * x.help + (1.0 - part) * y.help;
-            if self.ideal && firm_with { base.max(0.7 * x.help.max(y.help)) } else { base }
+            if self.ideal && firm_with { base.max(0.8 * x.help.max(y.help)) } else { base }
         };
         let steps = 1 + x.steps.max(y.steps);
         let (drag, surprise) = (if firm_with && self.ideal { 0.0 } else { a.drag }, a.surprise);

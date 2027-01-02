@@ -868,3 +868,32 @@ target/release/sim_runner --suite people --ideal --worlds 10 --first {7000,7010,
 1. **Cumulative depth and inheritance are real:** `Full` far outstrips `NoLastingThings` and `Alone` on both depth and inheriting unseen craft products.
 2. **Lasting made things still slightly cost survival/population:** `NoLastingThings` survives in more worlds (`57/60` vs `48/60`) and averages slightly more people (`67.7` vs `59.5`, CI `[-17.2, +0.3]`). Removing made things in `Alone` actually *raises* population (`+9.97% [+2.54, +17.91]`). Meanwhile `Full`'s vanish CI flipped strongly negative compared to before the clutter fix (`+12.1%` → `-2.09%`), showing the clutter fix helped substantially.
 3. **`NoImagining` matches `Full`:** unlike in the rough model, removing imagining (`19.2` depth, `52.0%` inherit, `47/60` survive) makes no clear difference here (`deep_end = +0.85 [-2.63, +4.27]`).
+
+## Question C: does it snowball? (round 2 of 2)
+
+**What changed since Round 1 (`crates/mind_core/src/one.rs`, `crates/mind_core/tests/one_mind.rs`, `crates/env_v2/src/simple_land.rs`, `GIVEN.md`):**
+
+| Finding from Round 1 | Fix |
+|---|---|
+| `SHOW` hijacked ~35% of deeds via 4 random `ITS_DEED` bits initialized at `matters = 2.0` and `0.008` passive popularity tie-breaker | Initialized `ITS_DEED..ITS_DEED+4` weights to `0.3` like `WHO`; softened passive popularity tie-breaker from `0.008` to `0.003` |
+| Multi-target neutral deeds crowded out actual follow-up deeds in `m.next`, preventing `imagine()` from backing up newly learned craft payoffs | Bumped `NEXT` from `3` to `4` and stored up to `4` **distinct deeds** in `m.next` (added unit test `multi_target_neutral_deed_does_not_crowd_out_followup_imagination`). *(Tried `imagine()` sweeps `3 -> 6`, reverted back to `3` because `6` accelerated drift of lived `worth` toward neutral watched memories in `watched_experience_transfers_and_is_not_evicted_by_watching`.)* |
+| `--ideal` stations could expire in 200 ticks, raw materials `k >= 4` were scarce (`0.25`/tick) with mean-zero `help`, and untouched nature left little headroom for crafted food | In `--ideal`: `things_last = 1500..3000`, raw materials `k >= 4` have `help = 0.25..0.65` and `1.2`/tick supply (still negative raw food), `feeds_people = [5, 8, 32, 3, 0, 0]`, `firm_with` yields `x.food.max(0.1) + 0.9 * y.help` and `help` floor `0.8 * x.help.max(y.help)`. Fixed `GIVEN.md` `SEES_THINGS` doc (`18 -> 14`) |
+
+**On dev worlds (`0-11`, 3000 moments):**
+- Ideal snowball (`0-11`, `297 s`): `Full` **`64`** people (vs `NoLastingThings` **`43`**), `21.5 -> 28.1` (`9/12` deeper), `10/12` inherit > 50% (mean **`67%`**), vanish **`-11.0% [-17.4, -3.8]`** people and **`-3.0% [-4.9, -1.0]`** comfort. `NoImagining`: `60` people, `21.8 -> 25.2` (`9/12`), `9/12` inherit (`60%`), vanish `-3.1% [-10.7, +6.5]` / `-1.4% [-3.1, +0.3]`. `NoLastingThings`: `43` people, `2.8 -> 2.5` (`3/12`), `0/12` inherit (`2%`), vanish `-2.0% [-8.0, +2.3]` / `+0.0% [-0.8, +0.8]`. `Alone`: `4` people, `8.6 -> 3.8` (`1/12`), `3/12` inherit (`22%`). `Random`: `0`.
+- Ideal organising non-regression (`0-11`, `145 s`): `SHOW` dropped **`35% -> 29%`** (`NoFollowing` `26%`, `Alone` `20%`); `PUT_TOGETHER` `2% -> 3%`; crafted food (`more`) **`0.21 -> 0.45`** (vs `NoLastingThings` `0.06`). `Full` `10/12` survive (`64` people), `8/12` beyond chance, `9/12` learned joining, **`8/12` both** (up from `7/12`); `NoFollowing` `8/12` learned joining; repeat partners `+17.3 [+14.7, +20.8]`.
+- Varied organising non-regression (`0-11`, `219 s`): `Full` `12/12` survive (`101` people), `12/12` beyond chance, **`7/12` both** (up from `6/12`), `SHOW` `28%`; `NoFollowing` `12/12` survive, `12/12` beyond chance, `7/12` learned joining (up from `6/12`).
+
+**Claims, written down before the run.** Fresh **ideal** worlds `7100-7159`, 3000 moments, run once. A matched 60-world **varied** snowball check (`7100-7159`, `Full,Alone,NoLastingThings`) is reported alongside.
+
+| # | Claim | Holds when | We expect |
+|---|---|---|---|
+| 1 | What they make still goes deeper at the end | `Full`'s `deep_end - deep_middle` has 95% CI > 0, `deep_end > deep_middle` in `>= 30/60` worlds, **and** `Full`'s `deep_end` is clearly deeper than `NoLastingThings` (95% CI > 0) | **Holds** (dev `21.5 -> 28.1`, `9/12` deeper, vs `2.8 -> 2.5`) |
+| 2 | Most use things they never saw being made | `inherit > 0.5` in `>= 30/60` worlds, **and** mean `inherit` clearly above `NoLastingThings` (95% CI > 0) | **Holds** (dev `10/12 > 50%`, `67%` avg, vs `2%`) |
+| 3 | They fall back if all made things vanish | `fall_people` **or** `fall_well` has 95% CI strictly below zero | **Holds** (dev `-11.0% [-17.4, -3.8]` pop, `-3.0% [-4.9, -1.0]` well) |
+
+```bash
+target/release/sim_runner --suite people --ideal --worlds 10 --first {7100,7110,7120,7130,7140,7150} --moments 3000 --only Full,Alone,NoImagining,NoLastingThings,Random --snowball --out crates/sim_runner/results/people_c2_ideal_*.csv
+target/release/sim_runner --suite people --worlds 20 --first {7100,7120,7140} --moments 3000 --only Full,Alone,NoLastingThings --snowball --out crates/sim_runner/results/people_c2_varied_*.csv
+```
+

@@ -367,3 +367,40 @@ fn local_habit_breaks_ties_between_equal_deeds() {
     let without = run(Lacks { following: true, ..Lacks::default() });
     assert!(without[1].abs_diff(without[2]) < 45, "without: {without:?}");
 }
+
+#[test]
+fn multi_target_neutral_deed_does_not_crowd_out_followup_imagination() {
+    const NOISE: u8 = 11;
+    let mut m = mind(Lacks::default());
+    let mut felt = 0.0;
+    let mut open = false;
+    let mut opened = 0usize;
+    for t in 0..800u64 {
+        let mut entities = vec![thing(1, if open { 0.9 } else { 0.1 })];
+        for k in 0..6usize {
+            entities.push(person(10 + k));
+        }
+        let mut options = vec![ActionOption { verb: REST, target_slot: None, param: 0 }];
+        options.push(ActionOption { verb: if open { BITE } else { OPEN }, target_slot: Some(0), param: 0 });
+        for s in 1..entities.len() {
+            options.push(ActionOption { verb: NOISE, target_slot: Some(s as u16), param: 0 });
+        }
+        let mut obs = UniversalObservation { entities, options, homeostasis: [0.5; 4], ..Default::default() };
+        obs.feelings.homeostatic_delta = felt;
+        obs.feelings.comfort = 0.5;
+        let c = m.decide(&obs, t * 19 + 5);
+        felt = match (c, open) {
+            (1, true) => 0.18,
+            (1, false) => -0.02,
+            _ => 0.0,
+        };
+        if t >= 500 && c == 1 && !open {
+            opened += 1;
+        }
+        if c == 1 {
+            open = !open;
+        }
+    }
+    assert!(opened > 70, "opened={opened}");
+}
+

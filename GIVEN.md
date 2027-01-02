@@ -63,9 +63,9 @@ Only how strongly they are felt, and that is inherited (`InheritedNature`): `cur
 ### Nature
 - Six places in a ring, and six things that are there by nature: one or two feed a little as they are, one has to be opened first, one holds much and opens only when several people work on it in the same moment, two are only good for something else. Which is which, and how they look, differs in every world. So do 17 other numbers.
 - Two things put together always give the same third, or do not hold. Some of what is made stays in its place and helps with whatever is put to it. Some takes several people to finish. There is no last step.
-- What is made stays until it wears out. Anybody can use it. Natural things are not evicted or hidden by made clutter; durable crafted things stay visible next (up to 6 of 18 seen).
+- What is made stays until it wears out. Anybody can use it. Natural things are not evicted or hidden by made clutter; durable crafted things stay visible next (up to 6 of 14 seen).
 - Who has free hands on a thing when it opens has some of what comes out in them; who holds a helpful tool gets an immediate bite from what remains. The rest falls on the ground, for anybody.
-- Denser food nourishes more per mouthful. An optional `--ideal` world mode draws cleaner cooperation/crafting ranges (where durable stations can turn raw materials into food without losing usefulness) while still shuffling every verb ID, feature index, look, and combination per world.
+- Denser food nourishes more per mouthful. An optional `--ideal` world mode draws cleaner cooperation/crafting ranges (longer-lasting durable stations, plentiful raw crafting materials with positive tool/station potential, and stations that turn raw materials into food without losing usefulness) while still shuffling every verb ID, feature index, look, and combination per world.
 - Look-alikes tend to be good for the same. How much, differs.
 
 ### What a body can do
@@ -97,6 +97,6 @@ Inherited as strengths: `curiosity` (fades on deeds whose outcomes never vary), 
 - One sees what others do, to what, and how well they look.
 - One notices how many others are busy with the same thing, and who is just beginning with something.
 - One puts oneself in another's place: what they hold is felt like what one holds oneself.
-- A head holds 32 lived memories and 32 seen/told memories of each deed. The five most like this moment come to mind from each pool (own experience weighs twice as much as seen/told, and similarity ignores where a memory came from). And a deed is judged by how the next four moments go and how life looks from there.
+- A head holds 32 lived memories and 32 seen/told memories of each deed. The five most like this moment come to mind from each pool (own experience weighs twice as much as seen/told, and similarity ignores where a memory came from). Each memory keeps up to four distinct follow-up deeds. And a deed is judged by how the next four moments go and how life looks from there.
 - How tiring moving to another place (`GO`) is differs in every world.
 - The first 40 people come as grown-ups who know nothing, at peace and well fed.

@@ -36,7 +36,7 @@ const PARTS: usize = JUST_NOW + 8;
 const ROOM: usize = 32;
 const SEEN_ROOM: usize = 32;
 /// So many of the things one could do next are remembered with a moment.
-const NEXT: usize = 3;
+const NEXT: usize = 4;
 /// So many moments go by before one judges what was done.
 const AWHILE: usize = 4;
 /// So many memories come to mind at once from each pool: the ones most like this moment.
@@ -224,6 +224,9 @@ impl OneMind {
             // people until one knows better.
             let mut matters = [2.0 * self.nature.likeness; PARTS];
             matters[WHO] = 0.3;
+            for k in ITS_DEED..ITS_DEED + 4 {
+                matters[k] = 0.3;
+            }
             self.deeds.push(Deed { verb, param, matters, off: 0.005, lived: Vec::new(), other: Vec::new() });
             self.deeds.len() - 1
         })
@@ -304,7 +307,7 @@ impl OneMind {
         } else if now {
             0.015 * follow * (1.0 - g.lived_known)
         } else {
-            0.008 * follow * (g.seen / most_seen)
+            0.003 * follow * (g.seen / most_seen)
         };
         along + g.worth + curious * cur_scale * (1.0 - g.known) + whim * (2.0 * deed_whim + 0.15 * opt_noise)
     }
@@ -587,7 +590,16 @@ impl UniversalMind for OneMind {
         let felt = f.homeostatic_delta + f.closeness + f.care - f.unfairness;
         if let Some(was) = self.last.take() {
             self.usual += 0.01 * (felt + self.later() * best - self.usual);
-            let next = order.iter().take(NEXT).map(|&k| options[k].0.clone()).collect();
+            let mut next: Vec<Moment> = Vec::with_capacity(NEXT);
+            for &k in &order {
+                let m = &options[k].0;
+                if !next.iter().any(|n| n.deed == m.deed) {
+                    next.push(m.clone());
+                    if next.len() == NEXT {
+                        break;
+                    }
+                }
+            }
             let mut lately = std::mem::take(&mut self.lately);
             self.went_on(&mut lately, Source::Lived, (was, felt, next), best);
             self.lately = lately;
