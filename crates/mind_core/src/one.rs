@@ -25,24 +25,34 @@ const ITS_DEED: usize = ALIVE + 5;
 const TO_ME: usize = ITS_DEED + 4;
 const TO_SOMEONE: usize = TO_ME + 1;
 const PEOPLE: usize = TO_ME + 2;
-const SEEN: usize = TO_ME + 3;
-const TOLD: usize = TO_ME + 4;
+// Slots TO_ME + 3 and TO_ME + 4 are left zero; provenance is stored on Memory::source.
 const WHO: usize = TO_ME + 5;
 const CUES: usize = TO_ME + 6;
 /// How many others have just begun to do something to the same.
 const JUST_NOW: usize = CUES + CUE_DIM;
 const PARTS: usize = JUST_NOW + 8;
 
-/// So many memories of each deed fit in a head.
-const ROOM: usize = 40;
+/// So many lived memories, and so many seen/told memories, of each deed fit in a head.
+const ROOM: usize = 32;
+const SEEN_ROOM: usize = 32;
 /// So many of the things one could do next are remembered with a moment.
 const NEXT: usize = 3;
 /// So many moments go by before one judges what was done.
 const AWHILE: usize = 4;
-/// So many memories come to mind at once: the ones most like this moment.
+/// So many memories come to mind at once from each pool: the ones most like this moment.
 const FEW: usize = 5;
 /// How much "nothing known" weighs against what is remembered.
 const UNKNOWN: f32 = 0.15;
+/// How strongly seen/told memories weigh relative to one's own lived memories.
+const OTHER_WEIGHT: f32 = 0.5;
+
+/// Where a memory came from, kept separate from physical similarity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Source {
+    Lived,
+    Seen,
+    Told,
+}
 
 /// What one is born with, each as a strength where 1 is usual.
 #[derive(Clone, Copy, Debug)]
@@ -92,6 +102,7 @@ struct Moment {
 #[derive(Clone, Debug)]
 struct Memory {
     was: Moment,
+    source: Source,
     felt: f32,
     /// How life went from there, as far as one knows by now.
     worth: f32,
@@ -106,7 +117,10 @@ struct Deed {
     verb: u8,
     param: u8,
     matters: [f32; PARTS],
-    memories: Vec<Memory>,
+    /// How far off guesses for this deed usually are.
+    off: f32,
+    lived: Vec<Memory>,
+    other: Vec<Memory>,
 }
 
 /// What one makes of a moment: how good, and how well known.
@@ -114,9 +128,8 @@ struct Deed {
 struct Guess {
     worth: f32,
     known: f32,
+    lived_known: f32,
     nearest: usize,
-    /// How unlike the nearest memory is.
-    off: f32,
     /// How often one has seen others do this in moments like this.
     seen: f32,
 }
@@ -139,9 +152,8 @@ pub struct OneMind {
     nature: Nature,
     lacks: Lacks,
     deeds: Vec<Deed>,
-    /// How life usually goes on, and how far off guesses usually are.
+    /// How life usually goes on.
     usual: f32,
-    off: f32,
     now: u64,
     last: Option<Moment>,
     lately: Lately,
@@ -165,17 +177,36 @@ fn unlike(a: &[f32; PARTS], b: &[f32; PARTS], matters: &[f32; PARTS]) -> f32 {
     sum.iter().sum()
 }
 
+/// The few memories in `pool` that are most like `m`, and how unlike they are.
+fn recall_pool(pool: &[Memory], m: &Moment, matters: &[f32; PARTS]) -> ([(usize, f32); FEW], usize) {
+    let (mut few, mut n) = ([(0, f32::MAX); FEW], 0);
+    for (k, old) in pool.iter().enumerate() {
+        let off = unlike(&m.parts, &old.was.parts, matters) + if old.was.who != m.who { matters[WHO] } else { 0.0 };
+        if n == FEW && off >= few[FEW - 1].1 {
+            continue;
+        }
+        let mut at = n.min(FEW - 1);
+        while at > 0 && few[at - 1].1 > off {
+            few[at] = few[at - 1];
+            at -= 1;
+        }
+        few[at] = (k, off);
+        n = (n + 1).min(FEW);
+    }
+    (few, n)
+}
+
 impl OneMind {
     pub fn new(nature: Nature, lacks: Lacks) -> Self {
         Self {
-            nature, lacks, deeds: Vec::new(), usual: 0.0, off: 0.01, now: 0, last: None, lately: Lately::default(),
+            nature, lacks, deeds: Vec::new(), usual: 0.0, now: 0, last: None, lately: Lately::default(),
             before: UniversalObservation::default(), watched: Vec::new(), dealt: Vec::new(), r: 1, weighed: Vec::new(),
             no_weights: [1.0; ENTITY_FEAT_DIM],
         }
     }
 
     pub fn memories(&self) -> usize {
-        self.deeds.iter().map(|d| d.memories.len()).sum()
+        self.deeds.iter().map(|d| d.lived.len() + d.other.len()).sum()
     }
 
     fn chance(&mut self) -> f32 {
@@ -193,7 +224,7 @@ impl OneMind {
             // people until one knows better.
             let mut matters = [2.0 * self.nature.likeness; PARTS];
             matters[WHO] = 0.3;
-            self.deeds.push(Deed { verb, param, matters, memories: Vec::new() });
+            self.deeds.push(Deed { verb, param, matters, off: 0.005, lived: Vec::new(), other: Vec::new() });
             self.deeds.len() - 1
         })
     }
@@ -214,21 +245,16 @@ impl OneMind {
     }
 
     /// Adds what a deed is done to. `by` is who does it, if not oneself.
-    fn with_target(&self, obs: &UniversalObservation, parts: &mut [f32; PARTS], target: Option<&PerceivedEntity>, by: Option<u64>) -> u64 {
+    fn with_target(&self, obs: &UniversalObservation, parts: &mut [f32; PARTS], verb: u8, target: Option<&PerceivedEntity>, by: Option<u64>) -> u64 {
         let Some(e) = target else { return 0 };
         parts[THING..ALIVE].copy_from_slice(&e.features);
         parts[ALIVE] = f32::from(e.is_agent);
         parts[LOOKS_WELL] = e.apparent_state;
-        let same = obs.entities.iter().filter(|o| o.last_target == Some((e.is_agent, e.handle)) && Some(o.identity) != by);
+        let same = obs.entities.iter().filter(|o| o.last_verb == verb && o.last_target == Some((e.is_agent, e.handle)) && Some(o.identity) != by);
         parts[OTHERS_AT_IT] = (0.5 * same.count() as f32).min(2.0);
-        let now = obs.entities.iter().filter(|o| o.doing.is_some_and(|d| d.1 == Some((e.is_agent, e.handle))));
+        let now = obs.entities.iter().filter(|o| o.doing == Some((verb, Some((e.is_agent, e.handle)))) && Some(o.identity) != by);
         parts[JUST_NOW] = (0.5 * now.count() as f32).min(2.0);
-        if e.is_agent {
-            if by.is_none() && !self.lacks.knowing_who {
-                if let Some(d) = self.dealt.iter().find(|d| d.0 == e.identity) {
-                    (parts[HARMED_ME], parts[HELPED_ME]) = (d.1, d.2);
-                }
-            }
+        let who = if e.is_agent {
             if e.last_verb != 255 {
                 // A deed as four numbers that stand for nothing.
                 let code = mix64(u64::from(e.last_verb) + 77);
@@ -238,67 +264,83 @@ impl OneMind {
                 let seen = obs.entities.iter().any(|o| o.is_agent && o.handle == whom);
                 parts[if seen { TO_SOMEONE } else { TO_ME }] = 1.0;
             }
-        }
-        if self.lacks.knowing_who { 0 } else { e.identity }
-    }
-
-    /// The few memories of this deed that are most like this moment, and how unlike they are.
-    fn recall(&self, m: &Moment) -> ([(usize, f32); FEW], usize) {
-        let d = &self.deeds[m.deed];
-        let (mut few, mut n) = ([(0, f32::MAX); FEW], 0);
-        for (k, old) in d.memories.iter().enumerate() {
-            let off = unlike(&m.parts, &old.was.parts, &d.matters) + if old.was.who != m.who { d.matters[WHO] } else { 0.0 };
-            if n == FEW && off >= few[FEW - 1].1 {
-                continue;
+            if self.lacks.knowing_who { 0 } else { e.identity }
+        } else if e.identity != 0 || self.lacks.knowing_who {
+            if self.lacks.knowing_who { 0 } else { e.identity }
+        } else {
+            // Remember who else was acting on the same inanimate thing.
+            let starting = obs.entities.iter()
+                .filter(|o| o.is_agent && Some(o.identity) != by && o.doing == Some((verb, Some((false, e.handle)))))
+                .map(|o| o.identity)
+                .min();
+            starting.or_else(|| {
+                obs.entities.iter()
+                    .filter(|o| o.is_agent && Some(o.identity) != by && o.last_verb == verb && o.last_target == Some((false, e.handle)))
+                    .map(|o| o.identity)
+                    .min()
+            }).unwrap_or(0)
+        };
+        if who != 0 && by.is_none() && !self.lacks.knowing_who {
+            if let Some(d) = self.dealt.iter().find(|d| d.0 == who) {
+                (parts[HARMED_ME], parts[HELPED_ME]) = (d.1, d.2);
             }
-            let mut at = n.min(FEW - 1);
-            while at > 0 && few[at - 1].1 > off {
-                few[at] = few[at - 1];
-                at -= 1;
-            }
-            few[at] = (k, off);
-            n = (n + 1).min(FEW);
         }
-        (few, n)
+        who
     }
 
     fn guess(&self, m: &Moment) -> Guess {
         let d = &self.deeds[m.deed];
-        let (few, n) = self.recall(m);
-        let mut g = Guess { off: few[0].1, nearest: few[0].0, ..Guess::default() };
-        let (mut sum, mut all) = (UNKNOWN * self.usual, UNKNOWN);
-        for &(k, off) in &few[..n] {
-            let old = &d.memories[k];
-            let like = (-off).exp() * old.times.min(9.0).sqrt();
+        let (lived_few, lived_n) = recall_pool(&d.lived, m, &d.matters);
+        let (other_few, other_n) = recall_pool(&d.other, m, &d.matters);
+        let mut g = Guess { nearest: lived_few[0].0, ..Guess::default() };
+        let (mut sum, mut all, mut lived_all) = (UNKNOWN * self.usual, UNKNOWN, 0.0);
+        for &(k, off) in &lived_few[..lived_n] {
+            let old = &d.lived[k];
+            let like = (-off).exp();
             sum += like * old.worth;
-            g.seen += like * old.was.parts[SEEN];
             all += like;
+            lived_all += like;
+        }
+        for &(k, off) in &other_few[..other_n] {
+            let old = &d.other[k];
+            let like = (-off).exp();
+            sum += OTHER_WEIGHT * like * old.worth;
+            all += OTHER_WEIGHT * like;
+            if old.source == Source::Seen {
+                g.seen += like;
+            }
         }
         g.worth = sum / all;
         g.known = 1.0 - UNKNOWN / all;
+        g.lived_known = 1.0 - UNKNOWN / (UNKNOWN + lived_all);
         g
     }
 
     /// Learns from how it went which parts of such a moment matter, and keeps it in memory.
-    fn remember(&mut self, was: Moment, felt: f32, next: Vec<Moment>, guess: Guess, worth: f32) {
+    fn remember(&mut self, was: Moment, source: Source, felt: f32, next: Vec<Moment>, guess: Guess, worth: f32) {
         let err = worth - guess.worth;
         let fast = self.nature.learning;
-        self.off += 0.02 * (err * err - self.off);
-        let (now, usual_off) = (self.now, self.off.max(1e-6));
-        let (few, n) = self.recall(&was);
+        let now = self.now;
         let d = &mut self.deeds[was.deed];
+        d.off += 0.05 * (err * err - d.off);
+        let usual_off = d.off.max(1e-6);
+        let (pool, cap) = match source {
+            Source::Lived => (&mut d.lived, ROOM),
+            Source::Seen | Source::Told => (&mut d.other, SEEN_ROOM),
+        };
+        let (few, n) = recall_pool(pool, &was, &d.matters);
         if n > 2 {
             let mut pull = [0.0f32; PARTS];
             let mut all = UNKNOWN;
             for &(k, off) in &few[..n] {
-                let old = &d.memories[k];
+                let old = &pool[k];
                 let other = old.was.who != was.who;
-                let like = (-off).exp() * old.times.min(9.0).sqrt();
+                let like = (-off).exp();
                 all += like;
                 let wrong = like * (old.worth - guess.worth);
                 for k in 0..PARTS {
-                    let d = was.parts[k] - old.was.parts[k];
-                    pull[k] -= wrong * d * d;
+                    let diff = was.parts[k] - old.was.parts[k];
+                    pull[k] -= wrong * diff * diff;
                 }
                 pull[WHO] -= wrong * f32::from(other);
             }
@@ -308,9 +350,8 @@ impl OneMind {
                 d.matters[k] = (d.matters[k] * step.exp()).clamp(0.02, 40.0);
             }
         }
-        let same_sort = |m: &Memory| m.was.parts[SEEN] == was.parts[SEEN] && m.was.parts[TOLD] == was.parts[TOLD];
-        if guess.off < 0.15 && same_sort(&d.memories[guess.nearest]) {
-            let m = &mut d.memories[guess.nearest];
+        if n > 0 && few[0].1 < 0.15 && pool[few[0].0].source == source {
+            let m = &mut pool[few[0].0];
             m.times += 1.0;
             let rate = 1.0 / m.times.min(6.0 / fast.min(3.0)).max(1.0);
             m.worth += rate * (worth - m.worth);
@@ -321,19 +362,19 @@ impl OneMind {
             }
             return;
         }
-        let new = Memory { was, felt, worth, times: 1.0, used: now, next };
-        if d.memories.len() < ROOM {
-            d.memories.push(new);
+        let new = Memory { was, source, felt, worth, times: 1.0, used: now, next };
+        if pool.len() < cap {
+            pool.push(new);
         } else {
             // What has been of no use for longest goes.
-            let old = (0..ROOM).min_by_key(|&k| d.memories[k].used).unwrap_or(0);
-            d.memories[old] = new;
+            let old = (0..cap).min_by_key(|&k| pool[k].used).unwrap_or(0);
+            pool[old] = new;
         }
     }
 
     /// Life has gone on by one moment. What was done a few moments ago is now judged by how it has
     /// gone since, and by how good it looks from here.
-    fn went_on(&mut self, lately: &mut Lately, moment: (Moment, f32, Vec<Moment>), goes_on: f32) {
+    fn went_on(&mut self, lately: &mut Lately, source: Source, moment: (Moment, f32, Vec<Moment>), goes_on: f32) {
         lately.0.push_back(moment);
         if lately.0.len() < AWHILE {
             return;
@@ -341,7 +382,7 @@ impl OneMind {
         let worth = lately.0.iter().rev().fold(goes_on, |w, m| m.1 + self.later() * w);
         if let Some((was, felt, next)) = lately.0.pop_front() {
             let guess = self.guess(&was);
-            self.remember(was, felt, next, guess, worth);
+            self.remember(was, source, felt, next, guess, worth);
         }
     }
 
@@ -349,13 +390,35 @@ impl OneMind {
     fn imagine(&mut self) {
         for _ in 0..3 {
             let d = self.below(self.deeds.len());
-            let Some(k) = self.deeds.get(d).map(|d| d.memories.len()).filter(|n| *n > 0).map(|n| self.below(n)) else { continue };
-            let m = &self.deeds[d].memories[k];
-            let best = m.next.iter().map(|n| self.guess(n).worth).fold(f32::NEG_INFINITY, f32::max);
-            if best > f32::NEG_INFINITY {
-                let worth = m.felt + self.later() * best;
-                let m = &mut self.deeds[d].memories[k];
-                m.worth += 0.5 * (worth - m.worth);
+            let Some((lived_n, total)) = self.deeds.get(d).map(|d| (d.lived.len(), d.lived.len() + d.other.len())) else { continue };
+            if total == 0 {
+                continue;
+            }
+            let k = self.below(total);
+            let next: Vec<Moment> = if k < lived_n {
+                self.deeds[d].lived[k].next.clone()
+            } else {
+                self.deeds[d].other[k - lived_n].next.clone()
+            };
+            if next.is_empty() {
+                continue;
+            }
+            let mut best: Option<Guess> = None;
+            for n in &next {
+                let g = self.guess(n);
+                if best.is_none_or(|b| g.worth > b.worth) {
+                    best = Some(g);
+                }
+            }
+            if let Some(best) = best.filter(|b| b.known > 0.1) {
+                let later = self.later();
+                let m = if k < lived_n {
+                    &mut self.deeds[d].lived[k]
+                } else {
+                    &mut self.deeds[d].other[k - lived_n]
+                };
+                let worth = m.felt + later * best.worth;
+                m.worth += 0.3 * best.known * (worth - m.worth);
             }
         }
     }
@@ -389,26 +452,25 @@ impl OneMind {
             }
             let target = now.last_target.map(|t| self.before.entities.iter().find(|e| (e.is_agent, e.handle) == t));
             let mut parts = self.myself(&self.before);
-            parts[0] = then.apparent_state;
+            parts[..SELF].copy_from_slice(&[then.apparent_state, self.before.homeostasis[1], then.apparent_state, then.apparent_state]);
             parts[SELF..THING].copy_from_slice(&then.features[..SELF_FEAT_DIM]);
             let who = match target {
                 // What was done to me is done to someone who looks like me.
                 Some(None) => {
                     let mut me = PerceivedEntity { is_agent: true, last_verb: 255, apparent_state: self.before.feelings.comfort, ..Default::default() };
                     me.features[..SELF_FEAT_DIM].copy_from_slice(&self.before.self_features);
-                    self.with_target(&self.before, &mut parts, Some(&me), Some(w.id))
+                    self.with_target(&self.before, &mut parts, now.last_verb, Some(&me), Some(w.id))
                 }
-                target => self.with_target(&self.before, &mut parts, target.flatten(), Some(w.id)),
+                target => self.with_target(&self.before, &mut parts, now.last_verb, target.flatten(), Some(w.id)),
             };
-            // Who else turned out to be at the same thing in that moment.
-            let along = people.iter().filter(|p| p.identity != w.id && now.last_target.is_some() && p.last_target == now.last_target);
+            // Who else turned out to be at the same thing doing the same deed in that moment.
+            let along = people.iter().filter(|p| p.identity != w.id && now.last_target.is_some() && p.last_target == now.last_target && p.last_verb == now.last_verb);
             parts[JUST_NOW] = (0.5 * along.count() as f32).min(2.0);
             let did = Moment { deed: self.deed(now.last_verb, now.last_param), who, parts };
-            if let Some((mut was, looked)) = w.last.take() {
+            if let Some((was, looked)) = w.last.take() {
                 let felt = then.apparent_state - looked;
                 let goes_on = self.guess(&did).worth;
-                was.parts[SEEN] = 1.0;
-                self.went_on(&mut w.lately, (was, felt, vec![did.clone()]), goes_on);
+                self.went_on(&mut w.lately, Source::Seen, (was, felt, vec![did.clone()]), goes_on);
             }
             w.last = Some((did, then.apparent_state));
         }
@@ -440,7 +502,7 @@ impl UniversalMind for OneMind {
         let myself = self.myself(obs);
         let options: Vec<(Moment, Guess)> = obs.options.iter().map(|o: &ActionOption| {
             let mut parts = myself;
-            let who = self.with_target(obs, &mut parts, o.target_slot.and_then(|s| obs.entities.get(s as usize)), None);
+            let who = self.with_target(obs, &mut parts, o.verb, o.target_slot.and_then(|s| obs.entities.get(s as usize)), None);
             let m = Moment { deed: self.deed(o.verb, o.param), who, parts };
             let g = self.guess(&m);
             (m, g)
@@ -452,13 +514,21 @@ impl UniversalMind for OneMind {
         // A whim is for a deed first, so that a deed is not done more often only because there is
         // more around that it could be done to.
         let whims: Vec<f32> = (0..self.deeds.len()).map(|_| self.chance() + self.chance() - 1.0).collect();
-        // What one sees somebody begin with right now, or has seen people do most in moments like this.
+        // What one sees somebody begin with right now (fading as lived experience grows), or has
+        // seen people do most in moments like this.
         let most_seen = options.iter().map(|o| o.1.seen).fold(1.0, f32::max);
-        let along = if self.lacks.following { 0.0 } else { 0.01 * self.nature.following };
+        let follow = self.nature.following / (1.0 + 0.5 * self.nature.following);
         let drawn: Vec<f32> = options.iter().zip(&obs.options).map(|((m, g), o)| {
             let to = o.target_slot.and_then(|s| obs.entities.get(s as usize)).map(|e| (e.is_agent, e.handle));
             let now = obs.entities.iter().any(|e| e.doing == Some((o.verb, to)));
-            along * if now { 1.0 } else { g.seen / most_seen } + g.worth + curious * (1.0 - g.known) + whim * (2.0 * whims[m.deed] + 0.5 * self.chance())
+            let along = if self.lacks.following {
+                0.0
+            } else if now {
+                0.012 * follow * (1.0 - 0.75 * g.lived_known)
+            } else {
+                0.004 * follow * (g.seen / most_seen)
+            };
+            along + g.worth + curious * (1.0 - g.known) + whim * (2.0 * whims[m.deed] + 0.5 * self.chance())
         }).collect();
         let mut order: Vec<usize> = (0..options.len()).collect();
         order.sort_by(|&a, &b| drawn[b].total_cmp(&drawn[a]));
@@ -470,14 +540,14 @@ impl UniversalMind for OneMind {
             self.usual += 0.01 * (felt + self.later() * best - self.usual);
             let next = order.iter().take(NEXT).map(|&k| options[k].0.clone()).collect();
             let mut lately = std::mem::take(&mut self.lately);
-            self.went_on(&mut lately, (was, felt, next), best);
+            self.went_on(&mut lately, Source::Lived, (was, felt, next), best);
             self.lately = lately;
         }
         if !self.lacks.imagining {
             self.imagine();
         }
         let (chosen, g) = options[choice].clone();
-        if let Some(m) = self.deeds[chosen.deed].memories.get_mut(g.nearest) {
+        if let Some(m) = self.deeds[chosen.deed].lived.get_mut(g.nearest) {
             m.used = self.now;
         }
         // Who has no choice learns nothing about choosing.
@@ -491,8 +561,7 @@ impl UniversalMind for OneMind {
 
     fn show(&self, rng_seed: u64) -> Option<Vec<f32>> {
         // What is on one's mind: of a few memories, the one that stands out most.
-        let lived: Vec<(&Deed, &Memory)> = self.deeds.iter().flat_map(|d| d.memories.iter().map(move |m| (d, m)))
-            .filter(|(_, m)| m.was.parts[SEEN] + m.was.parts[TOLD] == 0.0).collect();
+        let lived: Vec<(&Deed, &Memory)> = self.deeds.iter().flat_map(|d| d.lived.iter().map(move |m| (d, m))).collect();
         let some = (0..4).filter_map(|k| lived.get(mix64(rng_seed.wrapping_add(k)) as usize % lived.len().max(1)));
         let (d, m) = some.max_by(|a, b| (a.1.worth - self.usual).abs().total_cmp(&(b.1.worth - self.usual).abs()))?;
         let mut said = vec![f32::from(d.verb), f32::from(d.param), m.felt, m.worth];
@@ -508,10 +577,9 @@ impl UniversalMind for OneMind {
         let who = (0..4).fold(0, |all, k| all | (what[4 + k] as u64) << (16 * k));
         let mut parts = [0.0; PARTS];
         parts.copy_from_slice(&what[8..]);
-        parts[TOLD] = 1.0;
         let was = Moment { deed: self.deed(what[0] as u8, what[1] as u8), who, parts };
         let guess = self.guess(&was);
-        self.remember(was, what[2], Vec::new(), guess, what[3]);
+        self.remember(was, Source::Told, what[2], Vec::new(), guess, what[3]);
     }
 
     fn copy(&self) -> Option<Box<dyn UniversalMind>> {

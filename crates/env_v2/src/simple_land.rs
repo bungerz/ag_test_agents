@@ -117,6 +117,8 @@ pub struct Assumed {
     pub variation: f32,
     /// How strongly those who come first are drawn to do what others do.
     pub following: f32,
+    /// How tiring moving to another place is.
+    pub travel: f32,
 }
 
 impl Assumed {
@@ -141,6 +143,7 @@ impl Assumed {
             resentment: b(0.0, 0.2),
             variation: b(0.03, 0.2),
             following: 1.0,
+            travel: 0.02,
         }
     }
 }
@@ -262,6 +265,7 @@ impl SimpleLand {
         let mut r = SeededRng::from_seed(mix64(seed ^ 0x51a9_1e));
         let mut assumed = Assumed::drawn(&mut r);
         assumed.following = SeededRng::from_seed(mix64(seed ^ 0xf0_110e)).next_range_f32(-1.2, 1.2).exp();
+        assumed.travel = SeededRng::from_seed(mix64(seed ^ 0x7a7e_1)).next_range_f32(0.04, 0.15);
         let shows_as = std::array::from_fn(|_| std::array::from_fn(|_| r.next_normal()));
         let mut n = SeededRng::from_seed(mix64(numbers ^ 0x9a3e));
         let number_of = shuffled::<DEEDS>(&mut n).map(|k| k as u8);
@@ -702,7 +706,7 @@ impl SimpleLand {
         for &i in &order {
             let (deed, target) = self.people[i].chose;
             let (place, id) = (self.people[i].place, self.people[i].id);
-            let tires = match deed { REST => -0.08, WORK_ON => 0.03, GO => 0.02, _ => 0.005 };
+            let tires = match deed { REST => -0.08, WORK_ON => 0.03, GO => self.assumed.travel, _ => 0.005 };
             // Who goes on when there is no strength left wears out the body.
             let p = &mut self.people[i];
             p.integrity -= (tires - p.stamina).max(0.0);

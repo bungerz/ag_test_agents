@@ -177,3 +177,165 @@ fn is_drawn_to_do_what_somebody_just_begins_but_not_if_it_hurts() {
     assert!(with > 150 && with > without + 50, "{with} {without}");
     assert!(bites(Lacks::default(), -0.1) < 40);
 }
+
+#[test]
+fn watched_experience_transfers_and_is_not_evicted_by_watching() {
+    // (a) Watched memories survive varied own lived experience and still transfer.
+    let weigh_seen = |lacks| {
+        let mut m = mind(lacks);
+        for t in 0..80u64 {
+            let mut other = person(5);
+            let bit = (t / 2) % 2;
+            other.last_verb = if t % 2 == 1 { BITE } else { REST };
+            other.last_target = (t % 2 == 1).then_some((false, 1 + bit as usize));
+            other.apparent_state = match (t % 2, bit) { (1, 0) => 0.7, (1, _) => 0.3, _ => 0.5 };
+            let mut obs = room(vec![thing(1, 0.9), thing(2, 0.1), other], BITE, 0.0);
+            obs.options.truncate(1);
+            m.decide(&obs, t);
+        }
+        // Acquire 10+ own lived memories near targets 1 and 2 (0.0).
+        for t in 80..120u64 {
+            let look = if t % 2 == 0 { 0.88 } else { 0.12 };
+            let mut obs = room(vec![thing(3, look), thing(4, 1.0 - look)], BITE, 0.0);
+            obs.options = vec![
+                ActionOption { verb: BITE, target_slot: Some(0), param: 0 },
+                ActionOption { verb: BITE, target_slot: Some(1), param: 0 },
+            ];
+            m.decide(&obs, t);
+        }
+        m.decide(&room(vec![thing(1, 0.9), thing(2, 0.1)], BITE, 0.0), 999);
+        (m.weighed()[1].0, m.weighed()[2].0)
+    };
+    let (good, bad) = weigh_seen(Lacks::default());
+    assert!(good > bad + 0.02, "seen survived lived: {good} {bad}");
+    let (a, b) = weigh_seen(Lacks { copying: true, ..Lacks::default() });
+    assert_eq!(a, b);
+
+    // (b) Lived memories are NOT evicted by a flood of 120 distinct watched memories.
+    let mut m = mind(Lacks::default());
+    assert!(two_things(&mut m, 200, 0.15, -0.15) > 90);
+    m.decide(&room(vec![thing(1, 0.9), thing(2, 0.1)], BITE, 0.0), 199);
+    let (before_good, before_bad) = (m.weighed()[1].0, m.weighed()[2].0);
+    assert!(before_good > 0.3 && before_good > before_bad, "before flood: {before_good} {before_bad}");
+    for t in 200..260u64 {
+        let mut entities = vec![];
+        for j in 0..4usize {
+            let look = ((t as usize * 7 + j * 13) % 100) as f32 / 100.0;
+            entities.push(thing(20 + j, look));
+            let mut o = person(10 + j);
+            o.last_verb = if t % 2 == 1 { BITE } else { REST };
+            o.last_target = (t % 2 == 1).then_some((false, 20 + j));
+            o.apparent_state = 0.5;
+            entities.push(o);
+        }
+        let mut obs = room(entities, BITE, 0.0);
+        obs.options.truncate(1);
+        m.decide(&obs, t);
+    }
+    m.decide(&room(vec![thing(1, 0.9), thing(2, 0.1)], BITE, 0.0), 1000);
+    let (good, bad) = (m.weighed()[1].0, m.weighed()[2].0);
+    assert!(good > 0.5 * before_good && good > bad, "lived survived seen flood: before=({before_good}, {before_bad}) after=({good}, {bad})");
+}
+
+#[test]
+fn learns_to_join_what_pays_and_stop_joining_what_does_not() {
+    let run = |nature: Nature, lacks: Lacks| {
+        let mut m = OneMind::new(nature, lacks);
+        let mut felt = 0.0;
+        let mut joined = [0usize; 2];
+        for t in 0..800u64 {
+            let mut other = person(5);
+            let target = (t % 2) as usize + 1;
+            other.doing = Some((OPEN, Some((false, target))));
+            let obs = room(vec![thing(1, 0.9), thing(2, 0.1), other], OPEN, felt);
+            let mut obs = obs;
+            obs.options.truncate(3); // REST, OPEN(1), OPEN(2)
+            let c = m.decide(&obs, t * 17 + 5);
+            felt = match c {
+                1 => 0.08,
+                2 => -0.005,
+                _ => 0.0,
+            };
+            if t + 100 >= 800 {
+                if c == 1 { joined[0] += 1; }
+                if c == 2 { joined[1] += 1; }
+            }
+        }
+        joined
+    };
+    let usual = run(Nature::USUAL, Lacks::default());
+    assert!(usual[0] > 40 && usual[0] >= 3 * usual[1], "usual: {usual:?}");
+    let no_follow = run(Nature::USUAL, Lacks { following: true, ..Lacks::default() });
+    assert!(no_follow[0] > 40 && no_follow[0] >= 3 * no_follow[1], "no_follow: {no_follow:?}");
+    let high_follow = run(Nature { following: 4.0, ..Nature::USUAL }, Lacks::default());
+    assert!(high_follow[1] < 15, "high_follow still joined useless target: {high_follow:?}");
+}
+
+#[test]
+fn remembers_who_was_at_a_shared_thing() {
+    let run = |lacks: Lacks| {
+        let mut m = mind(lacks);
+        let mut felt = 0.0;
+        let mut joined = [0usize; 2];
+        for t in 0..800u64 {
+            let which = (t % 2) as usize;
+            let mut p = person(1 + which);
+            p.doing = Some((OPEN, Some((false, 1))));
+            let mut obs = room(vec![thing(1, 0.5), p], OPEN, felt);
+            obs.options.truncate(2); // REST, OPEN(1)
+            let c = m.decide(&obs, t * 13 + 7);
+            felt = if c == 1 { if which == 0 { 0.08 } else { -0.12 } } else { 0.0 };
+            if t + 200 >= 800 && c == 1 {
+                joined[which] += 1;
+            }
+        }
+        joined
+    };
+    let knows = run(Lacks::default());
+    assert!(knows[0] > knows[1] + 25, "knows: {knows:?}");
+    let blind = run(Lacks { knowing_who: true, ..Lacks::default() });
+    assert!(blind[0].abs_diff(blind[1]) < 25, "blind: {blind:?}");
+}
+
+#[test]
+fn local_habit_breaks_ties_between_equal_deeds() {
+    let run = |lacks: Lacks| {
+        let mut m = mind(lacks);
+        // Accumulate >FEW distinct lived memories near each neutral target (felt = 0.0).
+        for t in 0..60u64 {
+            let base = if t % 2 == 0 { 0.9 } else { 0.1 };
+            let jitter = ((t / 2) as f32) * 0.006 - 0.09;
+            let mut obs = room(vec![
+                thing(1, (base + jitter).clamp(0.0, 1.0)),
+                thing(2, (1.0 - base - jitter).clamp(0.0, 1.0)),
+            ], BITE, 0.0);
+            obs.options = vec![
+                ActionOption { verb: BITE, target_slot: Some(0), param: 0 },
+                ActionOption { verb: BITE, target_slot: Some(1), param: 0 },
+            ];
+            m.decide(&obs, t * 3 + 1);
+        }
+        // Watch another agent consistently bite target 1 (felt = 0.0).
+        for t in 30..110u64 {
+            let mut other = person(5);
+            other.last_verb = if t % 2 == 1 { BITE } else { REST };
+            other.last_target = (t % 2 == 1).then_some((false, 1));
+            other.apparent_state = 0.5;
+            let mut obs = room(vec![thing(1, 0.9), thing(2, 0.1), other], BITE, 0.0);
+            obs.options.truncate(1);
+            m.decide(&obs, t * 5 + 2);
+        }
+        // Now measure choices between the two equal targets without anyone doing them right now.
+        let mut chose = [0usize; 3];
+        for t in 110..310u64 {
+            let obs = room(vec![thing(1, 0.9), thing(2, 0.1)], BITE, 0.0);
+            let c = m.decide(&obs, t * 19 + 11);
+            chose[c] += 1;
+        }
+        chose
+    };
+    let with = run(Lacks::default());
+    assert!(with[1] > with[2] + 30, "with: {with:?}");
+    let without = run(Lacks { following: true, ..Lacks::default() });
+    assert!(without[1].abs_diff(without[2]) < 45, "without: {without:?}");
+}

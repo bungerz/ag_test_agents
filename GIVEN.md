@@ -86,8 +86,8 @@ One memory: how things were, what was done to what, how it felt, what one could 
 | `copying` | What is seen in others is remembered as if one had been in their place |
 | `telling` | Who shows something shows one of their own memories, one that stands out to them. Showing is a deed like any other |
 | `imagining` | Goes over old memories again with what one knows by now |
-| `following` | What one sees somebody do right now, or has mostly seen people do in moments like this, draws one a little, whatever comes of it. How strongly differs by world, and is inherited |
-| `knowing_who` | Who it was, and which place, is part of a memory. So is whether someone did one harm or good of late |
+| `following` | What one sees somebody do right now draws one while unfamiliar (fading as one's own experience grows), and what one has mostly seen people do in moments like this draws one gently, whatever comes of it. How strongly differs by world, and is inherited |
+| `knowing_who` | Who it was (including who else was acting on the same thing), and which place, is part of a memory. So is whether someone did one harm or good of late |
 
 Inherited as strengths: `curiosity`, `whim`, `patience` (how much later moments count), `learning`, `likeness` (how alike things must be to count as the same), `watching` (how many people one keeps an eye on).
 
@@ -95,5 +95,6 @@ Inherited as strengths: `curiosity`, `whim`, `patience` (how much later moments 
 - One sees what others do, to what, and how well they look.
 - One notices how many others are busy with the same thing, and who is just beginning with something.
 - One puts oneself in another's place: what they hold is felt like what one holds oneself.
-- A head holds 40 memories of each deed. The five most like this moment come to mind. And a deed is judged by how the next four moments go and how life looks from there.
+- A head holds 32 lived memories and 32 seen/told memories of each deed. The five most like this moment come to mind from each pool (own experience weighs twice as much as seen/told, and similarity ignores where a memory came from). And a deed is judged by how the next four moments go and how life looks from there.
+- How tiring moving to another place (`GO`) is differs in every world.
 - The first 40 people come as grown-ups who know nothing, at peace and well fed.

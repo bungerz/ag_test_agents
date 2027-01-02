@@ -698,3 +698,41 @@ cargo run --release -p sim_runner -- --suite people --worlds 60 --first 6100 --o
 
 **Question C is prepared and not asked yet:** `--snowball` measures it. There are no claims and no run on fresh worlds.
 
+## Question B2: does a mind that acts on what it knows organise itself? (round 1 of 2)
+
+Re-opened honestly after the user pointed out that closing self-organisation with the core diagnosis unfixed goes against `BIBLE.md` (people first, rich nature later). Previous B rounds (`6000-6059`, `6100-6159`) remain recorded above as they were.
+
+**What changed (no social rules, general learning + one world-drawn nature parameter):**
+
+| Defect found | Fix |
+|---|---|
+| `SEEN` and `TOLD` sat inside `parts`, adding a `+2.0 * likeness` penalty and dropping watched memories out of top-5 recall | Stored `Source` (`Lived`, `Seen`, `Told`) separately from `parts`; partitioned bounded memory per deed (`32` lived + `32` seen/told); recalled top 5 from each pool (`OTHER_WEIGHT = 0.5`), keeping `g.seen` alive |
+| Watching others pushed 3–8 memories/tick into the same pool as lived memories and copied the observer's own `homeostasis[2..4]` | Separated pools; `watch()` uses the watched person's `apparent_state` (keeping ambient `homeostasis[1]`) and matches same-verb `last_target` |
+| One global error variance `self.off` and `times.sqrt()` kernel weight let repeated failures drown close successes | Per-deed `d.off` and unbiased `like = (-off).exp()` kernel weighting |
+| Unconditional `following` overwhelmed small useless costs (`-0.0045`) and could grow up to `8.0` | Saturating `following` scaled down by lived certainty (`1 - 0.75 * lived_known`) for immediate mimicry; gentle `0.004 * follow * g.seen / most_seen` local habit pull |
+| `with_target()` set `m.who = 0` for all inanimate targets | Records the identity of another person acting on the same inanimate target when `knowing_who` is on |
+| `imagine()` could dilute known memories with unvisited next states | Samples both pools, skips empty `next`, backs up only when `best.known > 0.1` weighted by `0.3 * best.known` |
+| Fixed `GO` stamina cost `0.02` mixed places quickly | World-drawn `travel` in `0.04..0.15` (same idea as `macro_sketch` round 3) |
+
+**On dev worlds `0-23` (3000 moments):**
+- Speed: **`61 us`** per person-moment (faster than ~`104 us` before).
+- Question A non-regression: `Full` lasts **`24/24`** (94 people, `Alone` 10/24 with 13 people), longer than `Random` in `24/24`, 2-step food in `24/24`, outlives founders in `24/24` (`+144.7 [+116.5, +174.0]`).
+- Organising: `Full` together beyond chance in **`24/24`**, learned when joining is worth it in **`8/24`** (was `4/24`), join rate **`11.0%` big vs `7.7%` useless (`1.43x`)**. `NoFollowing` together beyond chance in **`17/24`** (`2,309` opened vs `264` in `Alone`), join rate **`6.5%` big vs `4.6%` useless (`1.41x`)**.
+- Repeat partners: `+18.2 [+15.6, +20.7]` beyond chance; `+1.0 [-1.3, +3.3]` over `NoKnowingWho`.
+- Customs (`--only Full --customs`, `0-23`): `20/24` lasting, **`3/24`** theirs by all checks (`2` false alarms, `1` by shuffling).
+- Snowball check (`0-5`, unchanged physics kept for Phase 2): `Full` population `104` vs `23` `Alone`, still `+3.5% [+0.1, +7.4]` when made things vanish.
+
+**Claims, written down before the run.** Fresh worlds `6200-6259`, 3000 moments, run once.
+
+| # | Claim | Holds when | We expect |
+|---|---|---|---|
+| 1 | They do together what nobody can do alone, and learn when it is worth it | In at least 30 of 60 worlds both: together beyond chance (`>= 10` opened) **and** join at least 1.5x as often when someone begins a big thing as a useless thing (`NoFollowing` reported alongside `Full`) | **Borderline / Fails** (dev rate was 8/24 ≈ 20/60) |
+| 2 | It matters who it is | Open big things with previous partners beyond chance (95% CI > 0) **and** clearly more than `NoKnowingWho` (95% CI > 0) | **Fails** (dev diff was `+1.0 [-1.3, +3.3]`) |
+| 3 | They have customs of their own | Customs passing all checks (`--customs`) in at least 10 of 60 worlds and clearly more worlds than false alarms | **Fails** (dev rate was 3/24 ≈ 7-8/60) |
+
+```bash
+cargo run --release -p sim_runner -- --suite people --worlds 60 --first 6200 --moments 3000 --only Full,Random,Alone,NoKnowingWho,NoFollowing --out crates/sim_runner/results/people_b3_6200-6259.csv
+cargo run --release -p sim_runner -- --suite people --worlds 30 --first 6200 --moments 3000 --only Full --customs
+cargo run --release -p sim_runner -- --suite people --worlds 30 --first 6230 --moments 3000 --only Full --customs
+```
+
