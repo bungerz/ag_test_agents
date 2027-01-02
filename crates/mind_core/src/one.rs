@@ -265,27 +265,48 @@ impl OneMind {
                 parts[if seen { TO_SOMEONE } else { TO_ME }] = 1.0;
             }
             if self.lacks.knowing_who { 0 } else { e.identity }
-        } else if e.identity != 0 || self.lacks.knowing_who {
-            if self.lacks.knowing_who { 0 } else { e.identity }
+        } else if self.lacks.knowing_who {
+            0
         } else {
-            // Remember who else was acting on the same inanimate thing.
-            let starting = obs.entities.iter()
-                .filter(|o| o.is_agent && Some(o.identity) != by && o.doing == Some((verb, Some((false, e.handle)))))
-                .map(|o| o.identity)
-                .min();
-            starting.or_else(|| {
-                obs.entities.iter()
-                    .filter(|o| o.is_agent && Some(o.identity) != by && o.last_verb == verb && o.last_target == Some((false, e.handle)))
-                    .map(|o| o.identity)
-                    .min()
-            }).unwrap_or(0)
+            e.identity
         };
-        if who != 0 && by.is_none() && !self.lacks.knowing_who {
-            if let Some(d) = self.dealt.iter().find(|d| d.0 == who) {
-                (parts[HARMED_ME], parts[HELPED_ME]) = (d.1, d.2);
+        if by.is_none() && !self.lacks.knowing_who {
+            if who != 0 {
+                if let Some(d) = self.dealt.iter().find(|d| d.0 == who) {
+                    (parts[HARMED_ME], parts[HELPED_ME]) = (d.1, d.2);
+                }
+            } else if !e.is_agent {
+                for o in obs.entities.iter().filter(|o| o.is_agent && o.doing == Some((verb, Some((false, e.handle))))) {
+                    if let Some(d) = self.dealt.iter().find(|d| d.0 == o.identity) {
+                        parts[HARMED_ME] = parts[HARMED_ME].max(d.1);
+                        parts[HELPED_ME] = parts[HELPED_ME].max(d.2);
+                    }
+                }
             }
         }
         who
+    }
+
+    fn curiosity_scale(&self, deed: Option<usize>) -> f32 {
+        match deed.and_then(|idx| self.deeds.get(idx)) {
+            Some(d) if d.lived.len() >= 4 => (d.off / (d.off + 0.0005)).sqrt(),
+            _ => 1.0,
+        }
+    }
+
+    fn option_draw(&self, obs: &UniversalObservation, o: &ActionOption, g: Guess, most_seen: f32, cur_scale: f32, deed_whim: f32, opt_noise: f32) -> f32 {
+        let (curious, whim) = (0.01 * self.nature.curiosity, 0.008 * self.nature.whim);
+        let follow = self.nature.following / (1.0 + 0.5 * self.nature.following);
+        let to = o.target_slot.and_then(|s| obs.entities.get(s as usize)).map(|e| (e.is_agent, e.handle));
+        let now = obs.entities.iter().any(|e| e.doing == Some((o.verb, to)));
+        let along = if self.lacks.following {
+            0.0
+        } else if now {
+            0.015 * follow * (1.0 - g.lived_known)
+        } else {
+            0.008 * follow * (g.seen / most_seen)
+        };
+        along + g.worth + curious * cur_scale * (1.0 - g.known) + whim * (2.0 * deed_whim + 0.15 * opt_noise)
     }
 
     fn guess(&self, m: &Moment) -> Guess {
@@ -479,6 +500,47 @@ impl OneMind {
 }
 
 impl UniversalMind for OneMind {
+    fn intend(&self, obs: &UniversalObservation, rng_seed: u64) -> Option<usize> {
+        if obs.options.is_empty() {
+            return None;
+        }
+        let mut r = mix64(rng_seed ^ 0x1a7e);
+        let mut next_f = || {
+            r = mix64(r.wrapping_add(0x9e37_79b9_7f4a_7c15));
+            (r >> 40) as f32 / (1u64 << 24) as f32
+        };
+        let myself = self.myself(obs);
+        let scored: Vec<(Option<usize>, Guess)> = obs.options.iter().map(|o| {
+            let Some(d_idx) = self.deeds.iter().position(|d| d.verb == o.verb && d.param == o.param) else {
+                return (None, Guess { worth: self.usual, ..Guess::default() });
+            };
+            let mut parts = myself;
+            let who = self.with_target(obs, &mut parts, o.verb, o.target_slot.and_then(|s| obs.entities.get(s as usize)), None);
+            let m = Moment { deed: d_idx, who, parts };
+            (Some(d_idx), self.guess(&m))
+        }).collect();
+        let most_seen = scored.iter().map(|o| o.1.seen).fold(1.0, f32::max);
+        let whims: Vec<f32> = (0..self.deeds.len()).map(|_| next_f() + next_f() - 1.0).collect();
+        let mut best_choice = 0usize;
+        let mut best_draw = f32::NEG_INFINITY;
+        for (i, (&(d_opt, g), o)) in scored.iter().zip(&obs.options).enumerate() {
+            let deed_whim = match d_opt {
+                Some(idx) => whims[idx],
+                None => {
+                    let h1 = mix64(rng_seed ^ (u64::from(o.verb) << 16) ^ u64::from(o.param) ^ 0x51a1);
+                    let h2 = mix64(h1.wrapping_add(0x9e37_79b9_7f4a_7c15));
+                    ((h1 >> 40) as f32 + (h2 >> 40) as f32) / (1u64 << 24) as f32 - 1.0
+                }
+            };
+            let draw = self.option_draw(obs, o, g, most_seen, self.curiosity_scale(d_opt), deed_whim, next_f());
+            if draw > best_draw {
+                best_draw = draw;
+                best_choice = i;
+            }
+        }
+        Some(best_choice)
+    }
+
     fn decide(&mut self, obs: &UniversalObservation, rng_seed: u64) -> usize {
         self.now += 1;
         self.r = mix64(rng_seed ^ 0x0ae);
@@ -509,26 +571,13 @@ impl UniversalMind for OneMind {
         }).collect();
         self.weighed.clear();
         self.weighed.extend(options.iter().map(|o| (o.1.worth, o.1.known)));
-        // New things draw one, whatever they may be, and a choice is never quite the same twice.
-        let (curious, whim) = (0.01 * self.nature.curiosity, 0.008 * self.nature.whim);
         // A whim is for a deed first, so that a deed is not done more often only because there is
         // more around that it could be done to.
         let whims: Vec<f32> = (0..self.deeds.len()).map(|_| self.chance() + self.chance() - 1.0).collect();
-        // What one sees somebody begin with right now (fading as lived experience grows), or has
-        // seen people do most in moments like this.
         let most_seen = options.iter().map(|o| o.1.seen).fold(1.0, f32::max);
-        let follow = self.nature.following / (1.0 + 0.5 * self.nature.following);
         let drawn: Vec<f32> = options.iter().zip(&obs.options).map(|((m, g), o)| {
-            let to = o.target_slot.and_then(|s| obs.entities.get(s as usize)).map(|e| (e.is_agent, e.handle));
-            let now = obs.entities.iter().any(|e| e.doing == Some((o.verb, to)));
-            let along = if self.lacks.following {
-                0.0
-            } else if now {
-                0.012 * follow * (1.0 - 0.75 * g.lived_known)
-            } else {
-                0.004 * follow * (g.seen / most_seen)
-            };
-            along + g.worth + curious * (1.0 - g.known) + whim * (2.0 * whims[m.deed] + 0.5 * self.chance())
+            let opt_noise = self.chance();
+            self.option_draw(obs, o, *g, most_seen, self.curiosity_scale(Some(m.deed)), whims[m.deed], opt_noise)
         }).collect();
         let mut order: Vec<usize> = (0..options.len()).collect();
         order.sort_by(|&a, &b| drawn[b].total_cmp(&drawn[a]));

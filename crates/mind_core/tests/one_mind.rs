@@ -272,29 +272,57 @@ fn learns_to_join_what_pays_and_stop_joining_what_does_not() {
 }
 
 #[test]
-fn remembers_who_was_at_a_shared_thing() {
-    let run = |lacks: Lacks| {
-        let mut m = mind(lacks);
+fn generalizes_shared_thing_across_different_bystanders() {
+    let mut m = mind(Lacks::default());
+    let mut felt = 0.0;
+    // Learn that opening inanimate thing 1 pays (+0.08) while person 1 is at it.
+    for t in 0..80u64 {
+        let mut p1 = person(1);
+        p1.doing = Some((OPEN, Some((false, 1))));
+        let mut obs = room(vec![thing(1, 0.5), p1], OPEN, felt);
+        obs.options.truncate(2); // REST, OPEN(1)
+        let c = m.decide(&obs, t * 13 + 7);
+        felt = if c == 1 { 0.08 } else { 0.0 };
+    }
+    // Now person 2 (never seen before) is at thing 1: learned value should transfer directly.
+    let mut p2 = person(2);
+    p2.doing = Some((OPEN, Some((false, 1))));
+    let mut obs = room(vec![thing(1, 0.5), p2], OPEN, 0.0);
+    obs.options.truncate(2);
+    m.decide(&obs, 999);
+    assert!(m.weighed()[1].0 > m.weighed()[0].0 + 0.05, "weighed: {:?}", m.weighed());
+    assert!(m.weighed()[1].1 > 0.5, "should recognize thing 1 as known: {:?}", m.weighed());
+}
+
+#[test]
+fn curiosity_fades_on_targets_of_a_deed_that_never_varies() {
+    let run = |varies: bool| {
+        let mut m = mind(Lacks::default());
         let mut felt = 0.0;
-        let mut joined = [0usize; 2];
-        for t in 0..800u64 {
-            let which = (t % 2) as usize;
-            let mut p = person(1 + which);
-            p.doing = Some((OPEN, Some((false, 1))));
-            let mut obs = room(vec![thing(1, 0.5), p], OPEN, felt);
-            obs.options.truncate(2); // REST, OPEN(1)
-            let c = m.decide(&obs, t * 13 + 7);
-            felt = if c == 1 { if which == 0 { 0.08 } else { -0.12 } } else { 0.0 };
-            if t + 200 >= 800 && c == 1 {
-                joined[which] += 1;
-            }
+        // Experience 10 distinct targets of BITE (either all 0.0, or varying +0.1/-0.1).
+        for t in 0..120u64 {
+            let entities: Vec<_> = (0..10).map(|k| thing(1 + k, (k as f32) / 9.0)).collect();
+            let obs = room(entities, BITE, felt);
+            let c = m.decide(&obs, t * 17 + 3);
+            felt = if varies && c > 0 { if c % 2 == 0 { 0.1 } else { -0.1 } } else { 0.0 };
         }
-        joined
+        // Now introduce 10 completely unseen targets (new looks) alongside REST.
+        let mut picked_new = 0usize;
+        for t in 120..220u64 {
+            let entities: Vec<_> = (0..10).map(|k| thing(50 + k, (k as f32) / 9.0)).collect();
+            let mut obs = room(entities, BITE, 0.0);
+            for (k, e) in obs.entities.iter_mut().enumerate() {
+                e.features[3] = 1.0;
+                e.features[4] = (k as f32) / 9.0;
+            }
+            let c = m.decide(&obs, t * 23 + 11);
+            picked_new += usize::from(c > 0);
+        }
+        picked_new
     };
-    let knows = run(Lacks::default());
-    assert!(knows[0] > knows[1] + 25, "knows: {knows:?}");
-    let blind = run(Lacks { knowing_who: true, ..Lacks::default() });
-    assert!(blind[0].abs_diff(blind[1]) < 25, "blind: {blind:?}");
+    let flat = run(false);
+    let varied = run(true);
+    assert!(varied > flat + 20, "varied={varied} flat={flat}");
 }
 
 #[test]

@@ -221,6 +221,7 @@ impl Person {
 pub struct SimpleLand {
     pub seed: u64,
     pub tick: u64,
+    pub ideal: bool,
     pub assumed: Assumed,
     pub left_out: LeftOut,
     pub kinds: Vec<Kind>,
@@ -257,21 +258,38 @@ fn shuffled<const N: usize>(r: &mut SeededRng) -> [usize; N] {
 impl SimpleLand {
     /// The same `seed` is the same land. It can be settled again with other `luck`.
     pub fn new(seed: u64, luck: u64, founders: usize, left_out: LeftOut) -> Self {
-        Self::with_numbers(seed, luck, seed, founders, left_out)
+        Self::with_mode(seed, luck, seed, founders, left_out, false)
     }
 
     /// As `new`, with the numbers for looks and deeds shuffled by `numbers`.
     pub fn with_numbers(seed: u64, luck: u64, numbers: u64, founders: usize, left_out: LeftOut) -> Self {
+        Self::with_mode(seed, luck, numbers, founders, left_out, false)
+    }
+
+    /// As `with_numbers`, optionally using cleaner cooperation/crafting physics (`ideal`).
+    /// Verb IDs, feature indices, looks, and combination tables remain randomly shuffled per seed.
+    pub fn with_mode(seed: u64, luck: u64, numbers: u64, founders: usize, left_out: LeftOut, ideal: bool) -> Self {
         let mut r = SeededRng::from_seed(mix64(seed ^ 0x51a9_1e));
         let mut assumed = Assumed::drawn(&mut r);
         assumed.following = SeededRng::from_seed(mix64(seed ^ 0xf0_110e)).next_range_f32(-1.2, 1.2).exp();
         assumed.travel = SeededRng::from_seed(mix64(seed ^ 0x7a7e_1)).next_range_f32(0.04, 0.15);
+        if ideal {
+            let mut ir = SeededRng::from_seed(mix64(seed ^ 0x1dea_1));
+            assumed.hands = ir.next_range_f32(2.0, 4.0).floor();
+            assumed.bigger = ir.next_range_f32(1.8, 2.8);
+            assumed.fits = ir.next_range_f32(0.45, 0.70);
+            assumed.drag = ir.next_range_f32(0.0, 0.05);
+            assumed.surprise = ir.next_range_f32(0.30, 0.50);
+            assumed.firm = ir.next_range_f32(0.25, 0.45);
+            assumed.telling = ir.next_range_f32(0.75, 0.95);
+            assumed.travel = ir.next_range_f32(0.10, 0.22);
+        }
         let shows_as = std::array::from_fn(|_| std::array::from_fn(|_| r.next_normal()));
         let mut n = SeededRng::from_seed(mix64(numbers ^ 0x9a3e));
         let number_of = shuffled::<DEEDS>(&mut n).map(|k| k as u8);
         let spot_of = shuffled(&mut n);
         let mut land = Self {
-            seed, tick: 0, left_out, kinds: Vec::new(), known: HashMap::new(), people: Vec::new(),
+            seed, tick: 0, ideal, left_out, kinds: Vec::new(), known: HashMap::new(), people: Vec::new(),
             things: vec![Vec::new(); PLACES], grows: [[0.0; RAW]; PLACES], number_of, spot_of, shows_as,
             next_id: 1, next_handle: 1, births: Vec::new(), shown: Vec::new(), write_down: false,
             events: Vec::new(), assumed, r: SeededRng::from_seed(mix64(seed ^ luck << 40 ^ 0x1c4)),
@@ -311,7 +329,11 @@ impl SimpleLand {
             self.kinds[k as usize].inside = Some((inside, many));
         }
         // How many people each of them could feed in the whole land, if all of it were eaten.
-        let feeds_people = [18.0, 30.0, 40.0, 4.0, 0.0, 0.0];
+        let feeds_people = if self.ideal {
+            [8.0, 14.0, 60.0, 4.0, 0.0, 0.0]
+        } else {
+            [18.0, 30.0, 40.0, 4.0, 0.0, 0.0]
+        };
         for k in 0..RAW {
             let mut rich: [f32; PLACES] =
                 std::array::from_fn(|_| if r.next_f32() < 0.65 { (0.4 * r.next_normal()).exp() } else { 0.0 });
@@ -357,10 +379,11 @@ impl SimpleLand {
         let (x, y, a) = (&self.kinds[held as usize], &self.kinds[with as usize], &self.assumed);
         let part = if firm_with { 0.2 } else { 0.5 };
         // Something firm helps with what is put to it. What is put to it is what it becomes.
-        let food = if firm_with { x.food + 0.5 * y.help.max(0.0) } else { 0.5 * (x.food + y.food) };
+        let station_boost = if self.ideal { 0.65 } else { 0.5 };
+        let food = if firm_with { x.food + station_boost * y.help.max(0.0) } else { 0.5 * (x.food + y.food) };
         let help = part * x.help + (1.0 - part) * y.help;
         let steps = 1 + x.steps.max(y.steps);
-        let (drag, surprise) = (a.drag, a.surprise);
+        let (drag, surprise) = (if firm_with && self.ideal { 0.0 } else { a.drag }, a.surprise);
         let (firm, heavy) = (r.next_f32() < a.firm, r.next_f32() < a.heavy);
         let food = food - drag + 1.5 * surprise * r.next_normal();
         let help = help - 0.5 * drag + 1.5 * surprise * r.next_normal();
@@ -493,7 +516,14 @@ impl SimpleLand {
             });
         }
         let mut kinds: Vec<u32> = Vec::new();
-        // What was laid down last is seen first when there is too much to take in.
+        // Durable crafted things stay visible first (up to 6) so clutter does not hide them.
+        for t in self.things[place].iter().rev() {
+            let k = &self.kinds[t.kind as usize];
+            if k.firm && k.from.is_some_and(|(_, with)| with.is_some()) && !kinds.contains(&t.kind) && kinds.len() < 6 {
+                kinds.push(t.kind);
+            }
+        }
+        // What was laid down last is seen next when there is too much to take in.
         for t in self.things[place].iter().rev() {
             if !kinds.contains(&t.kind) && kinds.len() < SEES_THINGS {
                 kinds.push(t.kind);
@@ -690,13 +720,43 @@ impl SimpleLand {
             let first = self.people[who[0]].id;
             // Who has free hands on it when it opens has some of what comes out in them. The rest
             // falls on the ground.
+            let inside_feeds = self.kinds[inside as usize].feeds();
             let mut free = who.iter().filter(|&&i| self.people[i].holds.is_none()).copied().collect::<Vec<_>>().into_iter();
+            let mut spare: Vec<Thing> = Vec::new();
             for _ in 0..many {
                 let new = self.new_thing(inside, old.left, first);
                 match free.next() {
                     Some(i) => self.people[i].holds = Some(new),
-                    None => self.lay_down(place, new),
+                    None => spare.push(new),
                 }
+            }
+            if inside_feeds > 0.05 {
+                for &i in who {
+                    let has_tool = self.people[i].holds.as_ref().is_some_and(|t| self.kinds[t.kind as usize].help > 0.0);
+                    if !has_tool {
+                        continue;
+                    }
+                    let want = inside_feeds.min(0.30).min((1.0 - self.people[i].energy).max(0.0));
+                    if want <= 0.001 {
+                        continue;
+                    }
+                    let mut got = 0.0f32;
+                    if let Some(item) = spare.last_mut() {
+                        let take = want.min(inside_feeds * item.left);
+                        item.left -= take / inside_feeds;
+                        got = take;
+                        if item.left <= 0.02 {
+                            spare.pop();
+                        }
+                    }
+                    if got > 0.0 {
+                        self.people[i].energy = (self.people[i].energy + got).min(1.0);
+                        self.note(i, USE_ON_SELF, 0, Some(inside), None, got, first);
+                    }
+                }
+            }
+            for new in spare {
+                self.lay_down(place, new);
             }
             for &i in who {
                 self.note(i, WORK_ON, first, Some(kind), Some(inside), who.len() as f32, old.made_by);
@@ -747,7 +807,8 @@ impl SimpleLand {
                     let feeds = self.kinds[t.kind as usize].feeds();
                     let p = &mut self.people[i];
                     let fed = if feeds > 0.0 {
-                        let eats = (feeds * t.left).min(MOUTHFUL).min((1.05 - p.energy).max(0.01));
+                        let mouthful = (MOUTHFUL + 0.35 * (feeds - 0.6).max(0.0)).min(0.75);
+                        let eats = (feeds * t.left).min(mouthful).min((1.05 - p.energy).max(0.01));
                         p.energy = (p.energy + eats).min(1.0);
                         t.left -= eats / feeds;
                         eats

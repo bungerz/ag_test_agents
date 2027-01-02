@@ -755,4 +755,41 @@ cargo run --release -p sim_runner -- --suite people --worlds 30 --first 6230 --m
 2. **Inborn `following` now hurts *learned* cooperation:** `NoFollowing` learned when joining pays in twice as many worlds (`18/59` vs `9/60`) while still opening `4,966` big things (`44/60` worlds beyond chance).
 3. **`SHOW` still consumes ~30% of all actions** and `PUT_TOGETHER` only ~2%, crowding out learning and snowballing.
 
+## Question B2, round 2 of 2
+
+Based directly on what Round 1 exposed (`who` on inanimate targets hurt generalization; unconditional `following` hurt learned joining; accidental physics traps hid cooperation and crafting payoff) and the user's request to test an **ideal simple environment** first (still blank-slate, shuffled verb IDs, feature indices, looks, and combination tables per seed; zero social rules).
+
+**What changed:**
+
+| Finding from Round 1 / earlier | Fix |
+|---|---|
+| `who = o.identity` on inanimate targets fragmented memories across bystanders | Reverted inanimate `who` back to `0` (`who` kept for people and places; `HARMED_ME`/`HELPED_ME` still checked for agents acting on the target) |
+| `following` still canceled small useless costs | Immediate mimicry fades all the way to `0.0` (`0.015 * follow * (1.0 - lived_known)`); stronger gentle local habit tie-breaker (`0.008 * follow * g.seen / most_seen`) |
+| `SHOW` drew endless curiosity on unseen people | Variance-gated curiosity (`(d.off / (d.off + 0.0005)).sqrt()` once `d.lived.len() >= 4`) and smaller per-option tie-break noise (`0.15` vs `0.5`) |
+| Single-pass turn hid what others were beginning | Read-only `UniversalMind::intend()` + two-beat `LookingAgain` in `Living::moment()` |
+| Accidental physics traps hid crafting/tool payoffs | Denser food yields larger mouthfuls; tool-holders take an immediate bite when opening food; durable `firm` crafted items stay visible (up to 6 of 18 seen) |
+| Hard random worlds drowned out whether `OneMind` itself can organise | Added `--ideal` mode (`hands` 2–4, `bigger` 1.8–2.8, `fits` 0.45–0.70, `drag` 0.0–0.05, `surprise` 0.30–0.50, `firm` 0.25–0.45, `telling` 0.75–0.95, `travel` 0.10–0.22, `feeds_people = [8, 14, 60, 4, 0, 0]`, `firm_with` boost `0.65` with zero `drag`), still randomly shuffled per world |
+
+**On dev worlds (`0-23` ideal, `0-11` ideal customs, `0-5` ideal snowball, `0-11` varied; 3000 moments):**
+- Ideal `0-23` (`112 us`/moment): `Full` **`24/24`** survive (`86` people, `1.36` big food = `53%` of all food, deepest `28.7` vs `10.4` `Alone`), together beyond chance **`20/24`** (`7,784` opened vs `406`), learned joining **`18/24`** (`13.6%` big vs `6.6%` useless = `2.06x`), both **`17/24`**, repeat partners `+15.8 [+14.0, +17.6]` beyond chance and **`+1.1 [+0.1, +2.1]` above `NoKnowingWho`**. `NoFollowing`: `19/24` survive, `18/24` beyond chance (`5,933` opened), learned joining **`17/24`** (`11.3%` vs `4.5%` = `2.51x`). Question A: `24/24` on all 3.
+- Ideal customs `0-11` (solo, `406 s`): `12` seen, `7` lasting, **`1`** theirs by all checks (world `7`: `SHOW a person`, `41%` vs `30%`), `1` false alarm, `0` by shuffling.
+- Ideal snowball `0-5`: `Full` deepest `11.7 -> 17.3` (`5/6` deeper, `64%` inheritance), `NoLastingThings` flat at `2.7 -> 2.5` (`0/6`, `1%` inheritance), vanish pop `+12.1% [-1.6, +30.1]`.
+- Standard varied `0-11`: `Full` `12/12` survive (`96` people), `12/12` beyond chance, **`6/12`** learned joining (`13.4%` vs `7.7%` = `1.74x`); `NoFollowing` `12/12` survive, `9/12` beyond chance, **`6/12`** learned joining (`9.2%` vs `4.4%` = `2.09x`).
+
+**Claims, written down before the run.** Fresh **ideal** worlds `6300-6359`, 3000 moments, run once. A matched generalization check on standard **varied** worlds `6300-6359` (`Full,Alone,NoFollowing`) is reported alongside.
+
+| # | Claim | Holds when | We expect |
+|---|---|---|---|
+| 1 | They do together what nobody can do alone, and learn when it is worth it | In at least 30 of 60 worlds both: together beyond chance (`>= 10` opened) **and** join at least 1.5x as often when someone begins a big thing as a useless thing (`NoFollowing` reported alongside `Full`) | **Holds** (dev `17/24` both, `NoFollowing` `17/24`) |
+| 2 | It matters who it is | Open big things with previous partners beyond chance (95% CI > 0) **and** clearly more than `NoKnowingWho` (95% CI > 0) | **Borderline** (dev `+1.1 [+0.1, +2.1]`) |
+| 3 | They have customs of their own | Customs passing all checks (`--customs`) in at least 10 of 60 worlds and clearly more worlds than false alarms | **Fails** (dev `1/12` vs `1` false alarm) |
+
+```bash
+target/release/sim_runner --suite people --ideal --worlds 30 --first 6300 --moments 3000 --only Full,Random,Alone,NoKnowingWho,NoFollowing --out crates/sim_runner/results/people_b4_ideal_6300-6329.csv
+target/release/sim_runner --suite people --ideal --worlds 30 --first 6330 --moments 3000 --only Full,Random,Alone,NoKnowingWho,NoFollowing --out crates/sim_runner/results/people_b4_ideal_6330-6359.csv
+target/release/sim_runner --suite people --ideal --worlds 12 --first {6300,6312,6324,6336,6348} --moments 3000 --only Full --customs
+target/release/sim_runner --suite people --worlds 30 --first {6300,6330} --moments 3000 --only Full,Alone,NoFollowing --out crates/sim_runner/results/people_b4_varied_*.csv
+```
+
+
 

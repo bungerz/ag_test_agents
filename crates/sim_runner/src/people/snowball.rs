@@ -53,8 +53,8 @@ fn without_made_things(mut l: Living) -> Living {
     l
 }
 
-pub fn snowball(arm: Arm, seed: u64, moments: u64) -> Snowball {
-    let mut l = Living::settle(seed, 0, arm);
+pub fn snowball(arm: Arm, seed: u64, moments: u64, ideal: bool) -> Snowball {
+    let mut l = Living::settle_mode(seed, 0, arm, ideal);
     let mut deep = [0.0; 2];
     let mut fall = None;
     // What each person has seen being made, and what made things each has used.

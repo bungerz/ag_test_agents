@@ -58,8 +58,8 @@ fn stretch(l: &mut Living, until: u64) -> Vec<Act> {
 
 /// Looks for customs in one world. `None` if nobody is left, or if it cannot be told whether people
 /// carry what was found, because those who forgot everything died out.
-pub fn ways(arm: Arm, seed: u64, moments: u64) -> Option<Findings> {
-    let mut life = Living::settle(seed, 0, arm);
+pub fn ways(arm: Arm, seed: u64, moments: u64, ideal: bool) -> Option<Findings> {
+    let mut life = Living::settle_mode(seed, 0, arm, ideal);
     let then = stretch(&mut life, moments - STRETCH - APART);
     let split_at = life.copy()?;
     let now = stretch(&mut life, moments);
@@ -84,6 +84,6 @@ pub fn ways(arm: Arm, seed: u64, moments: u64) -> Option<Findings> {
     if going_on.len() < 2 || forgot.len() < 2 {
         return None;
     }
-    let other = stretch(&mut Living::settle(seed, 1, arm), moments);
+    let other = stretch(&mut Living::settle_mode(seed, 1, arm, ideal), moments);
     Some(look(&[then, now], &going_on, &forgot, &other, PLACES, seed))
 }

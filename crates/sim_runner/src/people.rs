@@ -116,12 +116,22 @@ impl Living {
         self.minds = self.land.people.iter().map(|p| self.arm.mind(&p.nature)).collect();
     }
 
+    #[cfg(test)]
     pub fn settle(seed: u64, luck: u64, arm: Arm) -> Self {
-        Self::with_numbers(seed, luck, seed, arm)
+        Self::with_mode(seed, luck, seed, arm, false)
     }
 
+    pub fn settle_mode(seed: u64, luck: u64, arm: Arm, ideal: bool) -> Self {
+        Self::with_mode(seed, luck, seed, arm, ideal)
+    }
+
+    #[cfg(test)]
     pub fn with_numbers(seed: u64, luck: u64, numbers: u64, arm: Arm) -> Self {
-        let mut land = SimpleLand::with_numbers(seed, luck, numbers, FOUNDERS, arm.land());
+        Self::with_mode(seed, luck, numbers, arm, false)
+    }
+
+    pub fn with_mode(seed: u64, luck: u64, numbers: u64, arm: Arm, ideal: bool) -> Self {
+        let mut land = SimpleLand::with_mode(seed, luck, numbers, FOUNDERS, arm.land(), ideal);
         land.write_down = true;
         let minds = land.people.iter().map(|p| arm.mind(&p.nature)).collect();
         Self { land, minds, arm, lives: HashMap::new(), moments: 0, did: [0.0; DEEDS], joins: [[0.0; 2]; 2], acts: None, luck: 0, obs: UniversalObservation::default() }
@@ -150,9 +160,19 @@ impl Living {
 
     pub fn moment(&mut self) {
         let around = self.land.look_around();
-        // One after the other, in a new order every moment, so that one can see what others begin to do.
         let mut order: Vec<usize> = self.land.living().collect();
         order.sort_by_key(|&i| agent_seed(self.land.seed ^ 0x0d, self.land.tick, i));
+        // Beat 1: everyone provisionally begins so others can see what they are up to.
+        if !matches!(self.arm, Arm::Told | Arm::ToldRaw | Arm::ToldTogether | Arm::Random | Arm::V2) {
+            for &i in &order {
+                self.land.fill_observation(i, &around[..], &mut self.obs);
+                let luck1 = agent_seed(self.land.seed ^ 0x1e ^ self.luck, self.land.tick, i);
+                if let Some(choice) = self.minds[i].intend(&self.obs, luck1) {
+                    self.land.choose(i, &self.obs, choice);
+                }
+            }
+        }
+        // Beat 2: everyone decides after looking around again, and learns from what follows.
         for i in order {
             self.moments += 1;
             self.land.fill_observation(i, &around[..], &mut self.obs);
@@ -318,9 +338,9 @@ impl Outcome {
     const HEADER: &'static str = "arm,seed,people,generations,life,life_err,deepest,raw1,one1,more1,big1,raw2,one2,more2,big2,raw3,one3,more3,big3,tries,with_enough,by_chance,spread,opened,met,again,again_by_chance,big_begun,big_joined,useless_begun,useless_joined\n";
 }
 
-fn live(arm: Arm, seed: u64, moments: u64) -> Outcome {
+fn live(arm: Arm, seed: u64, moments: u64, ideal: bool) -> Outcome {
     let started = std::time::Instant::now();
-    let mut l = Living::settle(seed, 0, arm);
+    let mut l = Living::settle_mode(seed, 0, arm, ideal);
     let mut food = [[0.0; 4]; 3];
     let mut deepest = 0;
     let mut big = Together::default();
@@ -420,11 +440,11 @@ fn print_report(all: &[Outcome], arms: &[Arm]) {
 }
 
 /// Looks for customs, with and without the pull to do what others do.
-fn print_ways(worlds: u64, first: u64, moments: u64, arms: &[Arm]) {
+fn print_ways(worlds: u64, first: u64, moments: u64, arms: &[Arm], ideal: bool) {
     println!("\n{:<16} customs: worlds that could be looked at | something lasting | theirs by all checks | false alarms, by shuffling", "");
     for &arm in arms.iter().filter(|a| matches!(a, Arm::Full | Arm::NoFollowing)) {
         let seeds: Vec<u64> = (first..first + worlds).collect();
-        let all = run_parallel(&seeds, |&seed| (seed, ways::ways(arm, seed, moments)));
+        let all = run_parallel(&seeds, |&seed| (seed, ways::ways(arm, seed, moments, ideal)));
         let seen: Vec<_> = all.iter().filter_map(|(s, f)| f.as_ref().map(|f| (*s, f))).collect();
         let count = |what: &dyn Fn(&macro_sketch::customs::Findings) -> bool| seen.iter().filter(|f| what(f.1)).count();
         println!("{:<16} {:>4} | {:>4} | {:>4} | {} {}", format!("{arm:?}"), seen.len(), count(&|f| f.lasting > 0),
@@ -438,9 +458,9 @@ fn print_ways(worlds: u64, first: u64, moments: u64, arms: &[Arm]) {
 }
 
 /// Whether what people make builds up, with and without learning from each other.
-fn print_snowball(worlds: u64, first: u64, moments: u64, arms: &[Arm], out: Option<&String>) {
+fn print_snowball(worlds: u64, first: u64, moments: u64, arms: &[Arm], ideal: bool, out: Option<&String>) {
     let jobs: Vec<(Arm, u64)> = (first..first + worlds).flat_map(|s| arms.iter().map(move |a| (*a, s))).collect();
-    let all = run_parallel(&jobs, |&(arm, seed)| snowball::snowball(arm, seed, moments));
+    let all = run_parallel(&jobs, |&(arm, seed)| snowball::snowball(arm, seed, moments, ideal));
     println!("\n{:<16} people | deepest thing in use, middle -> end, deeper in | worlds where most use what they never saw being made, on average | when all made things vanish: people, how well", "");
     for &arm in arms {
         let of: Vec<&snowball::Snowball> = all.iter().filter(|o| o.arm == arm).collect();
@@ -466,19 +486,19 @@ fn print_snowball(worlds: u64, first: u64, moments: u64, arms: &[Arm], out: Opti
     }
 }
 
-pub fn run_people(worlds: u64, first: u64, moments: u64, arms: &[Arm], look_for: [bool; 2], out: Option<&String>) {
+pub fn run_people(worlds: u64, first: u64, moments: u64, arms: &[Arm], look_for: [bool; 2], ideal: bool, out: Option<&String>) {
     let [customs, snowball] = look_for;
     let jobs: Vec<(Arm, u64)> = (first..first + worlds).flat_map(|s| arms.iter().map(move |a| (*a, s))).collect();
     let started = std::time::Instant::now();
     if customs {
-        print_ways(worlds, first, moments, arms);
+        print_ways(worlds, first, moments, arms, ideal);
         return println!("{:.0} s", started.elapsed().as_secs_f64());
     }
     if snowball {
-        print_snowball(worlds, first, moments, arms, out);
+        print_snowball(worlds, first, moments, arms, ideal, out);
         return println!("{:.0} s", started.elapsed().as_secs_f64());
     }
-    let all = run_parallel(&jobs, |&(arm, seed)| live(arm, seed, moments));
+    let all = run_parallel(&jobs, |&(arm, seed)| live(arm, seed, moments, ideal));
     if let Some(path) = out {
         let lines: String = all.iter().map(Outcome::line).collect();
         std::fs::write(path, Outcome::HEADER.to_string() + &lines).expect("cannot write results");
@@ -487,16 +507,17 @@ pub fn run_people(worlds: u64, first: u64, moments: u64, arms: &[Arm], look_for:
     println!("{:.0} s", started.elapsed().as_secs_f64());
 }
 
-/// `--suite people [--worlds 24] [--first 0] [--moments 3000] [--only Full,Random] [--customs | --snowball]`, or `--tell 3` to read a history
+/// `--suite people [--ideal] [--worlds 24] [--first 0] [--moments 3000] [--only Full,Random] [--customs | --snowball]`, or `--tell 3` to read a history
 pub fn start(args: &[String]) {
     let after = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1));
     let number = |name: &str, otherwise: u64| after(name).and_then(|v| v.parse().ok()).unwrap_or(otherwise);
+    let ideal = args.iter().any(|a| a == "--ideal");
     if let Some(seed) = after("--tell").and_then(|v| v.parse().ok()) {
-        return tell::tell(seed, number("--moments", 3000));
+        return tell::tell(seed, number("--moments", 3000), ideal);
     }
     let wanted = |a: &Arm| after("--only").map_or(true, |o| o.split(',').any(|n| n == format!("{a:?}")));
     let arms: Vec<Arm> = Arm::ALL.into_iter().filter(wanted).collect();
-    run_people(number("--worlds", 24), number("--first", 0), number("--moments", 3000), &arms, ["--customs", "--snowball"].map(|n| args.iter().any(|a| a == n)), after("--out"));
+    run_people(number("--worlds", 24), number("--first", 0), number("--moments", 3000), &arms, ["--customs", "--snowball"].map(|n| args.iter().any(|a| a == n)), ideal, after("--out"));
 }
 
 #[cfg(test)]

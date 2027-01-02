@@ -63,8 +63,9 @@ Only how strongly they are felt, and that is inherited (`InheritedNature`): `cur
 ### Nature
 - Six places in a ring, and six things that are there by nature: one or two feed a little as they are, one has to be opened first, one holds much and opens only when several people work on it in the same moment, two are only good for something else. Which is which, and how they look, differs in every world. So do 17 other numbers.
 - Two things put together always give the same third, or do not hold. Some of what is made stays in its place and helps with whatever is put to it. Some takes several people to finish. There is no last step.
-- What is made stays until it wears out. Anybody can use it.
-- Who has free hands on a thing when it opens has some of what comes out in them. The rest falls on the ground, for anybody.
+- What is made stays until it wears out. Anybody can use it. Durable crafted things stay visible first (up to 6 of 18 seen).
+- Who has free hands on a thing when it opens has some of what comes out in them; who holds a helpful tool gets an immediate bite from what remains. The rest falls on the ground, for anybody.
+- Denser food nourishes more per mouthful. An optional `--ideal` world mode draws cleaner cooperation/crafting ranges while still shuffling every verb ID, feature index, look, and combination per world.
 - Look-alikes tend to be good for the same. How much, differs.
 
 ### What a body can do
@@ -86,12 +87,13 @@ One memory: how things were, what was done to what, how it felt, what one could 
 | `copying` | What is seen in others is remembered as if one had been in their place |
 | `telling` | Who shows something shows one of their own memories, one that stands out to them. Showing is a deed like any other |
 | `imagining` | Goes over old memories again with what one knows by now |
-| `following` | What one sees somebody do right now draws one while unfamiliar (fading as one's own experience grows), and what one has mostly seen people do in moments like this draws one gently, whatever comes of it. How strongly differs by world, and is inherited |
-| `knowing_who` | Who it was (including who else was acting on the same thing), and which place, is part of a memory. So is whether someone did one harm or good of late |
+| `following` | What one sees somebody do right now draws one while unfamiliar (fading to zero as one's own experience grows), and what one has mostly seen people do in moments like this draws one gently, whatever comes of it. How strongly differs by world, and is inherited |
+| `knowing_who` | Who it was (for people and places, not inanimate objects) is part of a memory. So is whether someone did one harm or good of late |
 
-Inherited as strengths: `curiosity`, `whim`, `patience` (how much later moments count), `learning`, `likeness` (how alike things must be to count as the same), `watching` (how many people one keeps an eye on).
+Inherited as strengths: `curiosity` (fades on deeds whose outcomes never vary), `whim`, `patience` (how much later moments count), `learning`, `likeness` (how alike things must be to count as the same), `watching` (how many people one keeps an eye on).
 
 ### Also given, and easily forgotten
+- Each moment happens in two beats: everyone provisionally begins, looks around again seeing what others have begun, then decides.
 - One sees what others do, to what, and how well they look.
 - One notices how many others are busy with the same thing, and who is just beginning with something.
 - One puts oneself in another's place: what they hold is felt like what one holds oneself.

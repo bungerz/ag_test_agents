@@ -11,8 +11,8 @@ fn most(who: impl Iterator<Item = u64>) -> Option<(u64, usize)> {
     times.into_iter().max_by_key(|(w, n)| (*n, *w))
 }
 
-pub fn tell(seed: u64, moments: u64) {
-    let mut l = Living::settle(seed, 0, Arm::Full);
+pub fn tell(seed: u64, moments: u64, ideal: bool) {
+    let mut l = Living::settle_mode(seed, 0, Arm::Full, ideal);
     let hands = |l: &Living| l.land.kinds[2].hands;
     println!("World {seed}. Nobody knows anything yet. The big things here need {} people.\n", hands(&l));
     let (mut alive_then, mut ate_before) = (HashSet::new(), HashSet::new());

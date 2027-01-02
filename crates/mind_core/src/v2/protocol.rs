@@ -106,6 +106,10 @@ pub struct UniversalMindTelemetry {
 
 /// World-agnostic v2 autonomous mind contract.
 pub trait UniversalMind: Send {
+    /// Provisional choice before everyone sees what others have begun, without mutating memory.
+    fn intend(&self, _obs: &UniversalObservation, _rng_seed: u64) -> Option<usize> {
+        None
+    }
     /// Selects an index into `obs.options` (0 if `obs.options` is empty).
     fn decide(&mut self, obs: &UniversalObservation, rng_seed: u64) -> usize;
     /// Updates internal world model, salience, faces, and habits from the next tick's reality.
