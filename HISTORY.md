@@ -736,3 +736,23 @@ cargo run --release -p sim_runner -- --suite people --worlds 30 --first 6200 --m
 cargo run --release -p sim_runner -- --suite people --worlds 30 --first 6230 --moments 3000 --only Full --customs
 ```
 
+*(Run in two 30-world batches for the main suite and three 20-world batches for `--customs` to stay below the 10-minute command timeout; merged CSV at `crates/sim_runner/results/people_b3_6200-6259.csv`.)*
+
+**Result (run once on `71db562`; `crates/sim_runner/results/people_b3_6200-6259.csv`): all three claims fail for `Full`, with two clear scientific discoveries.**
+
+**In one sentence:** fixing memory isolation and recall jumped survival to `60/60` and made `NoFollowing` learn *when* to join in twice as many worlds as `Full` (`18/59` vs `9/60`), while putting partner identity onto inanimate targets hurt generalization.
+
+| # | Result | |
+|---|---|---|
+| 1 | **FAILS** | `Full`: together beyond chance in **53** of 60 worlds (`8,627` opened vs `210` in `Alone`), learned when joining is worth it in **9** of 60 (`10.9%` big vs `8.6%` useless). **`NoFollowing`:** `58/60` survive (`64.2` people vs `10.2` in `Alone`), together beyond chance in **44** of 60 (`4,966` opened), learned when joining is worth it in **18** of 59 (`6.7%` big vs `5.0%` useless) — **double `Full`** |
+| 2 | **FAILS** | `Full`: repeat partners beyond chance `+15.5 [+13.7, +17.2]` (`n=53`), **below** `NoKnowingWho` (`-4.3 [-6.9, -1.8]`, `n=49`). Putting `who = o.identity` onto inanimate targets split memories of the same big thing across different bystanders, hurting both learning (`9/60` vs `12/60`) and repeat partners |
+| 3 | **FAILS** | Customs (`--only Full --customs`): `60` seen, `51` lasting, **3** theirs by all checks (`6215`, `6221`, `6253`), against **5** false alarms and **3** by shuffling — indistinguishable from chance |
+
+**Question A looked at again:** all three hold in **60 of 60** worlds (`Full` lasts `60/60` with `80.2` people vs `Alone` `27/60` with `10.2`; longer than `Random` `60/60`; 2-step food `60/60`; outlives founders `60/60` vs `Alone` `25/60`, `+111.4 [+96.6, +127.0]`).
+
+**What Round 1 clearly showed for Round 2:**
+1. **`who = o.identity` on inanimate targets hurts:** removing it immediately recovers learning (`9/60` → `12/60`) and partner consistency (`+4.3` pts).
+2. **Inborn `following` now hurts *learned* cooperation:** `NoFollowing` learned when joining pays in twice as many worlds (`18/59` vs `9/60`) while still opening `4,966` big things (`44/60` worlds beyond chance).
+3. **`SHOW` still consumes ~30% of all actions** and `PUT_TOGETHER` only ~2%, crowding out learning and snowballing.
+
+
