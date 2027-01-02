@@ -791,5 +791,27 @@ target/release/sim_runner --suite people --ideal --worlds 12 --first {6300,6312,
 target/release/sim_runner --suite people --worlds 30 --first {6300,6330} --moments 3000 --only Full,Alone,NoFollowing --out crates/sim_runner/results/people_b4_varied_*.csv
 ```
 
+*(Run sequentially in 20-world batches for the ideal suite, 12/10/8/6-world batches for `--ideal --customs`, and two 30-world batches for the varied check to stay below the 10-minute timeout; merged CSVs at `crates/sim_runner/results/people_b4_ideal_6300-6359.csv` and `crates/sim_runner/results/people_b4_varied_6300-6359.csv`.)*
+
+**Result (run once on `eb6ed3a`): Claim 1 HOLDS for the first time with real blank-slate minds (even without any inborn pull to follow); Claims 2 and 3 fail. Question B2 is closed after two rounds.**
+
+**In one sentence:** with two-beat looking again, reverted inanimate `who`, and cleaner world physics, real blank-slate minds genuinely learn when cooperation pays (`35/60` both in ideal worlds, **`32/60` even with `NoFollowing`**, and `28/60` in standard varied worlds), while repeat-partner preference from knowing individuals and local customs remain absent.
+
+| # | Result (`--ideal`, `6300-6359`) | |
+|---|---|---|
+| 1 | **HOLDS** | `Full`: `57/60` survive (`86.0` people, `56.9%` of food from big things, `25.3` depth), together beyond chance in **54** of 60 (`19,374` opened vs `1,231` in `Alone`), learned when joining pays in **37** of 60 (`13.4%` big vs `6.9%` useless = `1.94x`), **both in 35 of 60**. **`NoFollowing` (zero inborn pull):** `50/60` survive (`57.1` people), `39/60` beyond chance (`11,310` opened), learned joining in **34** of 60 (`10.9%` vs `4.8%` = `2.27x`), **both in 32 of 60**. `NoKnowingWho`: `56/60` survive (`89.3` people, `28.2` depth), `41/60` both |
+| 2 | **FAILS** | `Full`: repeat partners beyond chance `+14.6 [+12.9, +16.2]` (`n=54`), **vs `NoKnowingWho`: `-1.1 [-2.7, +0.3]`** (`n=50`) |
+| 3 | **FAILS** | Customs (`--ideal --only Full --customs`): `56` seen, `42` lasting, **4** theirs by all checks (`6301`, `6309`, `6344`, `6359`), against **5** false alarms and **0** by shuffling |
+
+**Question A looked at again (`--ideal`, `6300-6359`):** longer than `Random` in **60/60**, 2-step food in **58/60**, outlives founders in **57/60** (vs `Alone` `18/60`, **`+170.3 [+141.9, +199.4]`**).
+
+**Matched generalization check on standard varied worlds (`6300-6359`, `Full,Alone,NoFollowing`):**
+- `Full`: **`58/60`** survive (`97.1` people vs `24.7` in `Alone`), `33.0%` of food from big things (vs `9.1%`), **`57/60`** beyond chance (`12,771` opened vs `2,434`), **`28/60`** learned joining (`11.8%` big vs `7.3%` useless = `1.62x`), **`28/60` both** (up from `0/60` in B1, `12/60` in B2, `9/60` in B2-r1).
+- `NoFollowing`: `55/60` survive (`76.4` people), **`50/60`** beyond chance (`9,409` opened), **`26/60`** learned joining (`7.8%` vs `4.6%` = `1.70x`), **`24/60` both**.
+- Repeat partners beyond chance: `+16.3 [+14.9, +17.9]` (`n=57`). Question A outlives: `57/60` (vs `Alone` `36/60`, `+124.7 [+107.5, +143.1]`).
+
+**Next:** Question C (**does it snowball?**) on untouched fresh seeds **`7000-7059`**.
+
+
 
 
