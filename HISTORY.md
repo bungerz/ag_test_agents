@@ -680,3 +680,21 @@ cargo run --release -p sim_runner -- --suite people --worlds 60 --first 6100 --o
 cargo run --release -p sim_runner -- --suite people --worlds 60 --first 6100 --only Full --customs
 ```
 
+**Result (run once on `5d50fc4`; `crates/sim_runner/results/people_b2_6100-6159.csv`): one holds by the letter, two fail. Question B is closed.**
+
+**In one sentence:** people do work together and live far better for it, but mostly because they are born to go along with others; only in some worlds do they learn when it is worth it, and they have no customs.
+
+| # | Result | |
+|---|---|---|
+| 1 | **FAILS** | Together beyond chance in **57** of 60 worlds, but they have learned when it is worth it in only **12** (the mark was 30; random minds reach 3, and in round 1 it was none) |
+| 2 | **HOLDS by the letter, but says little** | With the same people again more than by chance (`+14.4` points [+12.9, +15.9]). Of that, only `+1.9` [+0.3, +3.5] is gone if they cannot tell people apart. Nearly all of it is who happens to live there |
+| 3 | **FAILS** | Customs by all checks in **2** of 60 worlds, false alarms in 3. That is nothing |
+
+**Without any inborn pull** (`NoFollowing`), people are at big things together beyond chance in 31 of 60 worlds (15 if they make nothing of others at all). In round 1 it was 17, on other worlds.
+
+**Question A looked at again:** longer lives than random minds in 60 of 60, two-step food in 59, still eaten when all who found it are dead in 59, against 42 where nobody makes anything of others. 86 people live in a land, 52 without the pull, 26 alone.
+
+**What is missing, as far as we can say:** what people know moves them too little. They sense that helping pays, but faintly.
+
+**Question C is prepared and not asked yet:** `--snowball` measures it. There are no claims and no run on fresh worlds.
+

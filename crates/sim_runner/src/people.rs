@@ -1,5 +1,6 @@
 //! Real minds living together in simple worlds that are all different.
 
+mod snowball;
 mod tell;
 mod together;
 mod ways;
@@ -436,11 +437,45 @@ fn print_ways(worlds: u64, first: u64, moments: u64, arms: &[Arm]) {
     }
 }
 
-pub fn run_people(worlds: u64, first: u64, moments: u64, arms: &[Arm], customs: bool, out: Option<&String>) {
+/// Whether what people make builds up, with and without learning from each other.
+fn print_snowball(worlds: u64, first: u64, moments: u64, arms: &[Arm], out: Option<&String>) {
+    let jobs: Vec<(Arm, u64)> = (first..first + worlds).flat_map(|s| arms.iter().map(move |a| (*a, s))).collect();
+    let all = run_parallel(&jobs, |&(arm, seed)| snowball::snowball(arm, seed, moments));
+    println!("\n{:<16} people | deepest thing in use, middle -> end, deeper in | worlds where most use what they never saw being made, on average | when all made things vanish: people, how well", "");
+    for &arm in arms {
+        let of: Vec<&snowball::Snowball> = all.iter().filter(|o| o.arm == arm).collect();
+        let mean = |v: Vec<f64>| v.iter().sum::<f64>() / v.len().max(1) as f64;
+        print!("{:<16} {:>6.0} | {:>4.1} -> {:>4.1}, {:>2} of {} | {:>2}, {:>3.0}% |", format!("{arm:?}"), mean(of.iter().map(|o| o.people).collect()),
+            mean(of.iter().map(|o| o.deep[0]).collect()), mean(of.iter().map(|o| o.deep[1]).collect()), of.iter().filter(|o| o.deep[1] > o.deep[0]).count(), of.len(),
+            of.iter().filter(|o| o.inherit > 0.5).count(), 100.0 * mean(of.iter().map(|o| o.inherit).collect()));
+        for k in 0..2 {
+            let falls: Vec<f64> = of.iter().filter_map(|o| o.fall.map(|f| f[k])).collect();
+            if falls.len() > 1 {
+                let (m, (low, high)) = bootstrap_mean_ci(&falls);
+                print!(" {m:+.1}% [{low:+.1}, {high:+.1}]");
+            }
+        }
+        println!();
+    }
+    if let Some(path) = out {
+        let lines: String = all.iter().map(|o| {
+            let fall = o.fall.map_or(",".to_string(), |f| format!("{:.2},{:.2}", f[0], f[1]));
+            format!("{:?},{},{},{},{},{:.3},{fall}\n", o.arm, o.seed, o.people, o.deep[0], o.deep[1], o.inherit)
+        }).collect();
+        std::fs::write(path, "arm,seed,people,deep_middle,deep_end,inherit,fall_people,fall_well\n".to_string() + &lines).expect("cannot write results");
+    }
+}
+
+pub fn run_people(worlds: u64, first: u64, moments: u64, arms: &[Arm], look_for: [bool; 2], out: Option<&String>) {
+    let [customs, snowball] = look_for;
     let jobs: Vec<(Arm, u64)> = (first..first + worlds).flat_map(|s| arms.iter().map(move |a| (*a, s))).collect();
     let started = std::time::Instant::now();
     if customs {
         print_ways(worlds, first, moments, arms);
+        return println!("{:.0} s", started.elapsed().as_secs_f64());
+    }
+    if snowball {
+        print_snowball(worlds, first, moments, arms, out);
         return println!("{:.0} s", started.elapsed().as_secs_f64());
     }
     let all = run_parallel(&jobs, |&(arm, seed)| live(arm, seed, moments));
@@ -452,7 +487,7 @@ pub fn run_people(worlds: u64, first: u64, moments: u64, arms: &[Arm], customs: 
     println!("{:.0} s", started.elapsed().as_secs_f64());
 }
 
-/// `--suite people [--worlds 24] [--first 0] [--moments 3000] [--only Full,Random] [--customs]`, or `--tell 3` to read a history
+/// `--suite people [--worlds 24] [--first 0] [--moments 3000] [--only Full,Random] [--customs | --snowball]`, or `--tell 3` to read a history
 pub fn start(args: &[String]) {
     let after = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1));
     let number = |name: &str, otherwise: u64| after(name).and_then(|v| v.parse().ok()).unwrap_or(otherwise);
@@ -461,7 +496,7 @@ pub fn start(args: &[String]) {
     }
     let wanted = |a: &Arm| after("--only").map_or(true, |o| o.split(',').any(|n| n == format!("{a:?}")));
     let arms: Vec<Arm> = Arm::ALL.into_iter().filter(wanted).collect();
-    run_people(number("--worlds", 24), number("--first", 0), number("--moments", 3000), &arms, args.iter().any(|a| a == "--customs"), after("--out"));
+    run_people(number("--worlds", 24), number("--first", 0), number("--moments", 3000), &arms, ["--customs", "--snowball"].map(|n| args.iter().any(|a| a == n)), after("--out"));
 }
 
 #[cfg(test)]

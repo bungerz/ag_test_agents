@@ -228,3 +228,11 @@ cargo run --release -p macro_sketch -- --tell 3      # the history of one world,
 **What made the difference** was not wanting more, but two things about the mind: telling situations apart, and growing up among people whose deeds one sees. Before those, customs could not exist at all.
 
 **No second round.** The question is answered: they make customs, seldom. Giving them a wish to be like the others would surely bring more, but then the customs would be less their own.
+
+## What turned out differently with real minds
+
+| In the rough model | With one real mind in simple worlds |
+|---|---|
+| They work together when they need each other | They do, but mostly because they are born to go along with others. In the rough model coming along was a deed of its own and a host shared out the food, which hid that helping did not pay the one who helps |
+| Picking up habits gives customs in 13 of 60 worlds | The same ability gives a lot of working together, but customs in only 2 of 60, no more than chance |
+
