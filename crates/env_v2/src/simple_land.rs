@@ -330,7 +330,7 @@ impl SimpleLand {
         }
         // How many people each of them could feed in the whole land, if all of it were eaten.
         let feeds_people = if self.ideal {
-            [8.0, 14.0, 60.0, 4.0, 0.0, 0.0]
+            [6.0, 10.0, 44.0, 4.0, 0.0, 0.0]
         } else {
             [18.0, 30.0, 40.0, 4.0, 0.0, 0.0]
         };
@@ -379,9 +379,19 @@ impl SimpleLand {
         let (x, y, a) = (&self.kinds[held as usize], &self.kinds[with as usize], &self.assumed);
         let part = if firm_with { 0.2 } else { 0.5 };
         // Something firm helps with what is put to it. What is put to it is what it becomes.
-        let station_boost = if self.ideal { 0.65 } else { 0.5 };
-        let food = if firm_with { x.food + station_boost * y.help.max(0.0) } else { 0.5 * (x.food + y.food) };
-        let help = part * x.help + (1.0 - part) * y.help;
+        let food = if firm_with {
+            if self.ideal && y.help > 0.0 {
+                x.food.max(0.0) + 0.85 * y.help
+            } else {
+                x.food + if self.ideal { 0.65 } else { 0.5 } * y.help.max(0.0)
+            }
+        } else {
+            0.5 * (x.food + y.food)
+        };
+        let help = {
+            let base = part * x.help + (1.0 - part) * y.help;
+            if self.ideal && firm_with { base.max(0.7 * x.help.max(y.help)) } else { base }
+        };
         let steps = 1 + x.steps.max(y.steps);
         let (drag, surprise) = (if firm_with && self.ideal { 0.0 } else { a.drag }, a.surprise);
         let (firm, heavy) = (r.next_f32() < a.firm, r.next_f32() < a.heavy);
@@ -453,19 +463,26 @@ impl SimpleLand {
         Thing { handle: self.next_handle, kind, left, until: self.tick + lasts as u64, made_by }
     }
 
+    fn is_made_kind(&self, kind: u32) -> bool {
+        self.kinds[kind as usize].from.is_some_and(|(_, with)| with.is_some())
+    }
+
     fn lay_down(&mut self, place: usize, thing: Thing) {
-        let put_together = self.kinds[thing.kind as usize].from.is_some_and(|(_, with)| with.is_some());
+        let put_together = self.is_made_kind(thing.kind);
         if self.left_out.lasting_things && put_together {
             return;
         }
+        let made_flags: Vec<bool> = self.things[place].iter().map(|t| self.is_made_kind(t.kind)).collect();
         let here = &mut self.things[place];
         let same = |t: &Thing| t.kind == thing.kind;
-        // There is only so much room: the oldest of its kind, or the oldest of all, goes.
-        if here.iter().filter(|t| same(t)).count() >= 12 {
+        let cap = if put_together { 6 } else { 12 };
+        // There is only so much room: cap made items tighter and evict oldest made clutter before natural items.
+        if here.iter().filter(|t| same(t)).count() >= cap {
             let old = here.iter().position(same).unwrap_or(0);
             here.remove(old);
         } else if here.len() >= 90 {
-            here.remove(0);
+            let old = made_flags.iter().position(|&m| m).unwrap_or(0);
+            here.remove(old);
         }
         here.push(thing);
     }
@@ -516,14 +533,22 @@ impl SimpleLand {
             });
         }
         let mut kinds: Vec<u32> = Vec::new();
-        // Durable crafted things stay visible first (up to 6) so clutter does not hide them.
+        // Pass 1: natural kinds are never hidden by crafted clutter.
         for t in self.things[place].iter().rev() {
-            let k = &self.kinds[t.kind as usize];
-            if k.firm && k.from.is_some_and(|(_, with)| with.is_some()) && !kinds.contains(&t.kind) && kinds.len() < 6 {
+            if !self.is_made_kind(t.kind) && !kinds.contains(&t.kind) && kinds.len() < SEES_THINGS {
                 kinds.push(t.kind);
             }
         }
-        // What was laid down last is seen next when there is too much to take in.
+        // Pass 2: durable crafted kinds stay visible next (up to 6).
+        let mut firm_added = 0usize;
+        for t in self.things[place].iter().rev() {
+            let k = &self.kinds[t.kind as usize];
+            if k.firm && self.is_made_kind(t.kind) && !kinds.contains(&t.kind) && firm_added < 6 && kinds.len() < SEES_THINGS {
+                kinds.push(t.kind);
+                firm_added += 1;
+            }
+        }
+        // Pass 3: remaining slots filled by most recently laid down items.
         for t in self.things[place].iter().rev() {
             if !kinds.contains(&t.kind) && kinds.len() < SEES_THINGS {
                 kinds.push(t.kind);

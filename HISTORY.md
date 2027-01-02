@@ -812,6 +812,34 @@ target/release/sim_runner --suite people --worlds 30 --first {6300,6330} --momen
 
 **Next:** Question C (**does it snowball?**) on untouched fresh seeds **`7000-7059`**.
 
+## Question C: does it snowball? (round 1 of 2)
+
+**What changed since B2 Round 2 (`crates/env_v2/src/simple_land.rs` + `GIVEN.md`):**
+
+| Issue | Fix |
+|---|---|
+| Random crafted clutter could evict natural food/big things when a place reached 90 items | `is_made_kind()` + `lay_down()`: cap made kinds at `6` per place (natural at `12`); evict oldest made item before any natural item |
+| Made clutter could push natural food/big things out of sight | `things_seen()`: 3 zero-leak recency passes — natural kinds first, up to `6` durable `firm` made kinds next, then remaining recency up to `SEES_THINGS = 18` |
+| Ideal crafting could not easily lift carrying capacity (raw materials stayed negative food; stations lost `help`; little headroom below `MOST_PEOPLE = 120`) | `--ideal` `feeds_people = [6, 10, 44, 4, 0, 0]`; ideal `firm_with` with `y.help > 0.0` computes `x.food.max(0.0) + 0.85 * y.help`, `help` floor `0.7 * x.help.max(y.help)`, `drag = 0.0` |
+
+**On dev worlds (`0-5` ideal snowball, `0-11` ideal organising, ideal world `0`):**
+- Ideal snowball (`0-5`, `189 s`): `Full` `64` people, deepest `12.8 -> 14.5` (`3/6` deeper), `30%` inheritance (`2/6 > 50%`), vanish `+4.7% [-4.0, +17.2]` pop, `+0.6% [-0.4, +1.8]` well. `NoLastingThings`: `66` people (gap vs `Full` shrank from `-28` to `-2`), deepest `2.3 -> 2.5` (`1/6`), `1%` inheritance, vanish `-1.4% [-4.3, +0.0]`. `NoImagining`: `65` people, `16.7 -> 22.8` (`4/6`), `47%` inheritance, vanish `-1.5% [-7.7, +5.6]` pop, **`-0.9% [-1.7, -0.2]`** well. `Alone`: `2` people, `5.5 -> 2.5` (`0/6`).
+- Ideal organising non-regression (`0-11`, `134 s`, `110 us`/moment): `Full` `9/12` survive (`56` people vs `1` `Alone`), crafted food `more` `0.21`, big food `1.26` (`52%`), deepest `25.7`, `8/12` beyond chance, `8/12` learned joining (`17.3%` vs `7.4%` = `2.34x`), `7/12` both; `NoFollowing` `9/12` survive, `10/12` learned joining (`12.4%` vs `5.2%` = `2.38x`).
+- Ideal world `0`: depth `8 -> 13 -> 17 -> 23`, `74-83%` big food, `5-9%` made, `40-67` of `64-113` crafts reused items left by the dead.
+
+**Claims, written down before the run.** Fresh **ideal** worlds `7000-7059`, 3000 moments, run once.
+
+| # | Claim | Holds when | We expect |
+|---|---|---|---|
+| 1 | What they make still goes deeper at the end | `Full`'s `deep_end - deep_middle` has 95% CI > 0, `deep_end > deep_middle` in `>= 30/60` worlds, **and** `Full`'s `deep_end` is clearly deeper than `NoLastingThings` (95% CI > 0) | **Borderline / Holds** (dev `12.8 -> 14.5`, `3/6`, vs `2.3 -> 2.5`) |
+| 2 | Most use things they never saw being made | `inherit > 0.5` in `>= 30/60` worlds, **and** mean `inherit` clearly above `NoLastingThings` (95% CI > 0) | **Borderline / Fails** (dev `2/6 > 50%`, `30%` avg, vs `1%`) |
+| 3 | They fall back if all made things vanish | `fall_people` **or** `fall_well` has 95% CI strictly below zero | **Fails / NULL** (dev `+4.7% [-4.0, +17.2]` pop, `+0.6% [-0.4, +1.8]` well) |
+
+```bash
+target/release/sim_runner --suite people --ideal --worlds 10 --first {7000,7010,7020,7030,7040,7050} --moments 3000 --only Full,Alone,NoImagining,NoLastingThings,Random --snowball --out crates/sim_runner/results/people_c1_ideal_*.csv
+```
+
+
 
 
 

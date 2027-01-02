@@ -63,9 +63,9 @@ Only how strongly they are felt, and that is inherited (`InheritedNature`): `cur
 ### Nature
 - Six places in a ring, and six things that are there by nature: one or two feed a little as they are, one has to be opened first, one holds much and opens only when several people work on it in the same moment, two are only good for something else. Which is which, and how they look, differs in every world. So do 17 other numbers.
 - Two things put together always give the same third, or do not hold. Some of what is made stays in its place and helps with whatever is put to it. Some takes several people to finish. There is no last step.
-- What is made stays until it wears out. Anybody can use it. Durable crafted things stay visible first (up to 6 of 18 seen).
+- What is made stays until it wears out. Anybody can use it. Natural things are not evicted or hidden by made clutter; durable crafted things stay visible next (up to 6 of 18 seen).
 - Who has free hands on a thing when it opens has some of what comes out in them; who holds a helpful tool gets an immediate bite from what remains. The rest falls on the ground, for anybody.
-- Denser food nourishes more per mouthful. An optional `--ideal` world mode draws cleaner cooperation/crafting ranges while still shuffling every verb ID, feature index, look, and combination per world.
+- Denser food nourishes more per mouthful. An optional `--ideal` world mode draws cleaner cooperation/crafting ranges (where durable stations can turn raw materials into food without losing usefulness) while still shuffling every verb ID, feature index, look, and combination per world.
 - Look-alikes tend to be good for the same. How much, differs.
 
 ### What a body can do
