@@ -839,7 +839,32 @@ target/release/sim_runner --suite people --worlds 30 --first {6300,6330} --momen
 target/release/sim_runner --suite people --ideal --worlds 10 --first {7000,7010,7020,7030,7040,7050} --moments 3000 --only Full,Alone,NoImagining,NoLastingThings,Random --snowball --out crates/sim_runner/results/people_c1_ideal_*.csv
 ```
 
+*(Run sequentially in six 10-world batches on `23842de` to stay below the 10-minute timeout; merged CSV at `crates/sim_runner/results/people_c1_ideal_7000-7059.csv`.)*
 
+**Result (run once on `23842de`): Claims 1 and 2 HOLD; Claim 3 fails narrowly (NULL). Question C round 1 of 2 is complete.**
 
+**In one sentence:** on 60 fresh ideal worlds, blank-slate minds genuinely build deeper chains over time (`15.3 -> 20.1`, `39/60` deeper) and inherit made things they never saw crafted (`35/60` > 50%, mean `49.5%`), far above `NoLastingThings` and `Alone`, while vanishing all made things causes only a borderline dip (`-2.09% [-5.30, +1.16]` people, `-0.73% [-1.47, +0.01]` comfort).
 
+| # | Result (`--ideal --snowball`, `7000-7059`) | |
+|---|---|---|
+| 1 | **HOLDS** | `Full`: `deep_middle = 15.3 -> deep_end = 20.1`, **`39/60`** deeper (`>= 30/60`), `diff = +4.78 [+2.68, +6.82]`; **`Full vs NoLastingThings` `deep_end = +17.95 [+13.82, +22.18]`** |
+| 2 | **HOLDS** | `Full`: **`35/60`** worlds (`>= 30/60`) with `inherit > 0.5`, mean **`49.5%`** (vs `NoLastingThings` `0/60`, `1.4%`); **`Full vs NoLastingThings` `inherit = +48.0pts [+40.2, +54.9]`** |
+| 3 | **FAILS (narrowly / NULL)** | `Full` when all made things vanish (`n=54`): `fall_people = -2.09% [-5.30, +1.16]`, `fall_well = -0.73% [-1.47, +0.01]` — both 95% CIs just cross zero |
 
+| Arm | Survive | People | Deep (mid → end) | Deeper | Inherit > 50% (mean) | Vanish people (n) | Vanish comfort |
+|---|---|---|---|---|---|---|---|
+| `Full` | `48/60` | `59.5` | `15.3 → 20.1` | `39/60` (`+4.78 [+2.68, +6.82]`) | `35/60` (`49.5%`) | `-2.09% [-5.30, +1.16]` (`54`) | `-0.73% [-1.47, +0.01]` |
+| `Random` | `0/60` | `0.0` | `0.0 → 0.0` | `0/60` (`+0.00`) | `0/60` (`0.0%`) | n/a (`0`) | n/a |
+| `Alone` | `11/60` | `4.3` | `3.9 → 3.3` | `7/60` (`-0.62 [-1.73, +0.43]`) | `10/60` (`16.3%`) | `+9.97% [+2.54, +17.91]` (`21`) | `+0.76% [-0.83, +2.73]` |
+| `NoImagining` | `47/60` | `54.6` | `13.7 → 19.2` | `37/60` (`+5.53 [+3.33, +7.83]`) | `38/60` (`52.0%`) | `+2.54% [-0.94, +6.56]` (`51`) | `-0.20% [-0.93, +0.57]` |
+| `NoLastingThings` | `57/60` | `67.7` | `2.3 → 2.1` | `4/60` (`-0.15 [-0.32, +0.00]`) | `0/60` (`1.4%`) | `+0.96% [-0.52, +2.75]` (`58`) | `+0.22% [-0.02, +0.49]` |
+
+**Paired comparisons (`Full - other`, 4000 bootstrap resamples, `seed=1`):**
+- `Full vs NoLastingThings`: `deep_end = +17.95 [+13.82, +22.18]`, `inherit = +48.0pts [+40.2, +54.9]`, **`people = -8.2 [-17.2, +0.3]`**
+- `Full vs Alone`: `deep_end = +16.78 [+12.90, +20.77]`, `inherit = +33.2pts [+22.6, +43.4]`, `people = +55.2 [+43.0, +66.8]`
+- `Full vs NoImagining`: `deep_end = +0.85 [-2.63, +4.27]`, `inherit = -2.5pts [-11.6, +6.3]`, `people = +4.9 [-4.0, +13.9]`
+
+**Honest takeaways for Round 2:**
+1. **Cumulative depth and inheritance are real:** `Full` far outstrips `NoLastingThings` and `Alone` on both depth and inheriting unseen craft products.
+2. **Lasting made things still slightly cost survival/population:** `NoLastingThings` survives in more worlds (`57/60` vs `48/60`) and averages slightly more people (`67.7` vs `59.5`, CI `[-17.2, +0.3]`). Removing made things in `Alone` actually *raises* population (`+9.97% [+2.54, +17.91]`). Meanwhile `Full`'s vanish CI flipped strongly negative compared to before the clutter fix (`+12.1%` → `-2.09%`), showing the clutter fix helped substantially.
+3. **`NoImagining` matches `Full`:** unlike in the rough model, removing imagining (`19.2` depth, `52.0%` inherit, `47/60` survive) makes no clear difference here (`deep_end = +0.85 [-2.63, +4.27]`).
