@@ -897,3 +897,46 @@ target/release/sim_runner --suite people --ideal --worlds 10 --first {7100,7110,
 target/release/sim_runner --suite people --worlds 20 --first {7100,7120,7140} --moments 3000 --only Full,Alone,NoLastingThings --snowball --out crates/sim_runner/results/people_c2_varied_*.csv
 ```
 
+*(Run sequentially on `e3037a8`: six 10-world ideal batches merged into `crates/sim_runner/results/people_c2_ideal_7100-7159.csv` [301 lines], and six 10-world varied batches — split from 20-world after `7100-7119` hit the 600 s limit — merged into `crates/sim_runner/results/people_c2_varied_7100-7159.csv` [181 lines].)*
+
+**Result (run once on `e3037a8`): ALL 3 pre-committed claims HOLD on the 60 fresh ideal worlds (`7100-7159`). In the matched standard varied worlds (`7100-7159`), Claim 1 holds while Claims 2 and 3 fail. Question C is closed after two rounds (`BIBLE.md` Rule of Two).**
+
+**In one sentence:** on 60 untouched ideal worlds, blank-slate minds build steadily deeper chains (`20.7 -> 27.9`, `41/60` deeper), inherit unseen made things (`47/60` > 50%, mean `63.7%`), outgrow `NoLastingThings` (`58.6` vs `47.6` people, `+10.9 [+2.3, +19.8]`), and **fall back when made things vanish** (`-6.44% [-11.15, -1.35]` people, `-1.85% [-2.99, -0.62]` comfort); in standard varied worlds where crafting drags down food and raw materials are scarce, chains still deepen (`10.2 -> 13.2`, `40/60`) but made things still slightly cost population (`+2.85% [+1.47, +4.40]` when removed).
+
+| # | Result (`--ideal --snowball`, `7100-7159`) | |
+|---|---|---|
+| 1 | **HOLDS** | `Full`: `deep_middle = 20.7 -> deep_end = 27.9`, **`41/60`** deeper (`>= 30/60`), `diff = +7.13 [+4.40, +9.98]`; **`Full vs NoLastingThings` `deep_end = +25.93 [+19.90, +32.35]`** |
+| 2 | **HOLDS** | `Full`: **`47/60`** worlds (`>= 30/60`) with `inherit > 0.5`, mean **`63.7%`** (vs `NoLastingThings` `0/60`, `1.3%`); **`Full vs NoLastingThings` `inherit = +62.4pts [+53.4, +70.6]`** |
+| 3 | **HOLDS** | `Full` when all made things vanish (`n=50`): **`fall_people = -6.44% [-11.15, -1.35]`**, **`fall_well = -1.85% [-2.99, -0.62]`** — both 95% CIs strictly below zero |
+
+| Arm (`--ideal`, `7100-7159`) | Survive | People | Deep (mid → end) | Deeper | Inherit > 50% (mean) | Vanish people (n) | Vanish comfort |
+|---|---|---|---|---|---|---|---|
+| `Full` | `48/60` | `58.6` | `20.7 → 27.9` | `41/60` (`+7.13 [+4.40, +9.98]`) | `47/60` (`63.7%`) | `-6.44% [-11.15, -1.35]` (`50`) | `-1.85% [-2.99, -0.62]` |
+| `Random` | `0/60` | `0.0` | `0.0 → 0.0` | `0/60` (`+0.00`) | `0/60` (`0.0%`) | n/a (`0`) | n/a |
+| `Alone` | `13/60` | `5.7` | `4.5 → 4.2` | `11/60` (`-0.35 [-2.15, +1.83]`) | `15/60` (`22.4%`) | `+7.87% [+0.57, +16.14]` (`22`) | `+1.53% [+0.34, +2.97]` |
+| `NoImagining` | `40/60` | `48.5` | `17.8 → 24.4` | `37/60` (`+6.60 [+3.93, +9.58]`) | `40/60` (`53.4%`) | `-9.35% [-14.49, -4.22]` (`46`) | `-2.19% [-3.26, -1.13]` |
+| `NoLastingThings` | `50/60` | `47.6` | `1.9 → 1.9` | `6/60` (`+0.02 [-0.12, +0.15]`) | `0/60` (`1.3%`) | `+0.69% [-0.78, +2.25]` (`53`) | `+0.05% [-0.13, +0.24]` |
+
+**Paired comparisons (`--ideal`, `Full - other`, 4000 bootstrap resamples, `seed=1`):**
+- `Full vs NoLastingThings`: `deep_end = +25.93 [+19.90, +32.35]`, `inherit = +62.4pts [+53.4, +70.6]`, **`people = +10.9 [+2.3, +19.8]`**
+- `Full vs Alone`: `deep_end = +23.70 [+17.75, +29.97]`, `inherit = +41.3pts [+28.7, +53.6]`, `people = +52.9 [+41.3, +65.3]`
+- `Full vs NoImagining`: `deep_end = +3.47 [-1.75, +8.57]`, `inherit = +10.3pts [-0.0, +21.1]`, **`people = +10.0 [+1.4, +19.4]`**
+
+**Matched generalization check on standard varied worlds (`7100-7159`, `Full,Alone,NoLastingThings`):**
+
+| Arm (`varied`, `7100-7159`) | Survive | People | Deep (mid → end) | Deeper | Inherit > 50% (mean) | Vanish people (n) | Vanish comfort |
+|---|---|---|---|---|---|---|---|
+| `Full` | `60/60` | `97.7` | `10.2 → 13.2` | `40/60` (`+2.95 [+1.97, +4.00]`) | `22/60` (`39.8%`) | `+2.85% [+1.47, +4.40]` (`60`) | `+0.33% [-0.02, +0.70]` |
+| `Alone` | `50/60` | `36.3` | `7.0 → 8.0` | `26/60` (`+1.07 [+0.27, +1.85]`) | `30/60` (`46.7%`) | `+8.45% [+5.34, +11.65]` (`55`) | `+1.44% [+0.97, +1.91]` |
+| `NoLastingThings` | `60/60` | `107.6` | `2.1 → 2.1` | `4/60` (`-0.02 [-0.15, +0.12]`) | `0/60` (`0.7%`) | `+0.38% [-0.14, +1.09]` (`60`) | `-0.03% [-0.15, +0.11]` |
+
+**Paired comparisons (`varied`, `Full - other`, 4000 bootstrap resamples, `seed=1`):**
+- `Full vs NoLastingThings`: `deep_end = +11.08 [+8.58, +13.75]`, `inherit = +39.1pts [+33.0, +45.1]`, `people = -9.9 [-14.7, -5.6]`
+- `Full vs Alone`: `deep_end = +5.13 [+2.40, +8.13]`, `inherit = -6.9pts [-15.1, +2.1]`, `people = +61.5 [+51.8, +71.0]`
+
+**Honest takeaways at the close of Question C:**
+1. **Cumulative snowballing now works end-to-end with one blank-slate mind** when physics supports durable crafting: all 3 pre-committed claims hold on untouched ideal worlds (`7100-7159`), and `Full` genuinely depends on its inherited artefacts.
+2. **Imagining helps survival and population, though it is not strictly required for snowballing:** `Full` beats `NoImagining` on population (`+10.0 [+1.4, +19.4]`) and survival (`48/60` vs `40/60`), with suggestive depth (`+3.47`) and inheritance (`+10.3 pts`) gains, while `NoImagining` alone still deepens (`17.8 -> 24.4`) and falls back when made things vanish (`-9.35% / -2.19%`).
+3. **Environment physics still sets the boundary:** in `varied` worlds (where raw materials `k >= 4` are scarce, `things_last` can be 200 ticks, and combining incurs `drag`), chains deepen (`10.2 -> 13.2`, `40/60`) without hurting survival (`60/60`), yet vanishing made things still slightly *raises* population (`+2.85% [+1.47, +4.40]`). And in `--ideal`, `NoLastingThings` still edges `Full` on survival count (`50/60` vs `48/60`) even though `Full` supports more people (`58.6` vs `47.6`).
+4. **Still open from B2:** `NoKnowingWho` equals `Full` on repeat partners, local customs remain at chance (`4/56` vs `5` false alarms), and `SHOW` is down to ~28–29% of deeds.
+
